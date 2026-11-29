@@ -10,6 +10,7 @@ Three doors, pick yours:
   [upgrade/removal lifecycle](user/lifecycle.md), and
   [gate troubleshooting](user/troubleshooting.md). Start with the adapter's
   installation section in the [README](../README.md#install), then its manual.
+  Sharing a repository? See [`user/team-setup.md`](user/team-setup.md).
 - **Hack on the plugin** — build it, understand the architecture, run the
   suite, cut a release. Start with
   [`dev/contributing.md`](dev/contributing.md), then
@@ -31,8 +32,8 @@ Three doors, pick yours:
 - `user/configuration.md`, `user/commands.md`, `user/enforcement.md`,
   `user/lifecycle.md`, `user/troubleshooting.md` — shared user contracts;
   adapter-specific behavior belongs in the manuals above.
-- `user/hardening.md`, `user/verified-goals.md` — focused shared workflows and
-  worked examples.
+- `user/hardening.md`, `user/team-setup.md`, `user/verified-goals.md` — focused
+  shared workflows and worked examples.
 - `dev/` — contributor docs (architecture overview, contributing, releasing).
 - `plans/` — process history. Frozen except for new dated entries; the
   authoritative references inside it are

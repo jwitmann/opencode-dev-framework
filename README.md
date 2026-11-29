@@ -99,6 +99,8 @@ edited file, and when the session goes idle the completion gate runs your
 typecheck/tests. `/df-status` shows the live state at any time. Start with
 `profile: advisory` if you want to observe before enforcing.
 
+Sharing the setup with a team? See [`docs/user/team-setup.md`](docs/user/team-setup.md).
+
 ## Local development
 
 From a checkout — the contributor loop. Build once, then wire the profile
