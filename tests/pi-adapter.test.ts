@@ -37,8 +37,39 @@ import piFactory, {
   type PiToolResultPatch,
 } from "../src/adapters/pi/index";
 import { clearConfigCache } from "../src/core/config";
-import { getActiveState, setActiveState } from "../src/core/run-hooks";
+import type { LintOutcome } from "../src/core/lint";
+import { loadConstitution } from "../src/core/rules";
+import { getActiveState, reloadConfigIfChanged, setActiveState } from "../src/core/run-hooks";
 import { readRuntimeStatus } from "../src/core/runtime-status";
+
+const coreFallbackCalls = vi.hoisted(() => [] as string[][]);
+
+// Hermetic core fallback, matching the established host-mock idiom in
+// idle-continuation/teardown: no test in this file spawns a real process.
+vi.mock("../src/core/host", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../src/core/host")>();
+  const runCommand: typeof original.runCommand = async (command) => {
+    coreFallbackCalls.push([...command]);
+    if (command[0] === "git") {
+      return { stdout: "", stderr: "not a git repo", exitCode: 128, timedOut: false };
+    }
+    if (command[0] === "fallback-stub") {
+      return { stdout: "", stderr: "", exitCode: 0, timedOut: false };
+    }
+    return { stdout: "", stderr: "command not found (test stub)", exitCode: 127, timedOut: false };
+  };
+  return { ...original, runCommand };
+});
+
+vi.mock("../src/core/run-hooks", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../src/core/run-hooks")>();
+  return { ...original, reloadConfigIfChanged: vi.fn(original.reloadConfigIfChanged) };
+});
+
+vi.mock("../src/core/rules", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../src/core/rules")>();
+  return { ...original, loadConstitution: vi.fn(original.loadConstitution) };
+});
 
 function writeConfig(directory: string, body: string): void {
   writeFileSync(join(directory, ".dev-framework.yml"), body);
@@ -1151,6 +1182,30 @@ describe("pi adapter slice 3: tracking and post-edit format/lint", () => {
     expect(patch?.content?.at(-1)?.text ?? "").toContain("[odf post-edit]");
   });
 
+  it("forwards the live abort signal to lint subprocesses", async () => {
+    const dir = isolatedDir(FORMAT_LINT_CONFIG);
+    writeProjectFile(dir, "a.ts");
+    const controller = new AbortController();
+    const captured: Array<{
+      command: string;
+      args: string[];
+      options?: { cwd?: string; timeout?: number; signal?: AbortSignal };
+    }> = [];
+    const { pi, handlers, notified } = stubApi();
+    piFactory(pi);
+    const ctx: PiExtensionContext = {
+      ...stubCtx(dir, "s-abort", notified),
+      signal: controller.signal,
+      exec: async (command, args, options) => {
+        captured.push({ command, args, options });
+        return { stdout: "", stderr: "", code: 0, killed: false };
+      },
+    };
+    await handlers.session_start?.(startEvent(), ctx);
+    await handlers.tool_result?.(resultEvent("edit", { path: "a.ts", edits: [] }), ctx);
+    expect(captured.some((call) => call.options?.signal === controller.signal)).toBe(true);
+  });
+
   it("ignores unknown tools and stays dormant before any session start", async () => {
     const dir = isolatedDir(`${FORMAT_LINT_CONFIG}\n`);
     const spawned: string[][] = [];
@@ -1607,8 +1662,9 @@ describe("pi adapter slice 4: settlement gate", () => {
     const ctxA = stubCtx(dir, "s-A", notified, false, exec);
     const ctxB = stubCtx(dir, "s-B", notified, false, exec);
     await handlers.session_start?.(startEvent(), ctxA);
-    await handlers.session_start?.(startEvent(), ctxB);
     trackFile("a.ts", dir);
+    await handlers.session_start?.(startEvent(), ctxB);
+    trackFile("b.ts", dir);
     const settleA = (event: PiAgentBeforeSettleEvent) =>
       handlers.agent_before_settle?.(event, ctxA);
     const settleB = (event: PiAgentBeforeSettleEvent) =>
@@ -2165,10 +2221,7 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
 
   // Slice-6 harness records full exec calls (command + args + options)
   // instead of the argv-only shape slices 1–5 use, because dispatch
-  // assertions need the timeout/signal options, not just argv.
-  // Slice-6 harness records full exec calls (command + args + options)
-  // instead of the argv-only shape slices 1–5 use, because dispatch
-  // assertions need the timeout/signal options, not just argv.
+  // assertions need the cwd/timeout/signal options, not just argv.
   interface SpawnRecord {
     command: string;
     args: string[];
@@ -2211,6 +2264,8 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
       piResult?: { stdout?: string; stderr?: string; code?: number; killed?: boolean };
       piThrows?: unknown;
       signal?: AbortSignal;
+      onPiSpawn?: () => void;
+      onCommand?: (command: string) => void;
     } = {},
   ): Promise<Slice6Harness> {
     const spawned: SpawnRecord[] = [];
@@ -2224,6 +2279,7 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
       exec: async (command, args, options) => {
         spawned.push({ command, args, options });
         if (args.includes("--mode")) {
+          opts.onPiSpawn?.();
           if (opts.piThrows !== undefined) {
             throw opts.piThrows;
           }
@@ -2235,6 +2291,7 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
             killed: found.killed ?? false,
           };
         }
+        opts.onCommand?.(command);
         return { stdout: "", stderr: "", code: 0, killed: false };
       },
     };
@@ -2264,6 +2321,7 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
       );
       expect(String(call.args[idIndex + 1])).toMatch(idPattern);
       // Wall-clock budget and abort signal travel with every spawn.
+      expect(call.options?.cwd).toBe(dir);
       expect(call.options?.timeout).toBe(120000);
       expect(call.options?.signal).toBeUndefined();
       const task = String(call.args[call.args.length - 1] ?? "");
@@ -2415,7 +2473,7 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
     expect(await loadSpecialistBrief("no-such-kind", dir)).toContain("read-only reviewer");
   });
 
-  it("passes the abort signal through to reviewer children", async () => {
+  it("does not dispatch or continue when the run is already aborted", async () => {
     const dir = isolatedDir("profile: standard\n");
     const controller = new AbortController();
     controller.abort();
@@ -2425,12 +2483,8 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
     });
     trackFile("a.ts", dir);
     const result = await harness.settle(settleEvent());
-    expect(result?.continue).toBe(true);
-    const withSignal = harness.spawned.filter((call) => call.args.includes("--mode"));
-    expect(withSignal.length).toBe(3);
-    for (const call of withSignal) {
-      expect(call.options?.signal).toBe(controller.signal);
-    }
+    expect(result).toBeUndefined();
+    expect(harness.spawned.filter((call) => call.args.includes("--mode"))).toEqual([]);
   });
 
   it("caps folded findings at the truncation budget", async () => {
@@ -2485,6 +2539,37 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
     for (const call of piCalls) {
       expect(call.options?.signal).toBe(controller.signal);
     }
+  });
+
+  it("drops the continuation when an abort lands during specialist dispatch", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const controller = new AbortController();
+    const harness = await mountSlice6(dir, "s-1", {
+      model: { provider: "kimi-coding", id: "kimi-for-coding" },
+      signal: controller.signal,
+      onPiSpawn: () => controller.abort(),
+    });
+    trackFile("a.ts", dir);
+    expect(await harness.settle(settleEvent())).toBeUndefined();
+    expect(harness.spawned.filter((call) => call.args.includes("--mode"))).toHaveLength(3);
+  });
+
+  it("drops the continuation when an abort lands during gate evaluation", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const controller = new AbortController();
+    const commands: string[] = [];
+    const harness = await mountSlice6(dir, "s-1", {
+      model: { provider: "kimi-coding", id: "kimi-for-coding" },
+      signal: controller.signal,
+      onCommand: (command) => {
+        commands.push(command);
+        controller.abort();
+      },
+    });
+    trackFile("a.ts", dir);
+    expect(await harness.settle(settleEvent())).toBeUndefined();
+    expect(commands.length).toBeGreaterThan(0);
+    expect(harness.spawned.filter((call) => call.args.includes("--mode"))).toEqual([]);
   });
 
   it("does not dispatch on gate failures (review blocks only)", async () => {
@@ -2639,18 +2724,18 @@ describe("pi adapter: exec transport (Pi 1.7 layout)", () => {
     expect(piCalls.map((call) => call.command)).toContain("pass-stub");
   });
 
-  it("falls back to real execution when neither exec exists", async () => {
-    // Deliberate exception to the no-real-subprocess test rule: the
-    // fallback's entire purpose is real execution, which no stub can
-    // prove. Uses only the `true` binary (exit 0, no output, no side
-    // effects) so the test stays deterministic and fast.
+  it("uses the stubbed core fallback when neither host exec exists", async () => {
     const dir = mkdtempSync(join(tmpdir(), "odf-pi-"));
     extraDirs.push(dir);
     writeConfig(
       dir,
-      ["profile: standard", "gate:", "  require_review: false", "commands:", '  test: "true"'].join(
-        "\n",
-      ),
+      [
+        "profile: standard",
+        "gate:",
+        "  require_review: false",
+        "commands:",
+        '  test: "fallback-stub"',
+      ].join("\n"),
     );
     writeFileSync(join(dir, "a.ts"), "x\n", "utf8");
     const { pi, handlers, notified } = stubApi();
@@ -2659,13 +2744,14 @@ describe("pi adapter: exec transport (Pi 1.7 layout)", () => {
     expect("exec" in ctx).toBe(false);
     await handlers.session_start?.(startEvent(), ctx);
     getActiveState()?.tracker.add("a.ts", dir);
-    // Old code returned exit 127 here (blocked); with the fallback the
-    // real `true` runs and the clean tree passes.
+    // Old code returned exit 127 here (blocked). The mocked core fallback
+    // proves delegation and result mapping without spawning a process.
     const result = await handlers.agent_before_settle?.(
       { type: "agent_before_settle", entries: [], continue: false, outcome: "completed" },
       ctx,
     );
     expect(result).toBeUndefined();
+    expect(coreFallbackCalls).toContainEqual(["fallback-stub"]);
   });
 
   it("resolves tool context by shape, not position", async () => {
@@ -2686,5 +2772,554 @@ describe("pi adapter: exec transport (Pi 1.7 layout)", () => {
       content: Array<{ text?: string }>;
     };
     expect(result.content[0]?.text ?? "").toContain("DEV_FRAMEWORK_VERDICT");
+  });
+});
+
+describe("pi session isolation and ownership", () => {
+  let extraDirs: string[];
+
+  beforeEach(() => {
+    clearConfigCache();
+    extraDirs = [];
+  });
+
+  afterEach(() => {
+    for (const dir of extraDirs) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    extraDirs = [];
+    clearConfigCache();
+    setActiveState(null);
+  });
+
+  function newDir(config: string): string {
+    const dir = mkdtempSync(join(tmpdir(), "odf-pi-iso-"));
+    extraDirs.push(dir);
+    writeConfig(dir, config);
+    return dir;
+  }
+
+  function settleEvent(): PiAgentBeforeSettleEvent {
+    return { type: "agent_before_settle", entries: [], continue: false, outcome: "completed" };
+  }
+
+  it("keeps tracker and executor ownership per session", async () => {
+    const dir = newDir(
+      'profile: standard\ncommands:\n  typecheck: "true"\n  test: "true"\ngate:\n  require_review: false\n',
+    );
+    const { pi, handlers, notified } = stubApi();
+    piFactory(pi);
+    const spawnedA: string[][] = [];
+    const spawnedB: string[][] = [];
+    const execA = async (command: string, args: string[]) => {
+      spawnedA.push([command, ...args]);
+      return { stdout: "", stderr: "", code: 0, killed: false };
+    };
+    const execB = async (command: string, args: string[]) => {
+      spawnedB.push([command, ...args]);
+      return { stdout: "", stderr: "", code: 0, killed: false };
+    };
+    const ctxA = { ...stubCtx(dir, "s-A", notified), exec: execA };
+    const ctxB = { ...stubCtx(dir, "s-B", notified), exec: execB };
+    await handlers.session_start?.(startEvent(), ctxA);
+    await handlers.session_start?.(startEvent(), ctxB);
+    writeFileSync(join(dir, "b.js"), "x\n", "utf8");
+    // B edits; A has no edits of its own.
+    getActiveState()?.tracker.add("b.js", dir);
+    const event = settleEvent();
+    const first = await handlers.agent_before_settle?.(event, ctxA);
+    spawnedA.length = 0;
+    spawnedB.length = 0;
+    const second = await handlers.agent_before_settle?.(event, ctxB);
+    expect(first).toBeUndefined();
+    expect(second).toBeUndefined();
+    expect(spawnedA).toEqual([]);
+    expect(spawnedB.some((argv) => argv[0] === "true")).toBe(true);
+  });
+
+  it("does not replay one session's cached pass into another", async () => {
+    const dir = newDir(
+      'profile: standard\ncommands:\n  typecheck: "true"\n  test: "true"\ngate:\n  require_review: false\n',
+    );
+    const { pi, handlers, notified } = stubApi();
+    piFactory(pi);
+    const spawnedA: string[][] = [];
+    const spawnedB: string[][] = [];
+    const ctxA = {
+      ...stubCtx(dir, "s-A", notified),
+      exec: async (command: string, args: string[]) => {
+        spawnedA.push([command, ...args]);
+        return { stdout: "", stderr: "", code: 0, killed: false };
+      },
+    };
+    const ctxB = {
+      ...stubCtx(dir, "s-B", notified),
+      exec: async (command: string, args: string[]) => {
+        spawnedB.push([command, ...args]);
+        return { stdout: "", stderr: "", code: 0, killed: false };
+      },
+    };
+    await handlers.session_start?.(startEvent(), ctxA);
+    writeFileSync(join(dir, "a.js"), "x\n", "utf8");
+    getActiveState()?.tracker.add("a.js", dir);
+    await handlers.agent_before_settle?.(settleEvent(), ctxA);
+    await handlers.session_start?.(startEvent(), ctxB);
+    spawnedA.length = 0;
+    spawnedB.length = 0;
+    getActiveState()?.tracker.add("a.js", dir);
+    const result = await handlers.agent_before_settle?.(settleEvent(), ctxB);
+    expect(result).toBeUndefined();
+    expect(spawnedB.some((argv) => argv[0] === "true")).toBe(true);
+  });
+
+  it("keeps host-bound logging with the session that owns the event", async () => {
+    const dir = newDir(
+      'profile: standard\ncommands:\n  typecheck: "true"\n  test: "false"\ngate:\n  require_review: false\n',
+    );
+    const { pi, handlers } = stubApi();
+    piFactory(pi);
+    const notifiedA: Notified[] = [];
+    const notifiedB: Notified[] = [];
+    const ctxA = {
+      ...stubCtx(dir, "s-A", notifiedA, true),
+      exec: async () => ({ stdout: "", stderr: "", code: 1, killed: false }),
+    };
+    const ctxB = { ...stubCtx(dir, "s-B", notifiedB, true) };
+    await handlers.session_start?.(startEvent(), ctxA);
+    writeFileSync(join(dir, "a.js"), "x\n", "utf8");
+    getActiveState()?.tracker.add("a.js", dir);
+    await handlers.session_start?.(startEvent(), ctxB);
+    await handlers.agent_before_settle?.(settleEvent(), ctxA);
+    expect(notifiedA.some((entry) => entry.type === "error")).toBe(true);
+    expect(notifiedB).toEqual([]);
+  });
+
+  it("clears active state only for the session actually shutting down", async () => {
+    const dir = newDir("profile: standard\n");
+    const { pi, handlers, notified } = stubApi();
+    piFactory(pi);
+    const ctxA = stubCtx(dir, "s-A", notified);
+    const ctxB = stubCtx(dir, "s-B", notified);
+    await handlers.session_start?.(startEvent(), ctxA);
+    await handlers.session_start?.(startEvent(), ctxB);
+    await handlers.tool_call?.(
+      {
+        type: "tool_call",
+        toolCallId: "read-a",
+        toolName: "read",
+        input: { path: "README.md" },
+      },
+      ctxA,
+    );
+    const activeA = getActiveState();
+    await handlers.session_shutdown?.({ type: "session_shutdown", reason: "quit" }, ctxB);
+    expect(getActiveState()).toBe(activeA);
+    await handlers.session_shutdown?.({ type: "session_shutdown", reason: "quit" }, ctxA);
+    expect(getActiveState()).toBeNull();
+  });
+
+  it("does not clear another factory's active state on shutdown or failed mount", async () => {
+    const dir = newDir("profile: standard\n");
+    const first = stubApi();
+    const second = stubApi();
+    piFactory(first.pi);
+    piFactory(second.pi);
+    const ctxA = stubCtx(dir, "s-A", first.notified);
+    const ctxB = stubCtx(dir, "s-B", second.notified);
+    await first.handlers.session_start?.(startEvent(), ctxA);
+    await second.handlers.session_start?.(startEvent(), ctxB);
+    const activeB = getActiveState();
+    await first.handlers.session_shutdown?.({ type: "session_shutdown", reason: "quit" }, ctxA);
+    expect(getActiveState()).toBe(activeB);
+    await first.handlers.session_start?.(startEvent(), stubCtx("", "s-invalid", first.notified));
+    expect(getActiveState()).toBe(activeB);
+    await second.handlers.session_shutdown?.({ type: "session_shutdown", reason: "quit" }, ctxB);
+    expect(getActiveState()).toBeNull();
+  });
+
+  it("drops a stale settlement instead of capturing a same-ID replacement", async () => {
+    const dir = newDir(
+      'profile: standard\ncommands:\n  test: "hold-stub"\ngate:\n  require_review: false\n',
+    );
+    const { pi, handlers, notified } = stubApi();
+    piFactory(pi);
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    let releaseGate!: (result: {
+      stdout: string;
+      stderr: string;
+      code: number;
+      killed: boolean;
+    }) => void;
+    const gate = new Promise<{ stdout: string; stderr: string; code: number; killed: boolean }>(
+      (resolve) => {
+        releaseGate = resolve;
+      },
+    );
+    const oldCtx = {
+      ...stubCtx(dir, "s-same", notified),
+      exec: async (command: string) => {
+        if (command === "hold-stub") {
+          markStarted();
+          return gate;
+        }
+        return { stdout: "", stderr: "", code: 0, killed: false };
+      },
+    };
+    await handlers.session_start?.(startEvent(), oldCtx);
+    writeFileSync(join(dir, "a.ts"), "x\n", "utf8");
+    getActiveState()?.tracker.add("a.ts", dir);
+    const pending = handlers.agent_before_settle?.(settleEvent(), oldCtx);
+    await started;
+    await handlers.session_shutdown?.({ type: "session_shutdown", reason: "quit" }, oldCtx);
+    const replacement = stubCtx(dir, "s-same", notified);
+    await handlers.session_start?.(startEvent("new"), replacement);
+    const replacementState = getActiveState();
+    replacementState?.blockCounts.set("s-same", 2);
+    await replacementState?.stuckSnapshots.record("s-same", {
+      signature: "replacement-proof",
+      files: ["new.ts"],
+      repeats: 1,
+    });
+    releaseGate({ stdout: "", stderr: "old gate failed", code: 1, killed: false });
+    const result = await pending;
+    expect(result).toBeUndefined();
+    expect(getActiveState()).toBe(replacementState);
+    expect(replacementState?.blockCounts.get("s-same")).toBe(2);
+    expect(await replacementState?.stuckSnapshots.get("s-same")).toEqual({
+      signature: "replacement-proof",
+      files: ["new.ts"],
+      repeats: 1,
+    });
+  });
+
+  it("does not adopt a replacement session during the initial config reload", async () => {
+    const dir = newDir(
+      'profile: standard\ncommands:\n  test: "fail-stub"\ngate:\n  require_review: false\n',
+    );
+    const { pi, handlers, notified } = stubApi();
+    piFactory(pi);
+    const oldCtx = stubCtx(dir, "s-same", notified);
+    await handlers.session_start?.(startEvent(), oldCtx);
+    let markEntered!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      markEntered = resolve;
+    });
+    let releaseReload!: () => void;
+    const reload = new Promise<void>((resolve) => {
+      releaseReload = resolve;
+    });
+    vi.mocked(reloadConfigIfChanged).mockImplementationOnce(async () => {
+      markEntered();
+      await reload;
+    });
+    const pending = handlers.agent_before_settle?.(settleEvent(), oldCtx);
+    await entered;
+    await handlers.session_shutdown?.({ type: "session_shutdown", reason: "quit" }, oldCtx);
+    const replacementCalls: string[] = [];
+    const replacement = {
+      ...stubCtx(dir, "s-same", notified),
+      exec: async (command: string) => {
+        replacementCalls.push(command);
+        return { stdout: "", stderr: "", code: 1, killed: false };
+      },
+    };
+    await handlers.session_start?.(startEvent("new"), replacement);
+    writeFileSync(join(dir, "new.ts"), "x\n", "utf8");
+    getActiveState()?.tracker.add("new.ts", dir);
+    const replacementState = getActiveState();
+    releaseReload();
+    expect(await pending).toBeUndefined();
+    expect(replacementCalls).not.toContain("fail-stub");
+    expect(getActiveState()).toBe(replacementState);
+  });
+
+  it("does not sync a pending tool reload across a project replacement", async () => {
+    const dirA = newDir("profile: standard\n");
+    const dirB = newDir("profile: strict\n");
+    const { pi, handlers, tools, notified } = stubApi();
+    piFactory(pi);
+    const ctxA = stubCtx(dirA, "s-A", notified);
+    const ctxB = stubCtx(dirB, "s-B", notified);
+    await handlers.session_start?.(startEvent(), ctxA);
+    const holderA = getActiveState();
+    expect(holderA).not.toBeNull();
+    let markEntered!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      markEntered = resolve;
+    });
+    let releaseReload!: () => void;
+    const reload = new Promise<void>((resolve) => {
+      releaseReload = resolve;
+    });
+    vi.mocked(reloadConfigIfChanged).mockImplementationOnce(async () => {
+      markEntered();
+      await reload;
+    });
+    const verify = tools.find((tool) => tool.name === "dev_framework_verify");
+    const pending = verify?.execute("t0", {}, undefined, undefined, ctxA);
+    await entered;
+    await handlers.session_start?.(startEvent(), ctxB);
+    releaseReload();
+    await pending;
+    expect(holderA?.directory).toBe(dirA);
+    expect(holderA?.config.profile).toBe("standard");
+    expect(getActiveState()?.directory).toBe(dirB);
+  });
+
+  it("invalidates an older in-flight reload on session start", async () => {
+    const dir = newDir("profile: standard\n");
+    const { pi, handlers, tools, notified } = stubApi();
+    piFactory(pi);
+    const oldCtx = stubCtx(dir, "s-old", notified);
+    await handlers.session_start?.(startEvent(), oldCtx);
+    let markEntered!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      markEntered = resolve;
+    });
+    let releaseConstitution!: (value: { constitution: string; source: "custom" }) => void;
+    const constitution = new Promise<{ constitution: string; source: "custom" }>((resolve) => {
+      releaseConstitution = resolve;
+    });
+    vi.mocked(loadConstitution).mockImplementationOnce(async () => {
+      markEntered();
+      return constitution;
+    });
+    writeConfig(dir, "profile: advisory\n");
+    const verify = tools.find((tool) => tool.name === "dev_framework_verify");
+    const pending = verify?.execute("t0", {}, undefined, undefined, oldCtx);
+    await entered;
+    writeConfig(dir, "profile: strict\n");
+    const replacement = stubCtx(dir, "s-new", notified);
+    await handlers.session_start?.(startEvent("new"), replacement);
+    releaseConstitution({ constitution: "stale", source: "custom" });
+    await pending;
+    await handlers.tool_call?.(
+      {
+        type: "tool_call",
+        toolCallId: "sync-new",
+        toolName: "read",
+        input: { path: "README.md" },
+      },
+      replacement,
+    );
+    expect(getActiveState()?.config.profile).toBe("strict");
+    expect(getActiveState()?.constitution).toBeNull();
+  });
+
+  it("drops stale prompt injection instead of marking a replacement scope", async () => {
+    const dir = newDir("profile: standard\n");
+    const { pi, handlers, notified } = stubApi();
+    piFactory(pi);
+    const oldCtx = stubCtx(dir, "s-same", notified);
+    await handlers.session_start?.(startEvent(), oldCtx);
+    let markEntered!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      markEntered = resolve;
+    });
+    let releaseConstitution!: (value: { constitution: string; source: "custom" }) => void;
+    const constitution = new Promise<{ constitution: string; source: "custom" }>((resolve) => {
+      releaseConstitution = resolve;
+    });
+    vi.mocked(loadConstitution).mockImplementationOnce(async () => {
+      markEntered();
+      return constitution;
+    });
+    const oldEvent = agentEvent();
+    const pending = handlers.before_agent_start?.(oldEvent, oldCtx);
+    await entered;
+    await handlers.session_shutdown?.({ type: "session_shutdown", reason: "quit" }, oldCtx);
+    writeConfig(dir, "profile: strict\n");
+    const replacement = stubCtx(dir, "s-same", notified);
+    await handlers.session_start?.(startEvent("new"), replacement);
+    releaseConstitution({ constitution: "STALE-REPLACEMENT-PROBE", source: "custom" });
+    await pending;
+    const currentEvent = agentEvent();
+    await handlers.before_agent_start?.(currentEvent, replacement);
+    const injected = currentEvent.systemPromptOptions.sections[PI_CONSTITUTION_SECTION] ?? "";
+    expect(injected).not.toBe("");
+    expect(injected).not.toContain("STALE-REPLACEMENT-PROBE");
+    expect(currentEvent.systemPromptOptions.sections[PI_ROSTER_SECTION] ?? "").not.toBe("");
+  });
+
+  it("keeps degraded-identity tracking persistent and separate from known sessions", async () => {
+    const dir = newDir(
+      'profile: standard\ncommands:\n  test: "fail-stub"\ngate:\n  require_review: false\n',
+    );
+    const { pi, handlers, commands, notified } = stubApi();
+    piFactory(pi);
+    const unknownCalls: string[] = [];
+    const knownCalls: string[] = [];
+    const unknown = {
+      ...stubCtx(dir, "s-placeholder", notified),
+      sessionManager: { getSessionId: () => "unknown" },
+      exec: async (command: string) => {
+        unknownCalls.push(command);
+        return { stdout: "", stderr: "", code: 1, killed: false };
+      },
+    };
+    const known = {
+      ...stubCtx(dir, "s-known", notified),
+      exec: async (command: string) => {
+        knownCalls.push(command);
+        return { stdout: "", stderr: "", code: 0, killed: false };
+      },
+    };
+    await handlers.session_start?.(startEvent(), unknown);
+    await handlers.session_start?.(startEvent(), known);
+    writeFileSync(join(dir, "unknown.ts"), "x\n", "utf8");
+    await handlers.tool_result?.(
+      {
+        type: "tool_result",
+        toolCallId: "write-unknown",
+        toolName: "write",
+        input: { path: "unknown.ts" },
+        content: [],
+        isError: false,
+      },
+      unknown,
+    );
+    const verify = commands.find((command) => command.name === "df-verify");
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await verify?.handler("", known);
+      await verify?.handler("", unknown);
+    } finally {
+      logSpy.mockRestore();
+    }
+    expect(knownCalls).not.toContain("fail-stub");
+    expect(unknownCalls).toContain("fail-stub");
+  });
+
+  it("refreshes config before a new session takes its enforceable baseline", async () => {
+    const dir = newDir("profile: standard\n");
+    const { pi, handlers, notified } = stubApi();
+    piFactory(pi);
+    await handlers.session_start?.(startEvent(), stubCtx(dir, "s-A", notified));
+    writeConfig(dir, "profile: off\n");
+    await handlers.session_start?.(startEvent("resume"), stubCtx(dir, "s-B", notified));
+    expect(getActiveState()?.config.profile).toBe("off");
+    expect(getActiveState()?.initialEnforceable.profile).toBe("off");
+    writeConfig(dir, "{ unbalanced: [\n");
+    const ctxC = stubCtx(dir, "s-C", notified);
+    await handlers.session_start?.(startEvent("new"), ctxC);
+    expect(getActiveState()).toBeNull();
+    const event = agentEvent();
+    await handlers.before_agent_start?.(event, ctxC);
+    expect(event.systemPromptOptions.sections).toEqual({});
+  });
+
+  it("keeps human-command ignores in the invoking session", async () => {
+    const dir = newDir("profile: standard\n");
+    const { pi, handlers, commands, notified } = stubApi();
+    piFactory(pi);
+    const ctxA = stubCtx(dir, "s-A", notified);
+    const ctxB = stubCtx(dir, "s-B", notified);
+    await handlers.session_start?.(startEvent(), ctxA);
+    await handlers.session_start?.(startEvent(), ctxB);
+    const ignore = commands.find((command) => command.name === "df-ignore");
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await ignore?.handler("scratch/**", ctxA);
+      expect(getActiveState()?.sessionIgnores).toEqual(["scratch/**"]);
+      await ignore?.handler("--list", ctxB);
+      expect(getActiveState()?.sessionIgnores).toEqual([]);
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+
+  it("verifies the invoking session's tracked files through the human command", async () => {
+    const dir = newDir(
+      'profile: standard\ncommands:\n  test: "fail-stub"\ngate:\n  require_review: false\n',
+    );
+    const { pi, handlers, commands, notified } = stubApi();
+    piFactory(pi);
+    const spawnedA: string[] = [];
+    const spawnedB: string[] = [];
+    const ctxA = {
+      ...stubCtx(dir, "s-A", notified),
+      exec: async (command: string) => {
+        spawnedA.push(command);
+        return { stdout: "", stderr: "", code: 0, killed: false };
+      },
+    };
+    const ctxB = {
+      ...stubCtx(dir, "s-B", notified),
+      exec: async (command: string) => {
+        spawnedB.push(command);
+        return { stdout: "", stderr: "", code: 0, killed: false };
+      },
+    };
+    await handlers.session_start?.(startEvent(), ctxA);
+    await handlers.session_start?.(startEvent(), ctxB);
+    writeFileSync(join(dir, "a.ts"), "x\n", "utf8");
+    await handlers.tool_result?.(
+      {
+        type: "tool_result",
+        toolCallId: "write-a",
+        toolName: "write",
+        input: { path: "a.ts" },
+        content: [],
+        isError: false,
+      },
+      ctxA,
+    );
+    const verify = commands.find((command) => command.name === "df-verify");
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await verify?.handler("", ctxB);
+      await verify?.handler("", ctxA);
+    } finally {
+      logSpy.mockRestore();
+    }
+    expect(spawnedB).not.toContain("fail-stub");
+    expect(spawnedA).toContain("fail-stub");
+  });
+
+  it("keeps parallel agent-tool mutations with their calling session", async () => {
+    const dir = newDir("profile: standard\n");
+    const { pi, handlers, tools, notified } = stubApi();
+    piFactory(pi);
+    const ctxA = stubCtx(dir, "s-A", notified);
+    const ctxB = stubCtx(dir, "s-B", notified);
+    await handlers.session_start?.(startEvent(), ctxA);
+    await handlers.session_start?.(startEvent(), ctxB);
+    const ignore = tools.find((tool) => tool.name === "dev_framework_ignore");
+    await Promise.all([
+      ignore?.execute("a", { patterns: ["a/**"] }, undefined, undefined, ctxA),
+      ignore?.execute("b", { patterns: ["b/**"] }, undefined, undefined, ctxB),
+    ]);
+    const listA = (await ignore?.execute("a", { list: true }, undefined, undefined, ctxA)) as {
+      content: Array<{ text?: string }>;
+    };
+    expect(listA.content[0]?.text).toContain("a/**");
+    expect(listA.content[0]?.text).not.toContain("b/**");
+    const listB = (await ignore?.execute("b", { list: true }, undefined, undefined, ctxB)) as {
+      content: Array<{ text?: string }>;
+    };
+    expect(listB.content[0]?.text).toContain("b/**");
+    expect(listB.content[0]?.text).not.toContain("a/**");
+  });
+
+  it("denies review-artifact writes by dispatched reviewer processes", async () => {
+    const dir = newDir("profile: standard\n");
+    const { pi, handlers, notified } = stubApi();
+    piFactory(pi);
+    const child = stubCtx(dir, `${PI_CHILD_SESSION_PREFIX}code-reviewer-test`, notified);
+    await handlers.session_start?.(startEvent(), child);
+    const result = await handlers.tool_call?.(
+      {
+        type: "tool_call",
+        toolCallId: "child-write",
+        toolName: "write",
+        input: { path: ".dev-framework/review.md", content: "review" },
+      },
+      child,
+    );
+    expect(result?.block).toBe(true);
+    expect(result?.reason).toContain("review duty belongs to the top-level session");
   });
 });

@@ -489,6 +489,14 @@ export interface InspectionDeps {
   /** Read-only snapshot of tracker files; never mutated. */
   trackerFiles: string[];
   /**
+   * Live tracker read used only to revalidate a cacheable run after its
+   * awaits. Supplying the tracker itself would violate inspection's
+   * read-only ownership; this snapshot callback cannot mutate it.
+   */
+  getTrackerFiles?: () => string[];
+  /** Monotonic tracker mutation generation, checked again after the last await. */
+  getTrackerGeneration?: () => number;
+  /**
    * This session's `/df-ignore` additions (live `HookState.sessionIgnores`).
    * Unioned with config `gate.ignore` at the merge point; absent reads as
    * no session additions.
@@ -633,6 +641,7 @@ export function weakeningSection(weakenings: string[]): string {
  */
 export async function inspectCompletion(deps: InspectionDeps): Promise<CompletionInspection> {
   const { run, config, directory, trackerFiles } = deps;
+  const trackerGeneration = deps.getTrackerGeneration?.();
 
   const disabled: CompletionInspection = {
     changedFiles: [],
@@ -658,13 +667,31 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
   const gitFiles = await gitChangedFiles(run, directory);
   // Gate-ignore hotlist: ignored files leave the whole gate — steps, review
   // coverage, and the fingerprint below all read this filtered list.
-  const changedFiles = filterGateIgnored(
+  let changedFiles = filterGateIgnored(
     config,
     deps.sessionIgnores ?? [],
     mergeChangedFiles(trackerFiles, gitFiles),
     directory,
   );
 
+  if (config.gate.skip_unchanged && changedFiles.length === 0) {
+    // The initial Git read awaited. Before accepting an unchanged-tree PASS,
+    // prove no tracked edit landed behind that read; otherwise rebuild the
+    // set and continue through the normal gate instead of clearing it.
+    const latestTrackerFiles = deps.getTrackerFiles?.() ?? trackerFiles;
+    const generationStable = deps.getTrackerGeneration?.() === trackerGeneration;
+    const fileSetStable =
+      latestTrackerFiles.length === trackerFiles.length &&
+      latestTrackerFiles.every((file, index) => file === trackerFiles[index]);
+    if (!generationStable || !fileSetStable) {
+      changedFiles = filterGateIgnored(
+        config,
+        deps.sessionIgnores ?? [],
+        mergeChangedFiles(latestTrackerFiles, gitFiles),
+        directory,
+      );
+    }
+  }
   if (config.gate.skip_unchanged && changedFiles.length === 0) {
     return {
       ...disabled,
@@ -686,19 +713,65 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
   const weakened = weakenings.length > 0;
 
   // Fingerprint the tree the gate is about to validate, once. A hit replays
-  // the cached pass; a clean run stores this same pre-run key. Storing the
-  // pre-run (not post-run) state matters: an edit landing mid-gate-run
-  // changes the stats, so the next idle misses and gates the edit instead
-  // of replaying a pass over content the gate never saw.
+  // the cached pass; an uncached run revalidates this key after its awaits
+  // before it may pass or store a cache entry.
   const fingerprint =
     deps.passCache !== undefined
       ? await passCacheKey(config, directory, changedFiles, reviewRequired)
       : null;
 
+  const stabilityStep = {
+    name: "stability",
+    skipped: false,
+    reason: "working tree changed while completion checks were running",
+  };
+  const staleSummary =
+    "working tree changed while completion checks were running; the result is stale — retry the completion gate";
+
+  /** Re-read every live input after an await boundary, for cache hits too. */
+  const revalidate = async (): Promise<{ stable: boolean; currentFiles: string[] }> => {
+    if (deps.passCache === undefined || fingerprint === null) {
+      return { stable: true, currentFiles: changedFiles };
+    }
+    const latestTrackerFiles = deps.getTrackerFiles?.() ?? trackerFiles;
+    const latestGitFiles = await gitChangedFiles(run, directory);
+    const currentFiles = filterGateIgnored(
+      config,
+      deps.sessionIgnores ?? [],
+      mergeChangedFiles(latestTrackerFiles, latestGitFiles),
+      directory,
+    );
+    const currentFingerprint = await passCacheKey(config, directory, currentFiles, reviewRequired);
+    // The Git/stat awaits above are themselves race windows. Read the live
+    // tracker again synchronously after the last await: its generation
+    // catches repeated edits to an already-tracked file, while the list
+    // comparison catches additions even for callers without a generation.
+    const finalTrackerFiles = deps.getTrackerFiles?.() ?? latestTrackerFiles;
+    const generationStable = deps.getTrackerGeneration?.() === trackerGeneration;
+    const fileSetStable =
+      finalTrackerFiles.length === latestTrackerFiles.length &&
+      finalTrackerFiles.every((file, index) => file === latestTrackerFiles[index]);
+    const stableFiles = fileSetStable
+      ? currentFiles
+      : filterGateIgnored(
+          config,
+          deps.sessionIgnores ?? [],
+          mergeChangedFiles(finalTrackerFiles, latestGitFiles),
+          directory,
+        );
+    return {
+      stable:
+        generationStable &&
+        fileSetStable &&
+        currentFingerprint !== null &&
+        currentFingerprint === fingerprint,
+      currentFiles: stableFiles,
+    };
+  };
+
   // Fast path: the tree still matches the last clean pass — replay it
-  // without spawning gate commands. The key covers file identity, content
-  // freshness (mtime+size), gate-relevant config, and the review artifact,
-  // so any real change misses and re-runs.
+  // without spawning gate commands, but only after a second live read proves
+  // the initial Git/fingerprint awaits did not race a new edit.
   const cachedKey = deps.passCache?.key;
   const cachedSummary = deps.passCache?.summary;
   if (
@@ -709,16 +782,34 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
     !weakened
   ) {
     if (fingerprint !== null && fingerprint === cachedKey) {
+      const { stable, currentFiles } = await revalidate();
+      if (stable) {
+        return {
+          changedFiles,
+          report: { ran: true, steps: [], ok: true, failedSteps: [] },
+          reviewRequired,
+          reviewState: "present",
+          reviewMissing: false,
+          skipped: false,
+          weakenings,
+          ok: true,
+          summary: cachedSummary,
+        };
+      }
+      if (deps.passCache !== undefined) {
+        deps.passCache.key = null;
+        deps.passCache.summary = null;
+      }
       return {
-        changedFiles,
-        report: { ran: true, steps: [], ok: true, failedSteps: [] },
+        changedFiles: currentFiles,
+        report: { ran: true, steps: [stabilityStep], ok: false, failedSteps: [stabilityStep] },
         reviewRequired,
         reviewState: "present",
         reviewMissing: false,
         skipped: false,
         weakenings,
-        ok: true,
-        summary: cachedSummary,
+        ok: false,
+        summary: staleSummary,
       };
     }
   }
@@ -727,7 +818,6 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
     cwd: directory,
     lintLimiter: deps.lintLimiter,
   });
-  const gateFailed = report.ran && !report.ok;
 
   const reviewAssessment: ReviewArtifactAssessment = reviewRequired
     ? await readReviewAssessment(directory, changedFiles)
@@ -735,41 +825,58 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
   const reviewState = reviewAssessment.state;
   const reviewMissing = reviewRequired && reviewState !== "present";
 
-  const ok = !gateFailed && !reviewMissing && !weakened;
-  const baseSummary = gateFailed
-    ? summarizeGate(report)
-    : reviewState === "thin"
-      ? thinReviewMessage(changedFiles)
-      : reviewState === "template"
-        ? templateReviewMessage(changedFiles, reviewAssessment)
-        : reviewState === "stale"
-          ? staleReviewMessage(
-              changedFiles,
-              reviewAssessment.uncovered,
-              reviewAssessment.predatesChanges,
-            )
-          : reviewMissing
-            ? reviewMissingMessage(changedFiles)
-            : report.ran
-              ? `completion gate passed\n${summarizeGate(report)}`
-              : `completion gate passed (${report.reason ?? "nothing to run"})`;
+  // A clean command run proves only the tree it actually saw. Re-read the
+  // live tracker, Git set, file stats, config inputs, and review artifact
+  // after every gate/review await: an edit landing mid-run must retry, not
+  // settle as PASS and store a cache entry over stale evidence.
+  const { stable, currentFiles } = await revalidate();
+
+  const effectiveReport: GateReport = stable
+    ? report
+    : {
+        ...report,
+        ran: true,
+        ok: false,
+        steps: [...report.steps, stabilityStep],
+        failedSteps: [...report.failedSteps, stabilityStep],
+      };
+  const gateFailed = effectiveReport.ran && !effectiveReport.ok;
+  const ok = stable && !gateFailed && !reviewMissing && !weakened;
+  const baseSummary = !stable
+    ? staleSummary
+    : gateFailed
+      ? summarizeGate(effectiveReport)
+      : reviewState === "thin"
+        ? thinReviewMessage(currentFiles)
+        : reviewState === "template"
+          ? templateReviewMessage(currentFiles, reviewAssessment)
+          : reviewState === "stale"
+            ? staleReviewMessage(
+                currentFiles,
+                reviewAssessment.uncovered,
+                reviewAssessment.predatesChanges,
+              )
+            : reviewMissing
+              ? reviewMissingMessage(currentFiles)
+              : effectiveReport.ran
+                ? `completion gate passed\n${summarizeGate(effectiveReport)}`
+                : `completion gate passed (${effectiveReport.reason ?? "nothing to run"})`;
   const summary = weakened ? `${weakeningSection(weakenings)}\n\n${baseSummary}` : baseSummary;
   if (deps.passCache !== undefined) {
-    if (!gateFailed && !reviewMissing && !weakened && report.ran && fingerprint !== null) {
-      // Genuinely clean pass that actually ran — store the pre-run
-      // fingerprint for the next idle. Advisory problems (gateFailed),
-      // missing reviews, and weakened contracts never store; vacuous
-      // passes (nothing ran) neither store nor clear.
+    if (ok && effectiveReport.ran && fingerprint !== null) {
+      // Only a stable, genuinely clean pass that actually ran is cached.
+      // Advisory problems, missing reviews, weakened contracts, mid-run
+      // edits, and vacuous passes never store a proof.
       deps.passCache.key = fingerprint;
       deps.passCache.summary = summary;
-    } else if (gateFailed || reviewMissing || weakened) {
+    } else if (!stable || gateFailed || reviewMissing || weakened) {
       deps.passCache.key = null;
       deps.passCache.summary = null;
     }
   }
   return {
-    changedFiles,
-    report,
+    changedFiles: currentFiles,
+    report: effectiveReport,
     reviewRequired,
     reviewState,
     reviewMissing,
@@ -798,6 +905,8 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
     config,
     directory,
     trackerFiles: tracker.getChangedFiles(),
+    getTrackerFiles: () => tracker.getChangedFiles(),
+    getTrackerGeneration: () => tracker.getGeneration(),
     sessionIgnores: deps.sessionIgnores ?? [],
     lintLimiter: deps.lintLimiter,
     passCache: deps.passCache,

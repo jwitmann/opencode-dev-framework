@@ -66,6 +66,18 @@ describe("changed-file tracker", () => {
     expect(tracker.getChangedFiles()).toEqual([]);
   });
 
+  it("tracks mutation generation on duplicate edits and clears", () => {
+    const tracker = createChangedFileTracker();
+    expect(tracker.getGeneration()).toBe(0);
+    tracker.add("src/a.ts");
+    tracker.add("src/a.ts");
+    expect(tracker.getGeneration()).toBe(2);
+    expect(tracker.add("../outside.ts")).toBe(false);
+    expect(tracker.getGeneration()).toBe(2);
+    tracker.clearChangedFiles();
+    expect(tracker.getGeneration()).toBe(3);
+  });
+
   it("stores absolute paths relative to the directory", () => {
     const tracker = createChangedFileTracker();
     tracker.add("/project/src/a.ts", "/project");

@@ -72,6 +72,8 @@ export interface HookState {
   stuckSnapshots: StuckSnapshotStore;
   precommitAvailable?: boolean;
   configMtime?: number;
+  /** Latest started config reload; only that generation may commit after an await. */
+  configReloadGeneration?: number;
   /**
    * Shared FIFO limiter bounding concurrent linter subprocesses across
    * per-edit lints and gate lint steps.
@@ -174,9 +176,17 @@ export async function reloadConfigIfChanged(state: HookState): Promise<void> {
     return;
   }
   try {
+    const generation = (state.configReloadGeneration ?? 0) + 1;
+    state.configReloadGeneration = generation;
     clearConfigCache();
     const next = loadConfig(state.directory);
     const { constitution } = await loadConstitution(next, state.directory);
+    // Concurrent reloads share the state object. Only the latest started
+    // read may commit; an older constitution await must not overwrite a
+    // newer config after it resolves.
+    if (state.configReloadGeneration !== generation) {
+      return;
+    }
     state.config = next;
     state.constitution = constitution;
     state.configMtime = mtime;

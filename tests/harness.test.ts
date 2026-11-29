@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -878,6 +879,215 @@ describe("passCache", () => {
     const afterEdit = await inspectCompletion(deps);
     expect(afterEdit.ok).toBe(true);
     expect(nonGitCalls(calls)).toHaveLength(2);
+  });
+
+  it("rejects a pass when the tree changes during the gate run", async () => {
+    const tracker = createChangedFileTracker();
+    tracker.add("a.ts", dir);
+    const { run } = stubRun((cmd) => {
+      if (cmd[0] === "git") return NO_GIT();
+      writeFileSync(join(dir, "a.ts"), "const x = 22; // edited mid-gate\n");
+      writeFileSync(join(dir, "b.ts"), "export const b = true;\n");
+      tracker.add("b.ts", dir);
+      return {};
+    });
+    const passCache = createPassCache();
+    const inspection = await inspectCompletion({
+      run,
+      config: cacheableConfig(),
+      directory: dir,
+      trackerFiles: tracker.getChangedFiles(),
+      getTrackerFiles: () => tracker.getChangedFiles(),
+      passCache,
+    });
+    expect(inspection.ok).toBe(false);
+    expect(inspection.summary).toContain("working tree changed");
+    expect(inspection.changedFiles).toEqual(["a.ts", "b.ts"]);
+    expect(inspection.report.failedSteps.map((step) => step.name)).toContain("stability");
+    expect(passCache.key).toBeNull();
+    expect(tracker.getChangedFiles()).toEqual(["a.ts", "b.ts"]);
+  });
+
+  it("revalidates a cache hit before clearing the live tracker", async () => {
+    const tracker = createChangedFileTracker();
+    tracker.add("a.ts", dir);
+    const config = cacheableConfig();
+    const passCache = createPassCache();
+    const initial = stubRun((cmd) => (cmd[0] === "git" ? NO_GIT() : {}));
+    expect(
+      (
+        await inspectCompletion({
+          run: initial.run,
+          config,
+          directory: dir,
+          trackerFiles: tracker.getChangedFiles(),
+          getTrackerFiles: () => tracker.getChangedFiles(),
+          passCache,
+        })
+      ).ok,
+    ).toBe(true);
+    expect(passCache.key).not.toBeNull();
+
+    let markGitStarted!: () => void;
+    const gitStarted = new Promise<void>((resolve) => {
+      markGitStarted = resolve;
+    });
+    let releaseGit!: () => void;
+    const pendingGit = new Promise<void>((resolve) => {
+      releaseGit = resolve;
+    });
+    let firstGit = true;
+    const commands: string[][] = [];
+    const run: RunCommand = async (command) => {
+      commands.push(command);
+      if (command[0] === "git") {
+        if (firstGit) {
+          firstGit = false;
+          markGitStarted();
+          await pendingGit;
+        }
+        return NO_GIT();
+      }
+      return { stdout: "", stderr: "", exitCode: 0, timedOut: false };
+    };
+    const blockCounts = createBlockStore(undefined);
+    const stuckSnapshots = createStuckSnapshotStore(undefined);
+    const { log } = stubLog();
+    const pending = evaluateCompletion({
+      run,
+      config,
+      directory: dir,
+      sessionID: "cache-race",
+      tracker,
+      blockCounts,
+      stuckSnapshots,
+      passCache,
+      log,
+    });
+    await gitStarted;
+    writeFileSync(join(dir, "b.ts"), "export const b = true;\n");
+    tracker.add("b.ts", dir);
+    releaseGit();
+    const verdict = await pending;
+    expect(verdict.decision).toBe("blocked");
+    expect("summary" in verdict ? verdict.summary : "").toContain("working tree changed");
+    expect(tracker.getChangedFiles()).toEqual(["a.ts", "b.ts"]);
+    expect(passCache.key).toBeNull();
+    expect(commands.filter((command) => command[0] !== "git")).toEqual([]);
+  });
+
+  it("rechecks tracker generation after the revalidation Git read", async () => {
+    const tracker = createChangedFileTracker();
+    tracker.add("a.ts", dir);
+    const config = cacheableConfig();
+    const passCache = createPassCache();
+    const initial = stubRun((cmd) => (cmd[0] === "git" ? NO_GIT() : {}));
+    expect(
+      (
+        await inspectCompletion({
+          run: initial.run,
+          config,
+          directory: dir,
+          trackerFiles: tracker.getChangedFiles(),
+          getTrackerFiles: () => tracker.getChangedFiles(),
+          passCache,
+        })
+      ).ok,
+    ).toBe(true);
+
+    let markRevalidating!: () => void;
+    const revalidating = new Promise<void>((resolve) => {
+      markRevalidating = resolve;
+    });
+    let releaseGit!: () => void;
+    const pendingGit = new Promise<void>((resolve) => {
+      releaseGit = resolve;
+    });
+    let gitCalls = 0;
+    const run: RunCommand = async (command) => {
+      if (command[0] === "git") {
+        gitCalls += 1;
+        if (gitCalls === 2) {
+          markRevalidating();
+          await pendingGit;
+        }
+        return NO_GIT();
+      }
+      return { stdout: "", stderr: "", exitCode: 0, timedOut: false };
+    };
+    const { log } = stubLog();
+    const pending = evaluateCompletion({
+      run,
+      config,
+      directory: dir,
+      sessionID: "cache-revalidation-race",
+      tracker,
+      blockCounts: createBlockStore(undefined),
+      stuckSnapshots: createStuckSnapshotStore(undefined),
+      passCache,
+      log,
+    });
+    const stage = await Promise.race([
+      revalidating.then(() => "second-read" as const),
+      pending.then(() => "settled" as const),
+    ]);
+    if (stage === "settled") {
+      // Older implementations returned before the second read existed. Fail
+      // by the behavioral assertion, never by waiting for a read that will
+      // not arrive.
+      expect((await pending).decision).toBe("blocked");
+      return;
+    }
+    writeFileSync(join(dir, "b.ts"), "export const b = true;\n");
+    tracker.add("b.ts", dir);
+    releaseGit();
+    const verdict = await pending;
+    expect(verdict.decision).toBe("blocked");
+    expect(tracker.getChangedFiles()).toEqual(["a.ts", "b.ts"]);
+    expect(passCache.key).toBeNull();
+    expect(gitCalls).toBe(2);
+  });
+
+  it("does not skip unchanged when an edit lands during the initial Git read", async () => {
+    const tracker = createChangedFileTracker();
+    let markGitStarted!: () => void;
+    const gitStarted = new Promise<void>((resolve) => {
+      markGitStarted = resolve;
+    });
+    let releaseGit!: () => void;
+    const pendingGit = new Promise<void>((resolve) => {
+      releaseGit = resolve;
+    });
+    const commands: string[][] = [];
+    const run: RunCommand = async (command) => {
+      commands.push(command);
+      if (command[0] === "git") {
+        markGitStarted();
+        await pendingGit;
+        return NO_GIT();
+      }
+      return { stdout: "", stderr: "new edit fails", exitCode: 1, timedOut: false };
+    };
+    const { log } = stubLog();
+    const pending = evaluateCompletion({
+      run,
+      config: cacheableConfig(),
+      directory: dir,
+      sessionID: "skip-race",
+      tracker,
+      blockCounts: createBlockStore(undefined),
+      stuckSnapshots: createStuckSnapshotStore(undefined),
+      passCache: createPassCache(),
+      log,
+    });
+    await gitStarted;
+    writeFileSync(join(dir, "b.ts"), "export const b = true;\n");
+    tracker.add("b.ts", dir);
+    releaseGit();
+    const verdict = await pending;
+    expect(verdict.decision).toBe("blocked");
+    expect(tracker.getChangedFiles()).toEqual(["b.ts"]);
+    expect(commands.some((command) => command[0] === "npm")).toBe(true);
   });
 
   it("re-runs when gate config changes", async () => {

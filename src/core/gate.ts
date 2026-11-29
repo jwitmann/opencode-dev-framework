@@ -33,6 +33,8 @@ export interface ChangedFileTracker {
   /** True when the (normalized) path is already tracked. */
   has: (filePath: string, directory?: string) => boolean;
   getChangedFiles: () => string[];
+  /** Monotonic mutation generation; increments on every accepted add and clear. */
+  getGeneration: () => number;
   clearChangedFiles: () => void;
 }
 
@@ -60,6 +62,7 @@ function normalizeTrackedPath(filePath: string, directory?: string): string {
  */
 export function createChangedFileTracker(): ChangedFileTracker {
   const files = new Set<string>();
+  let generation = 0;
   return {
     add(filePath, directory) {
       const candidate = normalizeTrackedPath(filePath, directory);
@@ -67,6 +70,7 @@ export function createChangedFileTracker(): ChangedFileTracker {
         return false;
       }
       files.add(candidate);
+      generation += 1;
       return true;
     },
     has(filePath, directory) {
@@ -75,8 +79,12 @@ export function createChangedFileTracker(): ChangedFileTracker {
     getChangedFiles() {
       return [...files];
     },
+    getGeneration() {
+      return generation;
+    },
     clearChangedFiles() {
       files.clear();
+      generation += 1;
     },
   };
 }

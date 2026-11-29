@@ -1,6 +1,6 @@
 # Pi adapter
 
-> Status: implemented (96 adapter tests, full suite green);
+> Status: implemented (115 adapter tests, full suite green);
 > enforcement live-proven on Pi 1.7.0 (guard-deny, pre-flight
 > artifact release, post-edit lint feedback, settlement continuation,
 > budget stand-down, advisory/off, specialist subprocess dispatch).
@@ -89,10 +89,11 @@ Command semantics are shared in the [command reference](commands.md). The
 following covers Pi registration and rendering only.
 
 - **Constitution**: `before_agent_start` sets the constitution, duty
-  roster, and startup drift mention as structured `systemPromptOptions.sections`  under stable ODF keys — the agent works under the contract from its
-  first step. Sections are only rewritten when content changes (no
-  duplicate injection, no prompt-cache churn). Live: the agent cited
-  the framework rules as its governing contract unprompted.
+  roster, and startup drift mention as structured
+  `systemPromptOptions.sections` under stable ODF keys — the agent works
+  under the contract from its first step. Sections are only rewritten when
+  content changes (no duplicate injection, no prompt-cache churn). Live: the
+  agent cited the framework rules as its governing contract unprompted.
 - **`/df-verify`**: runs the full completion gate on demand;
   `DEV_FRAMEWORK_VERDICT: PASS/FAIL`, never blocks or continues.
 - **`/df-profile <off|advisory|standard|strict>`**: switches profile;

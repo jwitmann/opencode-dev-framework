@@ -21,8 +21,9 @@
  * source and the `cwd` for every subprocess.
  *
  * State is memory-only: Pi exposes no storage seam, so per-session
- * scopes live in a map pruned on `session_shutdown` and block /
- * no-progress stores reset on directory rebuild (documented reset,
+ * scopes live in a map pruned on `session_shutdown`; tracker, pass cache,
+ * block, and no-progress stores are session-owned so stale async work
+ * cannot mutate a replacement lifecycle (documented memory-only reset,
  * matching the plan's temporary-memory acceptance).
  *
  * Logging: Pi exposes no extension logger, so the adapter writes
@@ -43,7 +44,7 @@ import {
   parseIgnoreToolInput,
   verifyGate,
 } from "../../core/commands.js";
-import { clearConfigCache, loadConfig } from "../../core/config.js";
+import { clearConfigCache, configMtimeMs, loadConfig } from "../../core/config.js";
 import { renderHelp, renderRuntimeStatus, renderStatus } from "../../core/format-status.js";
 import { createChangedFileTracker } from "../../core/gate.js";
 import {
@@ -79,7 +80,6 @@ import {
   runCompletion,
   safeLog,
   setActiveState,
-  setFallbackLog,
   stampRuntimeStatus,
 } from "../../core/run-hooks.js";
 import { readRuntimeStatus } from "../../core/runtime-status.js";
@@ -403,15 +403,22 @@ interface PiSessionScope {
   settlementDispatched: boolean;
   /** Gate signature already reviewed by dispatched specialists, if any. */
   lastDispatchedSignature: string | null;
+  /**
+   * This session's own hook state: tracker, pass cache, ignores, and
+   * host-bound log/run are per-session. Config, lint limiter, and block
+   * stores stay shared with the factory through references.
+   */
+  state: HookState;
 }
 
-function freshScope(): PiSessionScope {
+function freshScope(state: HookState): PiSessionScope {
   return {
     injected: new Map(),
     driftDone: false,
     driftLine: null,
     settlementDispatched: false,
     lastDispatchedSignature: null,
+    state,
   };
 }
 
@@ -645,15 +652,6 @@ export default function (pi: PiApi): void {
     };
   }
 
-  setFallbackLog(makeLog());
-
-  /**
-   * `RunCommand` over the resolved host executor (see `resolveExec`):
-   * the `(string[], {cwd, timeout})` shape core expects. Pi's `killed`
-   * covers timeout, abort, and output-cap truncation; it maps to
-   * `timedOut` as the closest core signal (documented approximation —
-   * the gate treats it as a retry, never as a pass).
-   */
   /**
    * Resolve the host's command executor: the per-event context's exec
    * (older hosts) first, then the ExtensionAPI's exec (Pi ≥1.7 moved it
@@ -670,8 +668,18 @@ export default function (pi: PiApi): void {
     return undefined;
   }
 
-  function runOverExec(ctx: PiExtensionContext, dir: string) {
-    return async (command: string[], options: { cwd?: string; timeout?: number } = {}) => {
+  /**
+   * `RunCommand` over the resolved host executor (see `resolveExec`):
+   * the `(string[], {cwd, timeout})` shape core expects. Pi's `killed`
+   * covers timeout, abort, and output-cap truncation; it maps to
+   * `timedOut` as the closest core signal (documented approximation —
+   * the gate treats it as a retry, never as a pass).
+   */
+  function runOverExec(ctx: PiExtensionContext, dir: string, signal?: AbortSignal) {
+    return async (
+      command: string[],
+      options: { cwd?: string; timeout?: number; signal?: AbortSignal } = {},
+    ) => {
       const [head, ...rest] = command;
       if (head === undefined) {
         return { stdout: "", stderr: "empty command", exitCode: 127, timedOut: false };
@@ -684,6 +692,7 @@ export default function (pi: PiApi): void {
         const result = await exec(head, rest, {
           cwd: options.cwd ?? dir,
           timeout: (options.timeout ?? 60) * 1000,
+          signal: options.signal ?? signal,
         });
         return {
           stdout: result.stdout,
@@ -707,13 +716,108 @@ export default function (pi: PiApi): void {
     };
   }
 
-  function scopeFor(sessionId: string): PiSessionScope {
+  /** Build a session-owned HookState; shared resources are referenced, not copied. */
+  function newSessionState(ctx: PiExtensionContext): HookState {
+    const base = hook;
+    if (base === null) {
+      throw new Error("Pi session state requires a mounted project");
+    }
+    const blockCounts = new Map<string, number>();
+    return {
+      directory: base.directory,
+      config: base.config,
+      initialEnforceable: snapshotEnforceable(base.config),
+      log: makeLog(ctx),
+      run: runOverExec(ctx, base.directory),
+      tracker: createChangedFileTracker(),
+      constitution: base.constitution,
+      blockCounts,
+      blocks: createBlockStore(undefined, blockCounts),
+      stuckSnapshots: createStuckSnapshotStore(undefined),
+      lintLimiter: base.lintLimiter,
+      passCache: createPassCache(),
+      sessionIgnores: [],
+      lastConfigCheck: 0,
+      lastIdleHandled: new Map<string, number>(),
+    };
+  }
+
+  /** Refresh shared references from a captured factory config without touching session-owned fields. */
+  function syncShared(state: HookState, base: HookState | null = hook): void {
+    if (base === null || state === base) {
+      return;
+    }
+    state.directory = base.directory;
+    state.config = base.config;
+    state.constitution = base.constitution;
+    state.lintLimiter = base.lintLimiter;
+    state.precommitAvailable = base.precommitAvailable;
+    state.configMtime = base.configMtime;
+    state.lastConfigCheck = base.lastConfigCheck;
+    state.seams = base.seams;
+  }
+
+  /** Clear the status projection on teardown only when this factory owns it. */
+  function clearActiveIfOwned(): void {
+    const active = getActiveState();
+    if (active === null) {
+      return;
+    }
+    const owned =
+      active === hook ||
+      (unknownScope !== null && active === unknownScope.state) ||
+      [...sessions.values()].some((scope) => scope.state === active);
+    if (owned) {
+      setActiveState(null);
+    }
+  }
+
+  let unknownScope: PiSessionScope | null = null;
+
+  /** Whether a state still belongs to the mounted project generation. */
+  function isLiveState(state: HookState, base: HookState): boolean {
+    if (hook !== base) {
+      return false;
+    }
+    if (state === base || unknownScope?.state === state) {
+      return true;
+    }
+    return [...sessions.values()].some((scope) => scope.state === state);
+  }
+
+  function scopeFor(ctx: PiExtensionContext): PiSessionScope {
+    const sessionId = sessionIdOf(ctx);
+    if (sessionId === "unknown") {
+      // A degraded identity gets one persistent fallback scope so its
+      // tracker survives between calls. It never enters the session map,
+      // so it cannot poison a known session's state.
+      if (unknownScope === null) {
+        unknownScope = freshScope(newSessionState(ctx));
+      }
+      return unknownScope;
+    }
     let scope = sessions.get(sessionId);
     if (scope === undefined) {
-      scope = freshScope();
+      scope = freshScope(newSessionState(ctx));
       sessions.set(sessionId, scope);
     }
     return scope;
+  }
+
+  /** Resolve the live session state and mark it current for tool/status readers. */
+  function stateFor(ctx: PiExtensionContext): HookState | null {
+    if (hook === null) {
+      return null;
+    }
+    const scope = scopeFor(ctx);
+    syncShared(scope.state);
+    // Host-bound capabilities belong to the live event, not the first
+    // session start: rebind per call so abort signals and UI routing
+    // follow the caller, never another session.
+    scope.state.log = makeLog(ctx);
+    scope.state.run = runOverExec(ctx, hook.directory, ctx.signal);
+    setActiveState(scope.state);
+    return scope.state;
   }
 
   pi.on("session_start", async (event, ctx) => {
@@ -722,33 +826,38 @@ export default function (pi: PiApi): void {
     if (dir === "") {
       // Fail closed: no project directory, no enforcement.
       await makeLog(ctx)("error", "session_start without a working directory — ODF gates disabled");
+      clearActiveIfOwned();
       hook = null;
       directory = "";
-      setActiveState(null);
+      sessions.clear();
+      unknownScope = null;
       return;
     }
     const sessionId = sessionIdOf(ctx);
-    // A new runtime or project replacement rebuilds from scratch: never
-    // let an earlier in-memory PASS bless the current tree. Rebuilds are
-    // host-forced: the Pi factory receives no ctx, so the project
-    // directory is only known per session_start event.
+    // Every lifecycle generation reads the on-disk config before taking
+    // its session-start baseline. The ordinary event path is mtime-throttled;
+    // a new/resumed/forked session must not snapshot that stale cache.
+    let config: ResolvedConfig;
+    try {
+      clearConfigCache();
+      config = loadConfig(dir);
+    } catch (error) {
+      await makeLog(ctx)(
+        "error",
+        `loadConfig(${dir}) failed: ${(error as Error)?.message ?? error} — ODF gates disabled`,
+      );
+      clearActiveIfOwned();
+      hook = null;
+      directory = dir;
+      sessions.clear();
+      unknownScope = null;
+      return;
+    }
+    const startedAt = Date.now();
+    const startedConfigMtime = configMtimeMs(dir);
+    // A project replacement rebuilds shared resources from scratch: never
+    // let an earlier in-memory PASS bless the current tree.
     if (hook === null || directory !== dir) {
-      let config: ResolvedConfig;
-      try {
-        config = loadConfig(dir);
-      } catch (error) {
-        // Honestly dormant, not stale: a failed rebuild must not leave
-        // the previous directory's hook live for this directory.
-        await makeLog(ctx)(
-          "error",
-          `loadConfig(${dir}) failed: ${(error as Error)?.message ?? error} — ODF gates disabled`,
-        );
-        hook = null;
-        directory = dir;
-        sessions.clear();
-        setActiveState(null);
-        return;
-      }
       const log = makeLog(ctx);
       const blockCounts = new Map<string, number>();
       hook = {
@@ -765,31 +874,35 @@ export default function (pi: PiApi): void {
         lintLimiter: createLintLimiter(),
         passCache: createPassCache(),
         sessionIgnores: [],
-        lastConfigCheck: 0,
+        configMtime: startedConfigMtime,
+        configReloadGeneration: 1,
+        lastConfigCheck: startedAt,
         lastIdleHandled: new Map<string, number>(),
       };
       directory = dir;
       sessions.clear();
-      setActiveState(hook);
+      unknownScope = null;
     } else {
-      // Same directory, later session: rebind the host-bound seams so
-      // notifications and subprocesses attribute to this session's ctx,
-      // not the first session's.
-      hook.log = makeLog(ctx);
-      hook.run = runOverExec(ctx, hook.directory);
+      // Same project, new lifecycle generation: shared resources survive,
+      // while the new session alone gets the fresh enforceable baseline.
+      // Invalidate any older in-flight reload before this direct commit.
+      hook.configReloadGeneration = (hook.configReloadGeneration ?? 0) + 1;
+      hook.config = config;
+      hook.initialEnforceable = snapshotEnforceable(config);
+      hook.constitution = null;
+      hook.configMtime = startedConfigMtime;
+      hook.lastConfigCheck = startedAt;
     }
     // Every start reason (startup, reload, new, resume, fork) gets a
-    // fresh injection scope and a cleared pass cache: a resumed or
-    // forked session re-verifies from scratch, never reusing a PASS
-    // another session earned.
-    sessions.set(sessionId, freshScope());
-    if (
-      hook !== null &&
-      (event.reason === "new" || event.reason === "resume" || event.reason === "fork")
-    ) {
-      hook.passCache.key = null;
-      hook.passCache.summary = null;
+    // fresh session scope and state: a resumed or forked session
+    // re-verifies from scratch, never reusing another session's PASS.
+    const scope = freshScope(newSessionState(ctx));
+    if (sessionId === "unknown") {
+      unknownScope = scope;
+    } else {
+      sessions.set(sessionId, scope);
     }
+    setActiveState(scope.state);
     // Runtime snapshot for status surfaces (fire-and-forget, never
     // throws): "armed" until a gate evaluation reports otherwise. Only
     // for live mounts — a failed config load stays snapshot-silent.
@@ -801,8 +914,16 @@ export default function (pi: PiApi): void {
 
   pi.on("session_shutdown", async (event, ctx) => {
     const sessionId = sessionIdOf(ctx);
-    if (sessionId !== "unknown") {
+    const scope = sessionId === "unknown" ? unknownScope : sessions.get(sessionId);
+    if (sessionId === "unknown") {
+      unknownScope = null;
+    } else {
       sessions.delete(sessionId);
+    }
+    // The active state is only a status projection. Clear it when this
+    // exact session owns it; a sibling shutting down must not clear it.
+    if (scope !== undefined && scope !== null && getActiveState() === scope.state) {
+      setActiveState(null);
     }
     await safeLog(hook, "debug", `session ended (${event.reason})`, {
       sessionID: sessionId,
@@ -810,46 +931,74 @@ export default function (pi: PiApi): void {
   });
 
   pi.on("before_agent_start", async (event, ctx) => {
-    const current = hook;
+    const base = hook;
     // Dormant before any successful session_start (broken config): never
     // let a missing mount break run assembly.
-    if (current === null) {
+    if (base === null) {
       return undefined;
     }
+    const sessionId = sessionIdOf(ctx);
+    const registeredScope = scopeFor(ctx);
+    const configGeneration = () => base.configReloadGeneration ?? 0;
+    const isCurrentGeneration = (expectedConfig: number) =>
+      isLiveState(registeredScope.state, base) && configGeneration() === expectedConfig;
     try {
-      await reloadConfigIfChanged(current);
-      // No `off` early-return: an off profile yields an empty `desired`
-      // below, so the removal path strips sections a previous profile
-      // injected instead of leaving them stale.
-      const sessionId = sessionIdOf(ctx);
-      // Degraded identity ("unknown") never enters the dedup map: always
-      // write, so a broken session manager can only cause prompt-cache
-      // churn, never a missing constitution.
-      const scope = sessionId === "unknown" ? freshScope() : scopeFor(sessionId);
-      // The constitution lives in core-owned `current.constitution`:
-      // `reloadConfigIfChanged` above already refreshed it (with the
-      // config) when the config file moved, so only a first sighting
-      // needs an explicit load — the DSH `agent/pre-step` shape.
-      if (current.constitution === null) {
-        const loaded = await loadConstitution(current.config, current.directory);
-        current.constitution = loaded.constitution;
+      if (!isLiveState(registeredScope.state, base)) {
+        return undefined;
+      }
+      await reloadConfigIfChanged(base);
+      if (!isLiveState(registeredScope.state, base)) {
+        return undefined;
+      }
+      const expectedConfig = configGeneration();
+      // Constitution is project-shared, not session-owned. Load it on the
+      // base state before syncing the session, otherwise each prompt would
+      // copy null back from the base and re-read every rule file.
+      if (base.constitution === null) {
+        const loaded = await loadConstitution(base.config, base.directory);
+        if (!isCurrentGeneration(expectedConfig)) {
+          return undefined;
+        }
+        base.constitution = loaded.constitution;
         if (loaded.warning !== undefined) {
-          await safeLog(current, "warn", loaded.warning);
+          await makeLog(ctx)("warn", loaded.warning);
         }
       }
+      if (!isCurrentGeneration(expectedConfig)) {
+        return undefined;
+      }
+      const current = stateFor(ctx);
+      if (current === null || current !== registeredScope.state) {
+        return undefined;
+      }
+      // No `off` early-return: an off profile yields an empty `desired`
+      // below, so the removal path strips sections a previous profile
+      // injected instead of leaving them stale. Degraded identity always
+      // rewrites rather than risking a missing constitution.
+      const scope =
+        sessionId === "unknown" && unknownScope !== null
+          ? { ...unknownScope, injected: new Map(), driftDone: false, driftLine: null }
+          : registeredScope;
       let driftLine: string | null = scope.driftLine;
       if (!scope.driftDone) {
         scope.driftDone = true;
         try {
           // No skill-mirror root: Pi defines no `.dsh/skills`-style
           // mirror yet, so the drift line covers templates only.
-          driftLine = driftMentionLine(await checkTemplateUpdates(current.directory));
+          const detected = driftMentionLine(await checkTemplateUpdates(current.directory));
+          if (!isCurrentGeneration(expectedConfig)) {
+            return undefined;
+          }
+          driftLine = detected;
           scope.driftLine = driftLine;
         } catch (error) {
           await safeLog(current, "debug", "startup drift check failed silently", {
             error: String(error),
           });
         }
+      }
+      if (!isCurrentGeneration(expectedConfig)) {
+        return undefined;
       }
       const desired = buildPiSections({
         constitution: current.constitution,
@@ -884,8 +1033,7 @@ export default function (pi: PiApi): void {
     } catch (error) {
       // Injection is advisory by nature (the gates still enforce): never
       // let a load failure break run assembly.
-      await safeLog(
-        current,
+      await makeLog(ctx)(
         "warn",
         `before_agent_start inject error (fail-open): ${(error as Error)?.message ?? error}`,
       );
@@ -893,15 +1041,19 @@ export default function (pi: PiApi): void {
     }
   });
 
-  pi.on("tool_call", async (event, _ctx) => {
-    const current = hook;
+  pi.on("tool_call", async (event, ctx) => {
+    const base = hook;
     // Dormant before any successful session_start: allow, never break
     // tool execution for a mount that never happened.
-    if (current === null) {
+    if (base === null) {
       return undefined;
     }
     try {
-      await reloadConfigIfChanged(current);
+      await reloadConfigIfChanged(base);
+      const current = stateFor(ctx);
+      if (current === null) {
+        return undefined;
+      }
       // Fully off means no gates of any kind. `protect_off` only stands
       // down the *guardrails* — pre-flight below still fires under it,
       // mirroring the sibling adapters (bail on profile-off only).
@@ -910,6 +1062,8 @@ export default function (pi: PiApi): void {
       }
       const paths = extractPiPaths(event.toolName, event.input);
       const command = extractPiCommand(event.toolName, event.input);
+      const shellTargets =
+        command === undefined ? [] : extractPiShellTargets(event.toolName, command);
       // Children never write the parent's review artifact. Not a
       // guardrail — it fires under `protect_off` too — so it sits above
       // both pre-flight and the guard tiers, where the specific duty
@@ -918,12 +1072,11 @@ export default function (pi: PiApi): void {
       // the duty is theirs. Reviewer subprocesses carry an explicit role
       // instead (dispatched session id, opt-in env flag).
       {
-        const candidates =
-          command === undefined
-            ? paths
-            : [...paths, ...extractPiShellTargets(event.toolName, command)];
+        const candidates = command === undefined ? paths : [...paths, ...shellTargets];
         if (candidates.some((p) => isReviewArtifact(p, current.directory))) {
-          if (hasParentToolCall(event)) {
+          // Nested calls carry parent evidence in-process; dispatched
+          // reviewers are separate processes and use their explicit role.
+          if (hasParentToolCall(event) || (await resolvePiChild(ctx))) {
             const reason = childArtifactDenial();
             if (current.config.profile === "advisory") {
               await safeLog(current, "warn", reason, { tool: event.toolName });
@@ -939,7 +1092,7 @@ export default function (pi: PiApi): void {
       // paths are gated — shell tools fall through to the guard tiers
       // below, exactly like `preflightBlockReason` returning null for
       // non-file tools on the other adapters.
-      if (current.config.preflight.length > 0) {
+      if (current.config.preflight.length > 0 && paths.length > 0) {
         const artifact = await artifactStateFirst(current.directory, PREFLIGHT_RELS);
         for (const filePath of paths) {
           const reason = preflightBlockReason(
@@ -972,7 +1125,7 @@ export default function (pi: PiApi): void {
           });
           return toPiBlock(verdict);
         }
-        for (const target of extractPiShellTargets(event.toolName, command)) {
+        for (const target of shellTargets) {
           const fileVerdict = decideFileGuard(
             current.config,
             target,
@@ -1012,25 +1165,29 @@ export default function (pi: PiApi): void {
       // standard/strict fail closed — a guard that cannot evaluate must
       // not silently permit.
       const message = `tool_call guard error: ${(error as Error)?.message ?? error}`;
-      if (guardErrorDecision(current.config.profile) === "deny") {
-        await safeLog(current, "error", message);
+      if (guardErrorDecision(base.config.profile) === "deny") {
+        await makeLog(ctx)("error", message);
         return { block: true, reason: message };
       }
-      await safeLog(current, "warn", message);
+      await makeLog(ctx)("warn", message);
       return undefined;
     }
   });
 
-  pi.on("tool_result", async (event, _ctx) => {
-    const current = hook;
+  pi.on("tool_result", async (event, ctx) => {
+    const base = hook;
     // Dormant before any successful session_start: nothing tracked, no
     // feedback — never break result delivery for a mount that never
     // happened.
-    if (current === null) {
+    if (base === null) {
       return undefined;
     }
     try {
-      await reloadConfigIfChanged(current);
+      await reloadConfigIfChanged(base);
+      const current = stateFor(ctx);
+      if (current === null) {
+        return undefined;
+      }
       // Only a fully-off profile skips tracking and lint: `protect_off`
       // stands down guardrails, not the per-edit evidence the gate reads.
       if (current.config.profile === "off") {
@@ -1057,6 +1214,9 @@ export default function (pi: PiApi): void {
           current.run,
           current.directory,
         );
+        // This probe is project-shared; retain it on the base so the next
+        // sync does not reset every session to undefined and probe again.
+        base.precommitAvailable = current.precommitAvailable;
       }
       const timeout = current.config.gate?.timeout;
       const reports: string[] = [];
@@ -1155,8 +1315,7 @@ export default function (pi: PiApi): void {
       }
       return undefined;
     } catch (error) {
-      await safeLog(
-        current,
+      await makeLog(ctx)(
         "warn",
         `tool_result feedback error (fail-open): ${(error as Error)?.message ?? error}`,
       );
@@ -1165,12 +1324,18 @@ export default function (pi: PiApi): void {
   });
 
   pi.on("agent_before_settle", async (event, ctx) => {
-    const current = hook;
+    const base = hook;
+    // Read through a function: AbortSignal is live across awaits, so a
+    // one-time TypeScript property narrowing must not hide a later abort.
+    const isAborted = () => ctx.signal?.aborted === true;
     // Dormant before any successful session_start: never block settling
     // for a mount that never happened.
-    if (current === null) {
+    if (base === null) {
       return undefined;
     }
+    const sessionId = sessionIdOf(ctx);
+    const scope = scopeFor(ctx);
+    const isCurrentGeneration = () => isLiveState(scope.state, base);
     // Child and non-completed skips fire before any gate work — no
     // verdict, no steer, no stamp — and specifically before the config
     // reload below, so a child or a dead run can never mutate shared
@@ -1180,7 +1345,7 @@ export default function (pi: PiApi): void {
     // reviewer child from a user fork, so role is resolved explicitly
     // (env flag, dispatched session id, session-dir marker).
     if (await resolvePiChild(ctx)) {
-      await safeLog(current, "debug", "settlement gate skipped: child session", {
+      await safeLog(base, "debug", "settlement gate skipped: child session", {
         sessionID: sessionIdOf(ctx),
       });
       return undefined;
@@ -1188,31 +1353,50 @@ export default function (pi: PiApi): void {
     // Aborted and errored runs never gate: there is no completed work
     // to verify, and waking a new turn would resurrect a dead run.
     if (event.outcome !== "completed") {
-      await safeLog(current, "debug", `settlement gate skipped: outcome ${event.outcome}`, {
+      await safeLog(base, "debug", `settlement gate skipped: outcome ${event.outcome}`, {
         sessionID: sessionIdOf(ctx),
       });
       return undefined;
     }
+    if (isAborted()) {
+      return undefined;
+    }
     try {
-      await reloadConfigIfChanged(current);
-      // Fully off means no gate of any kind.
-      if (current.config.profile === "off") {
+      // Child identification itself awaited: a project/session replacement
+      // during that read invalidates this settlement before config mutation.
+      if (!isCurrentGeneration()) {
         return undefined;
       }
-      const sessionId = sessionIdOf(ctx);
+      await reloadConfigIfChanged(base);
+      if (!isCurrentGeneration()) {
+        return undefined;
+      }
+      const current = stateFor(ctx);
+      if (current === null || current !== scope.state) {
+        return undefined;
+      }
       const verdict = await runCompletion(current, sessionId);
+      // Shutdown/restart/project replacement and abort all invalidate the
+      // generation that started this evaluation. Never look up-and-create
+      // a replacement scope after an await.
+      if (isAborted() || !isCurrentGeneration()) {
+        return undefined;
+      }
       if (verdict.decision !== "blocked") {
-        const scope = sessionId === "unknown" ? freshScope() : scopeFor(sessionId);
         scope.settlementDispatched = false;
         // A pass/stand-down consumes the previous dispatch: a later
         // re-break re-verifies from scratch, including fresh specialists.
         scope.lastDispatchedSignature = null;
-        stampRuntimeStatus(current.directory, "settlement", "armed");
         await actOnVerdict(current, verdict);
+        if (isCurrentGeneration()) {
+          stampRuntimeStatus(current.directory, "settlement", "armed");
+        }
         return undefined;
       }
       const message = await actOnVerdict(current, verdict);
-      const scope = sessionId === "unknown" ? freshScope() : scopeFor(sessionId);
+      if (!isCurrentGeneration()) {
+        return undefined;
+      }
       if (message === null) {
         // Unreachable armor: a blocked verdict always yields text, but
         // the contract types the message nullable, so degrade to a
@@ -1290,6 +1474,11 @@ export default function (pi: PiApi): void {
         findings.length > 0
           ? `${message}\n\nSpecialist review (read-only children — address each finding or rebut it with evidence, then write the fresh review artifact):\n${findings.join("\n")}`
           : message;
+      // Specialists may take minutes; shutdown/restart or an abort during
+      // their run wins over continuation and metadata writes.
+      if (isAborted() || !isCurrentGeneration()) {
+        return undefined;
+      }
       scope.settlementDispatched = true;
       stampRuntimeStatus(current.directory, "settlement", "idle");
       return {
@@ -1305,8 +1494,7 @@ export default function (pi: PiApi): void {
         continue: true,
       };
     } catch (error) {
-      await safeLog(
-        current,
+      await makeLog(ctx)(
         "warn",
         `agent_before_settle error (fail-open): ${(error as Error)?.message ?? error}`,
       );
@@ -1319,24 +1507,23 @@ export default function (pi: PiApi): void {
   // -------------------------------------------------------------------------
 
   /**
-   * Resolve the live holder for a tool target directory: the mounted
-   * hook when it owns the directory, else a config-only fallback (the
-   * DSH holder idiom — a foreign directory never inherits our tracker
-   * or ignores). The global is checked first so a foreign directory
-   * never inherits this mount's tracker; the closure fallback covers
-   * mounts sharing a process (tests mount several factories against
-   * one global).
+   * Resolve the live holder for a tool target directory from the calling
+   * context, never the process-global active-state projection. Parallel
+   * tools from two sessions may interleave at any await; only `ctx` is
+   * stable evidence of the caller. Foreign directories stay config-only.
    */
-  function resolveHolder(targetDir: string): {
+  function resolveHolder(
+    ctx: PiExtensionContext,
+    targetDir: string,
+  ): {
     hook: HookState | null;
     config: ResolvedConfig;
   } {
-    const live = getActiveState();
-    if (live !== null && live.directory === targetDir) {
-      return { hook: live, config: live.config };
-    }
     if (hook !== null && hook.directory === targetDir) {
-      return { hook, config: hook.config };
+      const current = stateFor(ctx);
+      if (current !== null) {
+        return { hook: current, config: current.config };
+      }
     }
     return { hook: null, config: loadConfig(targetDir) };
   }
@@ -1383,19 +1570,20 @@ export default function (pi: PiApi): void {
   /** Current Pi-specific status: live state plus real limitations. */
   async function piStatusText(ctx: PiCommandContext): Promise<string> {
     const dir = ctx.cwd;
-    const current = hook !== null && hook.directory === dir ? hook : null;
-    if (current !== null) {
-      await reloadConfigIfChanged(current);
+    const base = hook !== null && hook.directory === dir ? hook : null;
+    if (base !== null) {
+      await reloadConfigIfChanged(base);
     }
+    const current = base === null ? null : stateFor(ctx);
     const config = current?.config ?? loadConfig(dir);
-    const dispatched = current !== null ? scopeFor(sessionIdOf(ctx)).settlementDispatched : false;
-    const base = renderStatus(config, current, {
+    const dispatched = current !== null ? scopeFor(ctx).settlementDispatched : false;
+    const text = renderStatus(config, current, {
       formatOwner: "adapter",
       continuationLine: dispatched
         ? "Continuation (settlement): active — the last red gate requested one more provider request"
         : "Continuation (settlement): armed — agent_before_settle will request one continuation on a red gate",
     });
-    return `${base}\n\n${piLimitationLines().join("\n")}`;
+    return `${text}\n\n${piLimitationLines().join("\n")}`;
   }
 
   /**
@@ -1750,12 +1938,15 @@ export default function (pi: PiApi): void {
         ...def,
         execute: async (...outer: unknown[]) => {
           const ctx = resolveToolCtx(outer);
+          // Concrete tools resolve their holder from ctx after the child
+          // check's await, so parallel sessions never route through the
+          // global status projection.
           const toolCallId = typeof outer[0] === "string" ? outer[0] : "unknown-tool-call";
           const params = outer[1];
           const signal = outer[2] instanceof AbortSignal ? outer[2] : undefined;
           const denial = await childToolDenial(def.name, ctx);
           if (denial !== null) {
-            await safeLog(getActiveState(), "warn", denial, { tool: def.name });
+            await makeLog(ctx)("warn", denial, { tool: def.name });
             return { content: [{ type: "text", text: denial }], details: {} };
           }
           try {
@@ -1775,7 +1966,7 @@ export default function (pi: PiApi): void {
         },
       });
     } catch (error) {
-      void safeLog(getActiveState(), "warn", `agent tool ${def.name} rejected by host`, {
+      void makeLog()("warn", `agent tool ${def.name} rejected by host`, {
         error: String((error as Error)?.message ?? error),
       });
     }
@@ -1788,9 +1979,16 @@ export default function (pi: PiApi): void {
    * report the write in the same tick and skip the reload).
    */
   async function reloadNow(current: HookState): Promise<void> {
-    current.lastConfigCheck = 0;
-    current.configMtime = undefined;
-    await reloadConfigIfChanged(current);
+    const base = hook ?? current;
+    base.lastConfigCheck = 0;
+    base.configMtime = undefined;
+    await reloadConfigIfChanged(base);
+    // The awaited reload may overlap a project replacement or session
+    // restart. Synchronize only from the captured base into a holder that
+    // is still registered in that same generation.
+    if (current !== base && isLiveState(current, base)) {
+      syncShared(current, base);
+    }
   }
 
   // -- df-status ------------------------------------------------------------
@@ -1875,10 +2073,11 @@ export default function (pi: PiApi): void {
     handler: async (_args, ctx) => {
       try {
         ctx.signal?.throwIfAborted();
-        const current = hook !== null && hook.directory === ctx.cwd ? hook : null;
-        if (current !== null) {
-          await reloadConfigIfChanged(current);
+        const base = hook !== null && hook.directory === ctx.cwd ? hook : null;
+        if (base !== null) {
+          await reloadConfigIfChanged(base);
         }
+        const current = base === null ? null : stateFor(ctx);
         const { holder, config } =
           current !== null
             ? { holder: current, config: current.config }
@@ -1907,12 +2106,17 @@ export default function (pi: PiApi): void {
     handler: async (args, ctx) => {
       try {
         ctx.signal?.throwIfAborted();
-        const current = hook !== null && hook.directory === ctx.cwd ? hook : null;
+        const base = hook !== null && hook.directory === ctx.cwd ? hook : null;
+        if (base === null) {
+          await showText(ctx, "df-ignore unavailable: no live session for this project.", "error");
+          return;
+        }
+        await reloadConfigIfChanged(base);
+        const current = stateFor(ctx);
         if (current === null) {
           await showText(ctx, "df-ignore unavailable: no live session for this project.", "error");
           return;
         }
-        await reloadConfigIfChanged(current);
         let parsed: DfIgnoreArgs;
         try {
           parsed = parseIgnoreArgs(args);
@@ -1956,9 +2160,7 @@ export default function (pi: PiApi): void {
           deliver: async (text) => {
             deliverHandoff("odf-init-brief", text);
           },
-          note: async (level, message, extra) => {
-            await safeLog(getActiveState(), level, message, extra);
-          },
+          note: makeLog(ctx),
         });
         if (!delivered) {
           await showText(ctx, "df-init: project already configured and clean.");
@@ -2022,7 +2224,7 @@ export default function (pi: PiApi): void {
     execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
       const args = params as { directory?: string };
       const targetDir = resolveTargetDir(ctx, args.directory);
-      let { hook: holder, config } = resolveHolder(targetDir);
+      let { hook: holder, config } = resolveHolder(ctx, targetDir);
       if (holder !== null) {
         await reloadNow(holder);
         config = holder.config;
@@ -2068,7 +2270,7 @@ export default function (pi: PiApi): void {
         return textResult(`Invalid profile "${args.profile}". Valid values: ${valid.join(", ")}.`);
       }
       const message = await changeProfile(targetDir, profile as Profile);
-      const { hook: holder } = resolveHolder(targetDir);
+      const { hook: holder } = resolveHolder(ctx, targetDir);
       if (holder !== null) {
         await reloadNow(holder);
       }
@@ -2115,7 +2317,7 @@ export default function (pi: PiApi): void {
       if (!validated.ok) return textResult(validated.error);
       const { directory: requestedDirectory, ...parsed } = validated.args;
       const targetDir = resolveTargetDir(ctx, requestedDirectory);
-      let { hook: holder, config } = resolveHolder(targetDir);
+      let { hook: holder, config } = resolveHolder(ctx, targetDir);
       if (holder !== null) {
         await reloadNow(holder);
         config = holder.config;
@@ -2160,7 +2362,7 @@ export default function (pi: PiApi): void {
     execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
       const args = params as { directory?: string };
       const targetDir = resolveTargetDir(ctx, args.directory);
-      let { hook: holder, config } = resolveHolder(targetDir);
+      let { hook: holder, config } = resolveHolder(ctx, targetDir);
       if (holder !== null) {
         await reloadNow(holder);
         config = holder.config;
