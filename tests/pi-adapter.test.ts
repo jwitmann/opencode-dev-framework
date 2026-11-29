@@ -1667,7 +1667,7 @@ describe("pi adapter slice 5: tools and human commands", () => {
     tools: PiRecordedTool[];
     sent: PiSentMessage[];
     spawned: string[][];
-    command: (name: string, args?: string, hasUI?: boolean) => Promise<unknown>;
+    command: (input: string, hasUI?: boolean) => Promise<unknown>;
     tool: (name: string, input?: unknown) => Promise<unknown>;
   }
 
@@ -1728,7 +1728,7 @@ describe("pi adapter slice 5: tools and human commands", () => {
     };
   }
 
-  function trackFile(dir: string, name: string): void {
+  function trackFile(name: string, dir: string): void {
     writeFileSync(join(dir, name), "content\n", "utf8");
     getActiveState()?.tracker.add(name, dir);
   }
@@ -1783,7 +1783,7 @@ describe("pi adapter slice 5: tools and human commands", () => {
   it("displays status text without a model turn and reports real limits", async () => {
     const dir = isolatedDir("profile: standard\n");
     const harness = await mountSlice5(dir, "s-1");
-    trackFile(dir, "a.ts");
+    trackFile("a.ts", dir);
     const logged: string[] = [];
     const logSpy = vi.spyOn(console, "log").mockImplementation((text: unknown) => {
       logged.push(String(text));
@@ -1804,7 +1804,7 @@ describe("pi adapter slice 5: tools and human commands", () => {
   it("shows block counts and dispatched continuation after a red gate", async () => {
     const dir = isolatedDir("profile: standard\n");
     const harness = await mountSlice5(dir, "s-1");
-    trackFile(dir, "a.ts");
+    trackFile("a.ts", dir);
     await harness.handlers.agent_before_settle?.(
       { type: "agent_before_settle", entries: [], continue: false, outcome: "completed" },
       harness.ctx,
@@ -2027,5 +2027,60 @@ describe("pi adapter slice 5: tools and human commands", () => {
         process.env.ODF_PI_CHILD = saved;
       }
     }
+  });
+
+  it("survives a host that drops the onUpdate argument", async () => {
+    const dir = isolatedDir("profile: standard\ngate:\n  require_review: false\n");
+    const harness = await mountSlice5(dir, "s-1");
+    const tool = harness.tools.find((entry) => entry.name === "dev_framework_verify");
+    expect(tool).toBeDefined();
+    // Four-arg host call (toolCallId, params, signal, ctx): the context
+    // is resolved by shape, not position.
+    const result = (await tool?.execute("tool_test", {}, undefined, harness.ctx)) as {
+      content: Array<{ text?: string }>;
+    };
+    expect(result.content[0]?.text ?? "").toContain("DEV_FRAMEWORK_VERDICT: PASS");
+  });
+
+  it("stays off stdout in UI mode when notify throws", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const harness = await mountSlice5(dir, "s-1");
+    const entry = harness.commands.find((command) => command.name === "df-status");
+    expect(entry).toBeDefined();
+    const logged: string[] = [];
+    const errors: string[] = [];
+    const logSpy = vi.spyOn(console, "log").mockImplementation((text: unknown) => {
+      logged.push(String(text));
+    });
+    const errorSpy = vi.spyOn(console, "error").mockImplementation((text: unknown) => {
+      errors.push(String(text));
+    });
+    try {
+      await entry?.handler("", {
+        ...harness.ctx,
+        hasUI: true,
+        ui: {
+          notify: () => {
+            throw new Error("toast down");
+          },
+        },
+      });
+    } finally {
+      logSpy.mockRestore();
+      errorSpy.mockRestore();
+    }
+    expect(logged).toEqual([]);
+    expect(errors.join("\n")).toContain("opencode-dev-framework status");
+  });
+
+  it("resolves relative tool directories under the calling session", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    mkdirSync(join(dir, "sub"));
+    writeConfig(join(dir, "sub"), "profile: strict\n");
+    const harness = await mountSlice5(dir, "s-1");
+    const result = (await harness.tool("dev_framework_status", { directory: "sub" })) as {
+      content: Array<{ text?: string }>;
+    };
+    expect(result.content[0]?.text ?? "").toContain("Profile: strict");
   });
 });

@@ -1,6 +1,7 @@
 /**
- * Pi adapter (plan 29 slices 1–4: lifecycle, constitution, duties,
- * pre-flight, guardrails, post-edit feedback, settlement gate).
+ * Pi adapter (plan 29 slices 1–5: lifecycle, constitution, duties,
+ * pre-flight, guardrails, post-edit feedback, settlement gate,
+ * agent tools, human commands).
  *
  * One logic, three wirings: every verdict, reason string, and gate
  * evaluation comes from core. This module is only wiring: Pi event
@@ -9,7 +10,9 @@
  *
  * Seams touched: events (`session_start`, `session_shutdown`,
  * `before_agent_start`, `tool_call`, `tool_result`,
- * `agent_before_settle`). Later slices add tools and commands.
+ * `agent_before_settle`, agent tools (`registerTool`), human commands
+ * (`registerCommand`), next-turn handoff (`sendMessage`). Remaining
+ * future work is the slice-6 specialist dispatcher.
  *
  * Directory: `ctx.cwd` of the starting session. An empty `cwd` stays
  * dormant (fail closed): enforcing under an unknown project directory
@@ -27,6 +30,7 @@
  * `ctx.ui.notify` when a UI exists.
  */
 
+import { isAbsolute, join } from "node:path";
 import { createBlockStore, createStuckSnapshotStore } from "../../core/block-store.js";
 import {
   changeProfile,
@@ -36,7 +40,7 @@ import {
   parseIgnoreToolInput,
   verifyGate,
 } from "../../core/commands.js";
-import { loadConfig } from "../../core/config.js";
+import { clearConfigCache, loadConfig } from "../../core/config.js";
 import { renderHelp, renderRuntimeStatus, renderStatus } from "../../core/format-status.js";
 import { createChangedFileTracker } from "../../core/gate.js";
 import {
@@ -1101,7 +1105,10 @@ export default function (pi: PiApi): void {
    * Resolve the live holder for a tool target directory: the mounted
    * hook when it owns the directory, else a config-only fallback (the
    * DSH holder idiom — a foreign directory never inherits our tracker
-   * or ignores).
+   * or ignores). The global is checked first so a foreign directory
+   * never inherits this mount's tracker; the closure fallback covers
+   * mounts sharing a process (tests mount several factories against
+   * one global).
    */
   function resolveHolder(targetDir: string): {
     hook: HookState | null;
@@ -1118,9 +1125,22 @@ export default function (pi: PiApi): void {
   }
 
   /**
-   * Text display that never feeds the model turn: `ui.notify` where a
-   * UI exists, `console.log` (the spike-proven print-mode path) where it
-   * does not. Never stdout in UI mode, never silent in print mode.
+   * Resolve a tool `directory` parameter against the calling session:
+   * absent or empty means the caller's project; relative paths resolve
+   * under it (never under the host process cwd); absolute paths pass
+   * through for the foreign-dir config-only path.
+   */
+  function resolveTargetDir(ctx: PiExtensionContext, requested?: string): string {
+    const raw = requested === undefined || requested === "" ? ctx.cwd : requested;
+    return isAbsolute(raw) ? raw : join(ctx.cwd, raw);
+  }
+
+  /**
+   * Text display that never feeds the model turn. Prefers `ui.notify`
+   * when a UI exists and falls back to the print-mode path
+   * (`console.log` for reports, `console.error` for errors) when there
+   * is no UI — or, as a last resort, when `notify` itself throws (stderr
+   * stays the diagnostic channel, never stdout, in UI mode).
    */
   async function showText(
     ctx: PiCommandContext,
@@ -1132,10 +1152,11 @@ export default function (pi: PiApi): void {
         ctx.ui.notify(text, level);
         return;
       } catch {
-        // Best-effort: stdout already carries nothing, so fall through.
+        // Best-effort: notify failed, so stay off stdout — stderr is the
+        // diagnostic channel in every mode.
       }
     }
-    if (level === "error") {
+    if (level === "error" || ctx.hasUI) {
       console.error(text);
     } else {
       console.log(text);
@@ -1150,9 +1171,8 @@ export default function (pi: PiApi): void {
       await reloadConfigIfChanged(current);
     }
     const config = current?.config ?? loadConfig(dir);
-    const live = current !== null ? current : null;
-    const dispatched = live !== null ? scopeFor(sessionIdOf(ctx)).settlementDispatched : false;
-    const base = renderStatus(config, live, {
+    const dispatched = current !== null ? scopeFor(sessionIdOf(ctx)).settlementDispatched : false;
+    const base = renderStatus(config, current, {
       formatOwner: "adapter",
       continuationLine: dispatched
         ? "Continuation (settlement): active — the last red gate requested one more provider request"
@@ -1188,20 +1208,62 @@ export default function (pi: PiApi): void {
   }
 
   /**
+   * Resolve the host context from a tool-call argument list by shape,
+   * not position: the documented contract passes it last, but a host
+   * that drops `onUpdate` (or otherwise shifts arity) must fail loud
+   * instead of silently misrouting cwd/exec into another directory.
+   */
+  function resolveToolCtx(outer: unknown[]): PiExtensionContext {
+    for (const candidate of outer) {
+      if (
+        typeof candidate === "object" &&
+        candidate !== null &&
+        typeof (candidate as PiExtensionContext).exec === "function" &&
+        typeof (candidate as PiExtensionContext).cwd === "string"
+      ) {
+        return candidate as PiExtensionContext;
+      }
+    }
+    throw new Error(
+      "Pi tool host arity mismatch: no ExtensionContext argument (with .exec/.cwd) found; refusing to run with a misrouted context.",
+    );
+  }
+
+  /**
    * Register one agent-invokable tool, isolated: a host that rejects one
-   * definition (shape drift, name clash) still gets the rest.
+   * definition (shape drift, name clash) still gets the rest. The
+   * wrapper resolves the context by shape and converts unexpected
+   * throws into model-facing errors; the inner definition keeps the
+   * documented five-argument contract.
    */
   function registerPiTool(def: PiToolDefinition): void {
     try {
       pi.registerTool({
         ...def,
-        execute: async (toolCallId, params, signal, _onUpdate, ctx) => {
+        execute: async (...outer: unknown[]) => {
+          const ctx = resolveToolCtx(outer);
+          const toolCallId = typeof outer[0] === "string" ? outer[0] : "unknown-tool-call";
+          const params = outer[1];
+          const signal = outer[2] instanceof AbortSignal ? outer[2] : undefined;
           const denial = childToolDenial(def.name);
           if (denial !== null) {
             await safeLog(getActiveState(), "warn", denial, { tool: def.name });
             return { content: [{ type: "text", text: denial }], details: {} };
           }
-          return def.execute(toolCallId, params, signal, _onUpdate, ctx);
+          try {
+            return await def.execute(toolCallId, params, signal, undefined, ctx);
+          } catch (error) {
+            return {
+              content: [
+                {
+                  type: "text",
+                  text: `${def.name} failed: ${(error as Error)?.message ?? error}`,
+                },
+              ],
+              details: {},
+              isError: true,
+            };
+          }
         },
       });
     } catch (error) {
@@ -1211,11 +1273,15 @@ export default function (pi: PiApi): void {
     }
   }
 
-  const VALID_PROFILES = ["off", "advisory", "standard", "strict"] as const;
-
-  /** Force the shared reload path immediately (bypassing the mtime throttle). */
+  /**
+   * Force the shared reload path immediately: bypass both the mtime
+   * throttle and the mtime equality gate, so a config this turn just
+   * wrote is always re-read (coarse-mtime filesystems can otherwise
+   * report the write in the same tick and skip the reload).
+   */
   async function reloadNow(current: HookState): Promise<void> {
     current.lastConfigCheck = 0;
+    current.configMtime = undefined;
     await reloadConfigIfChanged(current);
   }
 
@@ -1254,11 +1320,15 @@ export default function (pi: PiApi): void {
   pi.registerCommand("df-help", {
     description: "List the opencode-dev-framework commands.",
     handler: async (_args, ctx) => {
-      await showText(
-        ctx,
-        `${renderHelp({ includeGoal: false })}\n` +
-          "Note: /df-goal is not available on Pi — Pi exposes no native goal/delegation contract.",
-      );
+      try {
+        ctx.signal?.throwIfAborted();
+        await showText(
+          ctx,
+          `${renderHelp({ includeGoal: false })}\nNote: /df-goal is not available on Pi — Pi exposes no native goal/delegation contract.`,
+        );
+      } catch (error) {
+        await showText(ctx, `df-help failed: ${(error as Error)?.message ?? error}`, "error");
+      }
     },
   });
 
@@ -1269,10 +1339,11 @@ export default function (pi: PiApi): void {
       try {
         ctx.signal?.throwIfAborted();
         const raw = args.trim().toLowerCase();
-        if (!(VALID_PROFILES as readonly string[]).includes(raw)) {
+        const valid = ["off", "advisory", "standard", "strict"] as const;
+        if (!(valid as readonly string[]).includes(raw)) {
           await showText(
             ctx,
-            `Unknown profile "${args.trim()}". Use one of: off, advisory, standard, strict.`,
+            `Unknown profile "${args.trim()}". Use one of: ${valid.join(", ")}.`,
             "error",
           );
           return;
@@ -1439,8 +1510,15 @@ export default function (pi: PiApi): void {
     executionMode: "parallel",
     execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
       const args = params as { directory?: string };
-      const targetDir = args.directory ?? hook?.directory ?? ctx.cwd;
-      const { hook: holder, config } = resolveHolder(targetDir);
+      const targetDir = resolveTargetDir(ctx, args.directory);
+      let { hook: holder, config } = resolveHolder(targetDir);
+      if (holder !== null) {
+        await reloadNow(holder);
+        config = holder.config;
+      } else {
+        clearConfigCache();
+        config = loadConfig(targetDir);
+      }
       const { summary } = await verifyGate(
         holder?.run ?? runOverExec(ctx, targetDir),
         targetDir,
@@ -1472,12 +1550,11 @@ export default function (pi: PiApi): void {
     executionMode: "sequential",
     execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
       const args = params as { profile: string; directory?: string };
-      const targetDir = args.directory ?? hook?.directory ?? ctx.cwd;
+      const targetDir = resolveTargetDir(ctx, args.directory);
       const profile = args.profile.trim().toLowerCase();
-      if (!(VALID_PROFILES as readonly string[]).includes(profile)) {
-        return textResult(
-          `Invalid profile "${args.profile}". Valid values: ${VALID_PROFILES.join(", ")}.`,
-        );
+      const valid = ["off", "advisory", "standard", "strict"] as const;
+      if (!(valid as readonly string[]).includes(profile)) {
+        return textResult(`Invalid profile "${args.profile}". Valid values: ${valid.join(", ")}.`);
       }
       const message = await changeProfile(targetDir, profile as Profile);
       const { hook: holder } = resolveHolder(targetDir);
@@ -1526,8 +1603,15 @@ export default function (pi: PiApi): void {
       const validated = parseIgnoreToolInput(params);
       if (!validated.ok) return textResult(validated.error);
       const { directory: requestedDirectory, ...parsed } = validated.args;
-      const targetDir = requestedDirectory ?? hook?.directory ?? ctx.cwd;
-      const { hook: holder, config } = resolveHolder(targetDir);
+      const targetDir = resolveTargetDir(ctx, requestedDirectory);
+      let { hook: holder, config } = resolveHolder(targetDir);
+      if (holder !== null) {
+        await reloadNow(holder);
+        config = holder.config;
+      } else {
+        clearConfigCache();
+        config = loadConfig(targetDir);
+      }
       if (holder === null && parsed.patterns.length > 0 && !parsed.store) {
         return textResult(
           `No live session for ${targetDir}: session ignores have nowhere to live. ` +
@@ -1564,8 +1648,15 @@ export default function (pi: PiApi): void {
     executionMode: "parallel",
     execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
       const args = params as { directory?: string };
-      const targetDir = args.directory ?? hook?.directory ?? ctx.cwd;
-      const { hook: holder, config } = resolveHolder(targetDir);
+      const targetDir = resolveTargetDir(ctx, args.directory);
+      let { hook: holder, config } = resolveHolder(targetDir);
+      if (holder !== null) {
+        await reloadNow(holder);
+        config = holder.config;
+      } else {
+        clearConfigCache();
+        config = loadConfig(targetDir);
+      }
       return textResult(
         `${renderStatus(config, holder, {
           formatOwner: "adapter",
@@ -1602,7 +1693,7 @@ export default function (pi: PiApi): void {
     executionMode: "sequential",
     execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
       const args = params as { directory?: string; overwrite?: boolean; wizard?: boolean };
-      const targetDir = args.directory ?? hook?.directory ?? ctx.cwd;
+      const targetDir = resolveTargetDir(ctx, args.directory);
       const scaffold = await runInitScaffold(targetDir, runOverExec(ctx, targetDir), {
         wizard: args.wizard,
         overwrite: args.overwrite,
@@ -1629,7 +1720,7 @@ export default function (pi: PiApi): void {
     executionMode: "parallel",
     execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
       const args = params as { directory?: string };
-      const targetDir = args.directory ?? hook?.directory ?? ctx.cwd;
+      const targetDir = resolveTargetDir(ctx, args.directory);
       const drift = await checkTemplateUpdates(targetDir);
       if (!needsAgentHandoff(drift)) {
         return textResult("templates current");
@@ -1656,7 +1747,7 @@ export default function (pi: PiApi): void {
     executionMode: "parallel",
     execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
       const args = params as { directory?: string };
-      const targetDir = args.directory ?? hook?.directory ?? ctx.cwd;
+      const targetDir = resolveTargetDir(ctx, args.directory);
       const snapshot = await readRuntimeStatus(targetDir);
       return textResult(renderRuntimeStatus(snapshot));
     },
