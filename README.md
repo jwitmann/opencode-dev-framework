@@ -30,11 +30,7 @@ These principles guide every mechanism in this plugin:
 - **Evidence over heuristics.** The gate reads tool exit codes and reviewer judgment — it never scans agent prose for forbidden phrases. A duty stated positively ("run the suite, write the review") has no wording to false-positive on.
 - **One job.** This plugin enforces dev discipline: verification, review, guardrails. It runs your tools instead of replacing them, and leaves unrelated concerns (like secret handling) to dedicated plugins. Every control family bundled into one engine is a new family of false positives.
 
-## Quickstart
-
-Five minutes from zero to your first gated session.
-
-### 1. Install the plugin
+## Install
 
 **On OpenCode:**
 
@@ -64,7 +60,9 @@ df install-dsh --profile <name>  # preset seam + verification
 
 Full DSH reference: [`docs/user/dsh.md`](docs/user/dsh.md).
 
-### 2. Init your project (same on both harnesses)
+## Quickstart
+
+Five minutes from zero to your first gated session.
 
 In any project, run:
 
