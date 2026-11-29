@@ -6,14 +6,24 @@ not a roadmap or a commitment.
 
 ## Decision rule
 
-Do not add hosts for feature parity. A new adapter becomes worth considering
-only when the maintainer actually adopts that host or a concrete user request
-includes a commitment to installation, live dogfooding, and ongoing support.
+Do not add hosts for feature parity. ODF remains focused on **in-process**
+extension APIs. Another ODF adapter becomes worth considering only when that
+architectural fit exists **and** the maintainer actually adopts the host or a
+concrete user request includes installation, live dogfooding, and ongoing support.
 Supporting every harness would create maintenance and verification cost without
 user value.
 
-If that trigger ever fires, **Pi is the strongest architectural fit** and
-**Gemini CLI is the strongest command-hook candidate** found in this survey.
+Command-hook hosts should instead extend the existing
+`anticomputer/dev-framework` engine. It already owns external hook execution,
+JSON dialects, packaging, trust/install flows, specialist agents, and minimal
+per-session state. If an ODF feature would be valuable on those hosts, prefer
+porting it into that engine rather than creating a second external-process
+engine inside ODF. No such port is currently scheduled.
+
+If ODF ever expands, **Pi is the strongest in-process fit**. **Gemini CLI is the
+strongest command-hook candidate** found in this survey, but that work belongs in
+`anticomputer/dev-framework` under this boundary; the same routing applies to
+Antigravity and Kimi Code.
 
 ## Extension models matter
 

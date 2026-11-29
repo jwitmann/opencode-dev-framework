@@ -73,8 +73,11 @@ This page is an orientation map, not a spec. Authority lives in:
 
 ## Deferred and declined options
 
-- **Additional host adapters.** Not scheduled without actual maintainer usage
-  or a concrete supported-user request. The dated
+- **Additional host adapters.** ODF expansion is limited to in-process extension
+  models and is not scheduled without actual maintainer usage or a concrete
+  supported-user request. Command-hook hosts route to
+  `anticomputer/dev-framework`; valuable ODF features should be ported there
+  rather than duplicated in a second ODF engine. The dated
   [host-expansion survey](../plans/28-host-expansion-survey.md) records the
   verified surfaces for Pi, Gemini CLI, Kimi Code, Antigravity, Goose, Copilot
   CLI, Claude Code, Codex CLI, and Cursor, plus the durable-state cost of
