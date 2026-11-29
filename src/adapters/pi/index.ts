@@ -1,6 +1,6 @@
 /**
- * Pi adapter (plan 29 slices 1–3: lifecycle, constitution, duties,
- * pre-flight, guardrails, post-edit feedback).
+ * Pi adapter (plan 29 slices 1–4: lifecycle, constitution, duties,
+ * pre-flight, guardrails, post-edit feedback, settlement gate).
  *
  * One logic, three wirings: every verdict, reason string, and gate
  * evaluation comes from core. This module is only wiring: Pi event
@@ -8,8 +8,8 @@
  * injection. It must not import OpenCode or DSH adapter code.
  *
  * Seams touched: events (`session_start`, `session_shutdown`,
- * `before_agent_start`, `tool_call`, `tool_result`). Later slices add
- * `agent_before_settle`, tools, and commands.
+ * `before_agent_start`, `tool_call`, `tool_result`,
+ * `agent_before_settle`). Later slices add tools and commands.
  *
  * Directory: `ctx.cwd` of the starting session. An empty `cwd` stays
  * dormant (fail closed): enforcing under an unknown project directory
@@ -53,8 +53,8 @@ import { decideFileGuard, decideShellGuard, type GuardResult } from "../../core/
 import { renderDutyRoster } from "../../core/roster.js";
 import { loadConstitution } from "../../core/rules.js";
 import {
-  type HookState,
   actOnVerdict,
+  type HookState,
   reloadConfigIfChanged,
   runCompletion,
   safeLog,
@@ -923,45 +923,57 @@ export default function (pi: PiApi): void {
     if (current === null) {
       return undefined;
     }
+    // Child and non-completed skips fire before any gate work — no
+    // verdict, no steer, no stamp — and specifically before the config
+    // reload below, so a child or a dead run can never mutate shared
+    // hook state. Neither needs live config.
+    // Review duty belongs to the top-level session: a dispatched child
+    // never gates, never continues. Header parentage cannot tell a
+    // reviewer child from a user fork, so only explicit role
+    // propagation (set by the slice-6 dispatcher) opts out.
+    if (isPiChildProcess()) {
+      await safeLog(current, "debug", "settlement gate skipped: child session", {
+        sessionID: sessionIdOf(ctx),
+      });
+      return undefined;
+    }
+    // Aborted and errored runs never gate: there is no completed work
+    // to verify, and waking a new turn would resurrect a dead run.
+    if (event.outcome !== "completed") {
+      await safeLog(current, "debug", `settlement gate skipped: outcome ${event.outcome}`, {
+        sessionID: sessionIdOf(ctx),
+      });
+      return undefined;
+    }
     try {
       await reloadConfigIfChanged(current);
       // Fully off means no gate of any kind.
       if (current.config.profile === "off") {
         return undefined;
       }
-      // Review duty belongs to the top-level session: a dispatched child
-      // never gates, never continues. Header parentage cannot tell a
-      // reviewer child from a user fork, so only explicit role
-      // propagation (set by the slice-6 dispatcher) opts out.
-      if (isPiChildProcess()) {
-        await safeLog(current, "debug", "settlement gate skipped: child session", {
-          sessionID: sessionIdOf(ctx),
-        });
-        return undefined;
-      }
-      // Aborted and errored runs never gate: there is no completed work
-      // to verify, and waking a new turn would resurrect a dead run.
-      if (event.outcome !== "completed") {
-        await safeLog(current, "debug", `settlement gate skipped: outcome ${event.outcome}`, {
-          sessionID: sessionIdOf(ctx),
-        });
-        return undefined;
-      }
       const sessionId = sessionIdOf(ctx);
       const verdict = await runCompletion(current, sessionId);
       const message = await actOnVerdict(current, verdict);
-      // PASS and stand-down add no continuation: the run settles.
+      // PASS and stand-down add no continuation: the run settles. The
+      // snapshot re-arms so status reflects the current posture instead
+      // of a stale dispatched one.
       if (message === null) {
+        stampRuntimeStatus(current.directory, "settlement", "armed");
         return undefined;
       }
       // Blocked: preserve every proposed entry in order, append one
       // display-false gate entry, and request exactly one more provider
-      // request. An unconditional continuation would loop forever;
-      // existing block budgets and no-progress stand-down bound it.
+      // request. The adapter's own prior gate entry is filtered first so
+      // repeated blocks stay idempotent whether or not the host carries
+      // handler-added entries into the next settle. An unconditional
+      // continuation would loop forever; existing block budgets and
+      // no-progress stand-down bound it.
+      // "idle" is the ContinuationState hook-fired value (same overload
+      // as the DSH turn-stopping site), not an idle-hook claim.
       stampRuntimeStatus(current.directory, "settlement", "idle");
       return {
         entries: [
-          ...event.entries,
+          ...event.entries.filter((entry) => entry.customType !== PI_COMPLETION_GATE_TYPE),
           {
             type: "custom_message",
             customType: PI_COMPLETION_GATE_TYPE,

@@ -17,9 +17,12 @@ import {
 } from "../src/adapters/pi/extract";
 import piFactory, {
   lintBlockLines,
+  PI_COMPLETION_GATE_TYPE,
   type PiAgentBeforeSettleEvent,
+  type PiAgentBeforeSettleResult,
   type PiApi,
   type PiBeforeAgentStartEvent,
+  type PiBoundaryEntry,
   type PiExtensionContext,
   type PiResultBlock,
   type PiSessionShutdownEvent,
@@ -1251,7 +1254,7 @@ describe("pi adapter slice 4: settlement gate", () => {
   }
 
   function settleEvent(
-    entries: Array<{ type: string; [key: string]: unknown }> = [],
+    entries: PiBoundaryEntry[] = [],
     outcome: "completed" | "aborted" | "error" = "completed",
   ): PiAgentBeforeSettleEvent {
     return { type: "agent_before_settle", entries, continue: false, outcome };
@@ -1261,13 +1264,16 @@ describe("pi adapter slice 4: settlement gate", () => {
     dir: string,
     sessionId: string,
     spawned: string[][],
-    behavior: Record<string, { stdout?: string; stderr?: string; code?: number; killed?: boolean }> = {},
+    behavior: Record<
+      string,
+      { stdout?: string; stderr?: string; code?: number; killed?: boolean }
+    > = {},
   ): Promise<{
     handlers: PiHandlers;
     ctx: PiExtensionContext;
     settle: (
       event: PiAgentBeforeSettleEvent,
-    ) => Promise<{ entries?: Array<Record<string, unknown>>; continue?: boolean } | undefined>;
+    ) => Promise<PiAgentBeforeSettleResult | undefined> | PiAgentBeforeSettleResult | undefined;
   }> {
     const { pi, handlers, notified } = stubApi();
     piFactory(pi);
@@ -1301,7 +1307,7 @@ describe("pi adapter slice 4: settlement gate", () => {
       entries: [
         {
           type: "custom_message",
-          customType: "odf-completion-gate",
+          customType: PI_COMPLETION_GATE_TYPE,
           content: expect.stringContaining("peer-review"),
           display: false,
         },
@@ -1312,7 +1318,13 @@ describe("pi adapter slice 4: settlement gate", () => {
 
   it("requests one continuation on a red gate", async () => {
     const dir = isolatedDir(
-      ["profile: standard", "gate:", "  require_review: false", "commands:", '  test: "fail-stub"'].join("\n"),
+      [
+        "profile: standard",
+        "gate:",
+        "  require_review: false",
+        "commands:",
+        '  test: "fail-stub"',
+      ].join("\n"),
     );
     const spawned: string[][] = [];
     const { settle } = await settleIn(dir, "s-1", spawned, {
@@ -1322,13 +1334,19 @@ describe("pi adapter slice 4: settlement gate", () => {
     const result = await settle(settleEvent());
     expect(result?.continue).toBe(true);
     expect(result?.entries).toHaveLength(1);
-    const content = (result?.entries?.[0] as { content?: unknown }).content;
-    expect(String(content)).toContain("checks are failing");
+    const firstEntry = result?.entries?.[0] as { content?: unknown } | undefined;
+    expect(String(firstEntry?.content ?? "")).toContain("checks are failing");
   });
 
   it("settles silently on a clean pass and clears tracking", async () => {
     const dir = isolatedDir(
-      ["profile: standard", "gate:", "  require_review: false", "commands:", '  test: "ok-stub"'].join("\n"),
+      [
+        "profile: standard",
+        "gate:",
+        "  require_review: false",
+        "commands:",
+        '  test: "ok-stub"',
+      ].join("\n"),
     );
     const spawned: string[][] = [];
     const { settle } = await settleIn(dir, "s-1", spawned);
@@ -1340,7 +1358,13 @@ describe("pi adapter slice 4: settlement gate", () => {
 
   it("skips an unchanged tree without running the gate", async () => {
     const dir = isolatedDir(
-      ["profile: standard", "gate:", "  require_review: false", "commands:", '  test: "ok-stub"'].join("\n"),
+      [
+        "profile: standard",
+        "gate:",
+        "  require_review: false",
+        "commands:",
+        '  test: "ok-stub"',
+      ].join("\n"),
     );
     const spawned: string[][] = [];
     const { settle } = await settleIn(dir, "s-1", spawned);
@@ -1438,6 +1462,26 @@ describe("pi adapter slice 4: settlement gate", () => {
     expect(offSpawned).toEqual([]);
   });
 
+  it("stays dormant before any session start and fails open on malformed input", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const { pi, handlers, notified } = stubApi();
+    piFactory(pi);
+    const dormant = stubCtx(dir, "s-9", notified);
+    expect(await handlers.agent_before_settle?.(settleEvent(), dormant)).toBeUndefined();
+
+    const spawned: string[][] = [];
+    const { settle } = await settleIn(dir, "s-1", spawned);
+    // Malformed boundary input (entries missing) throws inside the
+    // handler and degrades to fail-open undefined — never a crash into
+    // the host's settle path.
+    const malformed = {
+      type: "agent_before_settle",
+      continue: false,
+      outcome: "completed",
+    } as unknown as PiAgentBeforeSettleEvent;
+    expect(await settle(malformed)).toBeUndefined();
+  });
+
   it("preserves other extensions entries and requests exactly one turn", async () => {
     const dir = isolatedDir("profile: standard\n");
     const spawned: string[][] = [];
@@ -1452,13 +1496,30 @@ describe("pi adapter slice 4: settlement gate", () => {
         incoming,
         {
           type: "custom_message",
-          customType: "odf-completion-gate",
+          customType: PI_COMPLETION_GATE_TYPE,
           content: expect.any(String),
           display: false,
         },
       ],
       continue: true,
     });
+  });
+
+  it("stays idempotent when the host carries the gate entry into the next settle", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const spawned: string[][] = [];
+    const { settle } = await settleIn(dir, "s-1", spawned);
+    trackFile("a.ts", dir);
+    const first = await settle(settleEvent());
+    expect(first?.continue).toBe(true);
+    // The host replays the previously appended gate entry: the next
+    // block replaces it instead of stacking a second copy.
+    const second = await settle(settleEvent(first?.entries ?? []));
+    expect(second?.continue).toBe(true);
+    const gates = (second?.entries ?? []).filter(
+      (entry) => (entry as { customType?: unknown }).customType === PI_COMPLETION_GATE_TYPE,
+    );
+    expect(gates).toHaveLength(1);
   });
 
   it("counts blocks per session independently", async () => {
@@ -1475,13 +1536,18 @@ describe("pi adapter slice 4: settlement gate", () => {
     await handlers.session_start?.(startEvent(), ctxA);
     await handlers.session_start?.(startEvent(), ctxB);
     trackFile("a.ts", dir);
-    const settleA = (event: PiAgentBeforeSettleEvent) => handlers.agent_before_settle?.(event, ctxA);
-    const settleB = (event: PiAgentBeforeSettleEvent) => handlers.agent_before_settle?.(event, ctxB);
+    const settleA = (event: PiAgentBeforeSettleEvent) =>
+      handlers.agent_before_settle?.(event, ctxA);
+    const settleB = (event: PiAgentBeforeSettleEvent) =>
+      handlers.agent_before_settle?.(event, ctxB);
     const first = await settleA(settleEvent());
     const secondA = await settleA(settleEvent());
     const firstB = await settleB(settleEvent());
     const text = (result: unknown): string =>
-      String((result as { entries?: Array<{ content?: unknown }> } | undefined)?.entries?.[0]?.content ?? "");
+      String(
+        (result as { entries?: Array<{ content?: unknown }> } | undefined)?.entries?.[0]?.content ??
+          "",
+      );
     expect(text(first)).toContain("Block 1/");
     expect(text(secondA)).toContain("Block 2/");
     expect(text(firstB)).toContain("Block 1/");
@@ -1490,7 +1556,7 @@ describe("pi adapter slice 4: settlement gate", () => {
   it("stamps settlement snapshots from armed to dispatched", async () => {
     const dir = isolatedDir("profile: standard\n");
     const spawned: string[][] = [];
-    await settleIn(dir, "s-1", spawned);
+    const { settle } = await settleIn(dir, "s-1", spawned);
     let snapshot = await readRuntimeStatus(dir);
     for (let i = 0; i < 50 && snapshot === null; i++) {
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -1498,6 +1564,17 @@ describe("pi adapter slice 4: settlement gate", () => {
     }
     expect(snapshot?.idleHookVia).toBe("settlement");
     expect(snapshot?.continuation).toBe("armed");
+    // After a blocked evaluation the snapshot reports the dispatched
+    // continuation.
+    trackFile("a.ts", dir);
+    expect((await settle(settleEvent()))?.continue).toBe(true);
+    let dispatched = await readRuntimeStatus(dir);
+    for (let i = 0; i < 50 && dispatched?.continuation !== "idle"; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      dispatched = await readRuntimeStatus(dir);
+    }
+    expect(dispatched?.idleHookVia).toBe("settlement");
+    expect(dispatched?.continuation).toBe("idle");
   });
 
   it("reads child process identity from the environment", () => {

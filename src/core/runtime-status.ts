@@ -20,7 +20,7 @@ export { RUNTIME_STATUS_FILE };
 /** Snapshot location, relative to the project directory. */
 export const RUNTIME_STATUS_DIR = FRAMEWORK_DIR;
 
-/** Which session hook the core accepted, or neither (DSH uses `agent/turn-stopping`, Pi uses `agent_before_settle`). */
+/** Which session hook the core accepted, or neither (OpenCode uses `experimental.idle`/`idle`, DSH uses `agent/turn-stopping`, Pi uses `agent_before_settle`). */
 export type IdleHookVia = "experimental.idle" | "idle" | "none" | "turn-stopping" | "settlement";
 
 /** Dispatch history this session: hook-fired, net-fired, or neither yet. */
