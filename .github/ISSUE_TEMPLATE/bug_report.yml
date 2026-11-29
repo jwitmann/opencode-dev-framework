@@ -1,0 +1,74 @@
+name: Bug report
+description: Report a reproducible problem with opencode-dev-framework
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a problem. Include enough evidence for a maintainer
+        to reproduce it without access to your private sessions. Redact secrets
+        and private code or paths from all output.
+  - type: input
+    id: odf-version
+    attributes:
+      label: ODF version
+      description: Installed opencode-dev-framework version.
+      placeholder: 1.13.2
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: Harness and host version
+      description: Name the adapter and the exact host version.
+      placeholder: OpenCode v2.2.0 or DSH 0.2.2-rc.5 (dsh-tui / headless)
+    validations:
+      required: true
+  - type: dropdown
+    id: profile
+    attributes:
+      label: Active profile
+      options:
+        - advisory
+        - standard
+        - strict
+        - off
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: List the configuration and steps needed to reproduce the problem.
+      placeholder: |
+        1. Configure ...
+        2. Run ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include the exact error or completion-gate verdict where applicable.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Redacted diagnostics
+      description: Relevant df-status, df-runtime, or log output. Do not attach private session dumps.
+      render: text
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy check
+      options:
+        - label: I redacted secrets, credentials, and private session content from this report.
+          required: true
