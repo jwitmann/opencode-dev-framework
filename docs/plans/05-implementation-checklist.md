@@ -1053,13 +1053,13 @@ spike proves tool interception and settlement continuation.
   and `extractPiPaths`/`extractPiCommand`/`extractPiShellTargets`/
   `hasParentToolCall`; 20 tests green (fail-before proven on blocking
   behaviors), full matrix green, peer review clean.
-- [ ] 45.3 Changed-file tracking and post-edit format/lint with result preservation.
-  Implementation done 2026-11-29: `tool_result` handler (track-before-
-  error, format-then-lint under shared limiter with inflight guard,
-  model-fault same-turn error, infra accept-with-tracking, field-
-  preserving patches) and `piLintBlockLines`; 11 new tests green
-  (fail-before proven: 7 fail with the handler neutered), full matrix
-  green; peer-review pass + commit pending reviewer findings.
+- [x] 45.3 Changed-file tracking and post-edit format/lint with result preservation.
+  DONE 2026-11-29: `tool_result` handler (track-before-error,
+  format-then-lint under shared limiter with inflight guard, model-fault
+  same-turn error, infra accept-with-tracking, field-preserving patches)
+  and `lintBlockLines`; 16 new tests green (fail-before proven by
+  neutering and by stash: blocking behaviors fail without the handler),
+  full matrix green (752 tests), peer review clean — no blocking issues.
 - [ ] 45.4 `agent_before_settle` completion gate and honest Pi runtime/status.
 - [ ] 45.5 Native Pi tools and commands; `df-goal` remains unsupported without a
   native goal contract.
