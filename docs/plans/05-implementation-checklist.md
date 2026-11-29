@@ -1070,6 +1070,14 @@ spike proves tool interception and settlement continuation.
   review clean — no blocking issues.
 - [ ] 45.5 Native Pi tools and commands; `df-goal` remains unsupported without a
   native goal contract.
+  Implementation done 2026-11-29: 8 human commands (status/runtime/
+  help/profile/verify/ignore/init/update with notify-or-console display
+  and `sendMessage` next-turn handoff) + 7 agent tools (verify/profile/
+  ignore/status/init/update/runtime with child denial); additive core
+  `renderHelp({includeGoal})` + `renderStatus({continuationLine})`
+  options; 14 new tests green (fail-before proven: 13 fail without the
+  adapter change), full matrix green; peer-review pass + commit pending
+  reviewer findings.
 - [ ] 45.6 Optional specialist subprocess dispatch, or document inline fallback
   without claiming automatic dispatch.
 - [ ] 45.7 Package lifecycle, Pi manual, current docs, live matrix, peer review,

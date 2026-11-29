@@ -28,7 +28,16 @@
  */
 
 import { createBlockStore, createStuckSnapshotStore } from "../../core/block-store.js";
+import {
+  changeProfile,
+  type DfIgnoreArgs,
+  dfIgnore,
+  parseIgnoreArgs,
+  parseIgnoreToolInput,
+  verifyGate,
+} from "../../core/commands.js";
 import { loadConfig } from "../../core/config.js";
+import { renderHelp, renderRuntimeStatus, renderStatus } from "../../core/format-status.js";
 import { createChangedFileTracker } from "../../core/gate.js";
 import {
   artifactStateFirst,
@@ -37,6 +46,7 @@ import {
   isReviewArtifact,
   preflightBlockReason,
 } from "../../core/harness.js";
+import { runInitCommand, runInitScaffold, scaffoldReportLines } from "../../core/init.js";
 import {
   createLintLimiter,
   detectPreCommitAvailability,
@@ -54,6 +64,7 @@ import { renderDutyRoster } from "../../core/roster.js";
 import { loadConstitution } from "../../core/rules.js";
 import {
   actOnVerdict,
+  getActiveState,
   type HookState,
   reloadConfigIfChanged,
   runCompletion,
@@ -62,8 +73,15 @@ import {
   setFallbackLog,
   stampRuntimeStatus,
 } from "../../core/run-hooks.js";
+import { readRuntimeStatus } from "../../core/runtime-status.js";
 import type { Profile, ResolvedConfig } from "../../core/types.js";
-import { checkTemplateUpdates, driftMentionLine } from "../../core/update.js";
+import {
+  checkTemplateUpdates,
+  composeUpdatePrompt,
+  driftMentionLine,
+  needsAgentHandoff,
+  runUpdateCommand,
+} from "../../core/update.js";
 import { snapshotEnforceable } from "../../core/weakening.js";
 import {
   buildPiSections,
@@ -266,6 +284,73 @@ export interface PiApi {
       ctx: PiExtensionContext,
     ) => Promise<PiAgentBeforeSettleResult | undefined> | PiAgentBeforeSettleResult | undefined,
   ): () => void;
+  /**
+   * Register an agent-invokable tool. Plain JSON Schema parameters (Pi
+   * validates JSON Schema whatever built it); no TypeBox runtime import.
+   * Registration is best-effort per tool: a host rejection is logged,
+   * never thrown into the factory.
+   */
+  registerTool(tool: PiToolDefinition): void;
+  /** Register a human slash command (`/name`). Handler text display goes
+   * through `ctx.ui.notify` when a UI exists, `console.log` otherwise. */
+  registerCommand(name: string, options: PiCommandOptions): void;
+  /**
+   * Send a custom message to the session without starting a turn.
+   * The init/update handoff uses `{ deliverAs: "nextTurn" }`.
+   */
+  sendMessage(
+    message: PiCustomMessage,
+    options?: { deliverAs?: "steer" | "followUp" | "nextTurn"; triggerTurn?: boolean },
+  ): void;
+}
+
+/** Agent-invokable tool definition, mirroring the host's compiled shape
+ * as a plain object (no host-internal import — same twin idiom as the
+ * DSH adapter's `DshToolDefinition`). */
+export interface PiToolDefinition {
+  readonly name: string;
+  readonly label: string;
+  readonly description: string;
+  /** Plain JSON Schema (TypeBox schemas are JSON Schema and work unchanged). */
+  readonly parameters: Record<string, unknown>;
+  /** Read-only tools run concurrently; mutating tools run one at a time. */
+  readonly executionMode?: "parallel" | "sequential";
+  execute(
+    toolCallId: string,
+    params: unknown,
+    signal: AbortSignal | undefined,
+    onUpdate: unknown,
+    ctx: PiExtensionContext,
+  ): Promise<PiAgentToolResult>;
+}
+
+/** What an agent tool returns: model-facing text plus log details.
+ * `details` is always present (the host requires it); `isError` is set
+ * only where the plan explicitly wants a model-facing failure. */
+export interface PiAgentToolResult {
+  content: PiResultBlock[];
+  details: unknown;
+  isError?: boolean;
+}
+
+/** Human slash-command registration (host runs `handler`, returns void —
+ * text display is a side channel, never a return value). */
+export interface PiCommandOptions {
+  readonly description: string;
+  readonly handler: (args: string, ctx: PiCommandContext) => Promise<void> | void;
+}
+
+/** Command context: the extension context plus the run abort signal. */
+export interface PiCommandContext extends PiExtensionContext {
+  readonly signal?: AbortSignal;
+}
+
+/** Custom session message for the init/update next-turn handoff. */
+export interface PiCustomMessage {
+  customType: string;
+  content: unknown;
+  display?: boolean;
+  details?: unknown;
 }
 
 /** Per-session injection scope: what this session already received. */
@@ -276,10 +361,23 @@ interface PiSessionScope {
   driftDone: boolean;
   /** Drift line computed on the first run, reused on later runs. */
   driftLine: string | null;
+  /** A blocked settlement already continued this session (status wording). */
+  settlementDispatched: boolean;
 }
 
 function freshScope(): PiSessionScope {
-  return { injected: new Map(), driftDone: false, driftLine: null };
+  return { injected: new Map(), driftDone: false, driftLine: null, settlementDispatched: false };
+}
+
+/** Pi-specific status tail: the contract as it actually stands on Pi. */
+function piLimitationLines(): string[] {
+  return [
+    "Pi adapter limits (current):",
+    "- settlement continuation, not idle re-prompt: red gates request one more provider request via agent_before_settle",
+    "- no automatic specialist dispatch: review runs inline until subprocess dispatch is live-proven",
+    "- no df-goal: Pi exposes no native goal/delegation contract",
+    "- memory-only block and no-progress state: gate budgets reset when the process restarts",
+  ];
 }
 
 /**
@@ -431,7 +529,7 @@ export default function (pi: PiApi): void {
    * signal (documented approximation — the gate treats it as a retry,
    * never as a pass).
    */
-  function runOverExec(ctx: PiExtensionContext) {
+  function runOverExec(ctx: PiExtensionContext, dir: string) {
     return async (command: string[], options: { cwd?: string; timeout?: number } = {}) => {
       const [head, ...rest] = command;
       if (head === undefined) {
@@ -439,7 +537,7 @@ export default function (pi: PiApi): void {
       }
       try {
         const result = await ctx.exec(head, rest, {
-          cwd: options.cwd ?? directory,
+          cwd: options.cwd ?? dir,
           timeout: (options.timeout ?? 60) * 1000,
         });
         return {
@@ -508,7 +606,7 @@ export default function (pi: PiApi): void {
         config,
         initialEnforceable: snapshotEnforceable(config),
         log,
-        run: runOverExec(ctx),
+        run: runOverExec(ctx, dir),
         tracker: createChangedFileTracker(),
         constitution: null,
         blockCounts,
@@ -528,7 +626,7 @@ export default function (pi: PiApi): void {
       // notifications and subprocesses attribute to this session's ctx,
       // not the first session's.
       hook.log = makeLog(ctx);
-      hook.run = runOverExec(ctx);
+      hook.run = runOverExec(ctx, hook.directory);
     }
     // Every start reason (startup, reload, new, resume, fork) gets a
     // fresh injection scope and a cleared pass cache: a resumed or
@@ -958,6 +1056,7 @@ export default function (pi: PiApi): void {
       // snapshot re-arms so status reflects the current posture instead
       // of a stale dispatched one.
       if (message === null) {
+        scopeFor(sessionId).settlementDispatched = false;
         stampRuntimeStatus(current.directory, "settlement", "armed");
         return undefined;
       }
@@ -970,6 +1069,7 @@ export default function (pi: PiApi): void {
       // no-progress stand-down bound it.
       // "idle" is the ContinuationState hook-fired value (same overload
       // as the DSH turn-stopping site), not an idle-hook claim.
+      scopeFor(sessionId).settlementDispatched = true;
       stampRuntimeStatus(current.directory, "settlement", "idle");
       return {
         entries: [
@@ -991,5 +1091,574 @@ export default function (pi: PiApi): void {
       );
       return undefined;
     }
+  });
+
+  // -------------------------------------------------------------------------
+  // Slice 5: native Pi tools and human commands.
+  // -------------------------------------------------------------------------
+
+  /**
+   * Resolve the live holder for a tool target directory: the mounted
+   * hook when it owns the directory, else a config-only fallback (the
+   * DSH holder idiom — a foreign directory never inherits our tracker
+   * or ignores).
+   */
+  function resolveHolder(targetDir: string): {
+    hook: HookState | null;
+    config: ResolvedConfig;
+  } {
+    const live = getActiveState();
+    if (live !== null && live.directory === targetDir) {
+      return { hook: live, config: live.config };
+    }
+    if (hook !== null && hook.directory === targetDir) {
+      return { hook, config: hook.config };
+    }
+    return { hook: null, config: loadConfig(targetDir) };
+  }
+
+  /**
+   * Text display that never feeds the model turn: `ui.notify` where a
+   * UI exists, `console.log` (the spike-proven print-mode path) where it
+   * does not. Never stdout in UI mode, never silent in print mode.
+   */
+  async function showText(
+    ctx: PiCommandContext,
+    text: string,
+    level: "info" | "error" = "info",
+  ): Promise<void> {
+    if (ctx.hasUI) {
+      try {
+        ctx.ui.notify(text, level);
+        return;
+      } catch {
+        // Best-effort: stdout already carries nothing, so fall through.
+      }
+    }
+    if (level === "error") {
+      console.error(text);
+    } else {
+      console.log(text);
+    }
+  }
+
+  /** Current Pi-specific status: live state plus real limitations. */
+  async function piStatusText(ctx: PiCommandContext): Promise<string> {
+    const dir = ctx.cwd;
+    const current = hook !== null && hook.directory === dir ? hook : null;
+    if (current !== null) {
+      await reloadConfigIfChanged(current);
+    }
+    const config = current?.config ?? loadConfig(dir);
+    const live = current !== null ? current : null;
+    const dispatched = live !== null ? scopeFor(sessionIdOf(ctx)).settlementDispatched : false;
+    const base = renderStatus(config, live, {
+      formatOwner: "adapter",
+      continuationLine: dispatched
+        ? "Continuation (settlement): active — the last red gate requested one more provider request"
+        : "Continuation (settlement): armed — agent_before_settle will request one continuation on a red gate",
+    });
+    return `${base}\n\n${piLimitationLines().join("\n")}`;
+  }
+
+  /**
+   * Next-turn handoff for init/update: a display entry queued without
+   * starting a turn (never a recursive model execution). Throws when
+   * the host cannot queue, so core converts it into the precise
+   * scaffolded-but-no-handoff error.
+   */
+  function deliverHandoff(kind: "odf-init-brief" | "odf-update-brief", text: string): void {
+    pi.sendMessage({ customType: kind, content: text, display: true }, { deliverAs: "nextTurn" });
+  }
+
+  /** Review duty belongs to the top level: children get the redirect, never a gate evaluation. */
+  function childToolDenial(tool: string): string | null {
+    if (isPiChildProcess()) {
+      return (
+        `Child sessions may not invoke ${tool}: the review duty belongs ` +
+        "to the top-level session — report findings back as text and let the " +
+        "parent run the gate."
+      );
+    }
+    return null;
+  }
+
+  function textResult(text: string): PiAgentToolResult {
+    return { content: [{ type: "text", text }], details: {} };
+  }
+
+  /**
+   * Register one agent-invokable tool, isolated: a host that rejects one
+   * definition (shape drift, name clash) still gets the rest.
+   */
+  function registerPiTool(def: PiToolDefinition): void {
+    try {
+      pi.registerTool({
+        ...def,
+        execute: async (toolCallId, params, signal, _onUpdate, ctx) => {
+          const denial = childToolDenial(def.name);
+          if (denial !== null) {
+            await safeLog(getActiveState(), "warn", denial, { tool: def.name });
+            return { content: [{ type: "text", text: denial }], details: {} };
+          }
+          return def.execute(toolCallId, params, signal, _onUpdate, ctx);
+        },
+      });
+    } catch (error) {
+      void safeLog(getActiveState(), "warn", `agent tool ${def.name} rejected by host`, {
+        error: String((error as Error)?.message ?? error),
+      });
+    }
+  }
+
+  const VALID_PROFILES = ["off", "advisory", "standard", "strict"] as const;
+
+  /** Force the shared reload path immediately (bypassing the mtime throttle). */
+  async function reloadNow(current: HookState): Promise<void> {
+    current.lastConfigCheck = 0;
+    await reloadConfigIfChanged(current);
+  }
+
+  // -- df-status ------------------------------------------------------------
+  pi.registerCommand("df-status", {
+    description: "Show the opencode-dev-framework status for the current project.",
+    handler: async (_args, ctx) => {
+      try {
+        ctx.signal?.throwIfAborted();
+        await showText(ctx, await piStatusText(ctx));
+      } catch (error) {
+        await showText(ctx, `df-status failed: ${(error as Error)?.message ?? error}`, "error");
+      }
+    },
+  });
+
+  // -- df-runtime -----------------------------------------------------------
+  pi.registerCommand("df-runtime", {
+    description:
+      "Show plugin version and live hook/gate runtime state (hook registration, continuation posture, template drift).",
+    handler: async (_args, ctx) => {
+      try {
+        ctx.signal?.throwIfAborted();
+        const current = hook !== null && hook.directory === ctx.cwd ? hook : null;
+        if (current !== null) {
+          await reloadConfigIfChanged(current);
+        }
+        await showText(ctx, renderRuntimeStatus(await readRuntimeStatus(ctx.cwd)));
+      } catch (error) {
+        await showText(ctx, `df-runtime failed: ${(error as Error)?.message ?? error}`, "error");
+      }
+    },
+  });
+
+  // -- df-help --------------------------------------------------------------
+  pi.registerCommand("df-help", {
+    description: "List the opencode-dev-framework commands.",
+    handler: async (_args, ctx) => {
+      await showText(
+        ctx,
+        `${renderHelp({ includeGoal: false })}\n` +
+          "Note: /df-goal is not available on Pi — Pi exposes no native goal/delegation contract.",
+      );
+    },
+  });
+
+  // -- df-profile -----------------------------------------------------------
+  pi.registerCommand("df-profile", {
+    description: "Change the enforcement profile (off, advisory, standard, strict).",
+    handler: async (args, ctx) => {
+      try {
+        ctx.signal?.throwIfAborted();
+        const raw = args.trim().toLowerCase();
+        if (!(VALID_PROFILES as readonly string[]).includes(raw)) {
+          await showText(
+            ctx,
+            `Unknown profile "${args.trim()}". Use one of: off, advisory, standard, strict.`,
+            "error",
+          );
+          return;
+        }
+        const text = await changeProfile(ctx.cwd, raw as Profile);
+        const current = hook !== null && hook.directory === ctx.cwd ? hook : null;
+        if (current !== null) {
+          await reloadNow(current);
+        }
+        await showText(ctx, `${text} Change applied immediately.`);
+      } catch (error) {
+        await showText(ctx, `df-profile failed: ${(error as Error)?.message ?? error}`, "error");
+      }
+    },
+  });
+
+  // -- df-verify ------------------------------------------------------------
+  pi.registerCommand("df-verify", {
+    description:
+      "Run the full completion gate on demand (typecheck, tests, lint, review state) and report PASS/FAIL. Side-effect-free: never retries, never steers.",
+    handler: async (_args, ctx) => {
+      try {
+        ctx.signal?.throwIfAborted();
+        const current = hook !== null && hook.directory === ctx.cwd ? hook : null;
+        if (current !== null) {
+          await reloadConfigIfChanged(current);
+        }
+        const { holder, config } =
+          current !== null
+            ? { holder: current, config: current.config }
+            : { holder: null as HookState | null, config: loadConfig(ctx.cwd) };
+        const result = await verifyGate(
+          holder?.run ?? runOverExec(ctx, ctx.cwd),
+          ctx.cwd,
+          config,
+          holder?.tracker.getChangedFiles() ?? [],
+          holder?.sessionIgnores ?? [],
+        );
+        await showText(ctx, result.summary);
+      } catch (error) {
+        await showText(ctx, `df-verify failed: ${(error as Error)?.message ?? error}`, "error");
+      }
+    },
+  });
+
+  // -- df-ignore ------------------------------------------------------------
+  pi.registerCommand("df-ignore", {
+    description:
+      "Add glob patterns to the completion-gate ignore hotlist (session-scoped; -s stores to gate.ignore, -l lists, -r removes).",
+    handler: async (args, ctx) => {
+      try {
+        ctx.signal?.throwIfAborted();
+        const current = hook !== null && hook.directory === ctx.cwd ? hook : null;
+        if (current === null) {
+          await showText(ctx, "df-ignore unavailable: no live session for this project.", "error");
+          return;
+        }
+        await reloadConfigIfChanged(current);
+        let parsed: DfIgnoreArgs;
+        try {
+          parsed = parseIgnoreArgs(args);
+        } catch (error) {
+          await showText(ctx, (error as Error).message, "error");
+          return;
+        }
+        const result = await dfIgnore(ctx.cwd, current.sessionIgnores, current.config, parsed);
+        if (parsed.store) {
+          await reloadNow(current);
+        }
+        await showText(ctx, result.message);
+      } catch (error) {
+        await showText(ctx, `df-ignore failed: ${(error as Error)?.message ?? error}`, "error");
+      }
+    },
+  });
+
+  // -- df-init --------------------------------------------------------------
+  pi.registerCommand("df-init", {
+    description:
+      "Set up opencode-dev-framework for the current project: scaffold templates, write the detected config, trial-run it, and hand the brief to the agent. Safe to re-run; reports status when already configured.",
+    handler: async (_args, ctx) => {
+      try {
+        ctx.signal?.throwIfAborted();
+        const current = hook !== null && hook.directory === ctx.cwd ? hook : null;
+        if (current !== null) {
+          await reloadConfigIfChanged(current);
+        }
+        const delivered = await runInitCommand({
+          directory: ctx.cwd,
+          run: runOverExec(ctx, ctx.cwd),
+          delivery: undefined,
+          checkAlive: () => ctx.signal?.throwIfAborted(),
+          reload: async () => {
+            const live = hook !== null && hook.directory === ctx.cwd ? hook : null;
+            if (live !== null) {
+              await reloadNow(live);
+            }
+          },
+          deliver: async (text) => {
+            deliverHandoff("odf-init-brief", text);
+          },
+          note: async (level, message, extra) => {
+            await safeLog(getActiveState(), level, message, extra);
+          },
+        });
+        if (!delivered) {
+          await showText(ctx, "df-init: project already configured and clean.");
+        } else {
+          await showText(ctx, "df-init: scaffold complete; setup brief handed to the session.");
+        }
+      } catch (error) {
+        await showText(ctx, `df-init failed: ${(error as Error)?.message ?? error}`, "error");
+      }
+    },
+  });
+
+  // -- df-update ------------------------------------------------------------
+  pi.registerCommand("df-update", {
+    description:
+      "Check for template drift between the deployed project files and the shipped set; hands the refresh list to the agent when drift needs attention. Read-only; safe to re-run.",
+    handler: async (_args, ctx) => {
+      try {
+        ctx.signal?.throwIfAborted();
+        const current = hook !== null && hook.directory === ctx.cwd ? hook : null;
+        if (current !== null) {
+          await reloadConfigIfChanged(current);
+        }
+        const delivered = await runUpdateCommand({
+          directory: ctx.cwd,
+          delivery: undefined,
+          checkAlive: () => ctx.signal?.throwIfAborted(),
+          deliver: async (text) => {
+            deliverHandoff("odf-update-brief", text);
+          },
+        });
+        if (!delivered) {
+          await showText(ctx, "df-update: templates current, nothing to do.");
+        } else {
+          await showText(ctx, "df-update: drift detected; refresh list handed to the session.");
+        }
+      } catch (error) {
+        await showText(ctx, `df-update failed: ${(error as Error)?.message ?? error}`, "error");
+      }
+    },
+  });
+
+  // -- agent tools (no df-goal: Pi exposes no native goal contract) --------
+
+  registerPiTool({
+    name: "dev_framework_verify",
+    label: "Verify completion gate",
+    description:
+      "Run the full opencode-dev-framework completion contract now (typecheck, tests, changed-file lint, peer-review state) and return the summary. The first line is DEV_FRAMEWORK_VERDICT: PASS or FAIL, reporting the raw inspection outcome. Use for a mid-session gate check. Unlike the gate this never steers and never increments block counts — it only reports.",
+    parameters: {
+      type: "object",
+      properties: {
+        directory: {
+          type: "string",
+          description: "Project directory (defaults to current project)",
+        },
+      },
+      additionalProperties: false,
+    },
+    executionMode: "parallel",
+    execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
+      const args = params as { directory?: string };
+      const targetDir = args.directory ?? hook?.directory ?? ctx.cwd;
+      const { hook: holder, config } = resolveHolder(targetDir);
+      const { summary } = await verifyGate(
+        holder?.run ?? runOverExec(ctx, targetDir),
+        targetDir,
+        config,
+        holder?.tracker.getChangedFiles() ?? [],
+        holder?.sessionIgnores ?? [],
+      );
+      return textResult(summary);
+    },
+  });
+
+  registerPiTool({
+    name: "dev_framework_set_profile",
+    label: "Set enforcement profile",
+    description:
+      "Change the opencode-dev-framework profile (off, advisory, standard, strict) for the current project and apply it immediately.",
+    parameters: {
+      type: "object",
+      properties: {
+        profile: { type: "string", description: "New profile: off, advisory, standard, or strict" },
+        directory: {
+          type: "string",
+          description: "Project directory (defaults to current project)",
+        },
+      },
+      required: ["profile"],
+      additionalProperties: false,
+    },
+    executionMode: "sequential",
+    execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
+      const args = params as { profile: string; directory?: string };
+      const targetDir = args.directory ?? hook?.directory ?? ctx.cwd;
+      const profile = args.profile.trim().toLowerCase();
+      if (!(VALID_PROFILES as readonly string[]).includes(profile)) {
+        return textResult(
+          `Invalid profile "${args.profile}". Valid values: ${VALID_PROFILES.join(", ")}.`,
+        );
+      }
+      const message = await changeProfile(targetDir, profile as Profile);
+      const { hook: holder } = resolveHolder(targetDir);
+      if (holder !== null) {
+        await reloadNow(holder);
+      }
+      return textResult(`${message} Change applied immediately.`);
+    },
+  });
+
+  registerPiTool({
+    name: "dev_framework_ignore",
+    label: "Manage gate ignore hotlist",
+    description:
+      "Add glob patterns to the completion-gate ignore hotlist (session-scoped; store:true persists to gate.ignore, list:true shows both sources, remove:[...] drops session patterns only, never stored config).",
+    parameters: {
+      type: "object",
+      properties: {
+        patterns: {
+          type: "array",
+          items: { type: "string" },
+          description: "Glob patterns to ignore (e.g. ['scratch/**', '*.local'])",
+        },
+        store: {
+          type: "boolean",
+          description: "Persist to gate.ignore in the config file (default false: session only)",
+        },
+        list: {
+          type: "boolean",
+          description: "List session and stored patterns instead of changing anything",
+        },
+        remove: {
+          type: "array",
+          items: { type: "string" },
+          description: "Session patterns to drop",
+        },
+        directory: {
+          type: "string",
+          description: "Project directory (defaults to current project)",
+        },
+      },
+      additionalProperties: false,
+    },
+    executionMode: "sequential",
+    execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
+      const validated = parseIgnoreToolInput(params);
+      if (!validated.ok) return textResult(validated.error);
+      const { directory: requestedDirectory, ...parsed } = validated.args;
+      const targetDir = requestedDirectory ?? hook?.directory ?? ctx.cwd;
+      const { hook: holder, config } = resolveHolder(targetDir);
+      if (holder === null && parsed.patterns.length > 0 && !parsed.store) {
+        return textResult(
+          `No live session for ${targetDir}: session ignores have nowhere to live. ` +
+            "Re-run with store:true to persist to gate.ignore instead.",
+        );
+      }
+      const result = await dfIgnore(targetDir, holder?.sessionIgnores ?? [], config, parsed);
+      if (parsed.store && holder !== null) {
+        await reloadNow(holder);
+      }
+      let message = result.message;
+      if (holder === null && result.added.length > 0) {
+        message += ` (No live session for ${targetDir}: kept in config only.)`;
+      }
+      return textResult(message);
+    },
+  });
+
+  registerPiTool({
+    name: "dev_framework_status",
+    label: "Show framework status",
+    description:
+      "Show the current opencode-dev-framework state for the project: active profile, guardrails, completion gate, on-edit behavior, tracked changed files, block counts, and Pi limitations.",
+    parameters: {
+      type: "object",
+      properties: {
+        directory: {
+          type: "string",
+          description: "Project directory (defaults to current project)",
+        },
+      },
+      additionalProperties: false,
+    },
+    executionMode: "parallel",
+    execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
+      const args = params as { directory?: string };
+      const targetDir = args.directory ?? hook?.directory ?? ctx.cwd;
+      const { hook: holder, config } = resolveHolder(targetDir);
+      return textResult(
+        `${renderStatus(config, holder, {
+          formatOwner: "adapter",
+          continuationLine:
+            "Continuation (settlement): agent_before_settle requests one continuation on a red gate",
+        })}\n\n${piLimitationLines().join("\n")}`,
+      );
+    },
+  });
+
+  registerPiTool({
+    name: "dev_framework_init",
+    label: "Scaffold project config",
+    description:
+      "Scaffold opencode-dev-framework project files into the target project (detected config, trial-run report). With wizard:true, appends a wizard brief for agent-led setup. Mirrors the /df-init command without a session handoff: the brief comes back as this tool result.",
+    parameters: {
+      type: "object",
+      properties: {
+        directory: {
+          type: "string",
+          description: "Target project directory (defaults to current project)",
+        },
+        overwrite: {
+          type: "boolean",
+          description: "Overwrite existing files that differ from templates",
+        },
+        wizard: {
+          type: "boolean",
+          description: "Append a wizard brief for agent-led handoff",
+        },
+      },
+      additionalProperties: false,
+    },
+    executionMode: "sequential",
+    execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
+      const args = params as { directory?: string; overwrite?: boolean; wizard?: boolean };
+      const targetDir = args.directory ?? hook?.directory ?? ctx.cwd;
+      const scaffold = await runInitScaffold(targetDir, runOverExec(ctx, targetDir), {
+        wizard: args.wizard,
+        overwrite: args.overwrite,
+      });
+      return textResult(scaffoldReportLines(scaffold, targetDir).join("\n"));
+    },
+  });
+
+  registerPiTool({
+    name: "dev_framework_update",
+    label: "Check template drift",
+    description:
+      "Check the framework deployment for drift and return the per-file refresh/add brief. Use when the setup may be stale. Mirrors the /df-update command without a session handoff: the brief comes back as this tool result.",
+    parameters: {
+      type: "object",
+      properties: {
+        directory: {
+          type: "string",
+          description: "Project directory (defaults to current project)",
+        },
+      },
+      additionalProperties: false,
+    },
+    executionMode: "parallel",
+    execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
+      const args = params as { directory?: string };
+      const targetDir = args.directory ?? hook?.directory ?? ctx.cwd;
+      const drift = await checkTemplateUpdates(targetDir);
+      if (!needsAgentHandoff(drift)) {
+        return textResult("templates current");
+      }
+      return textResult(composeUpdatePrompt(drift, targetDir));
+    },
+  });
+
+  registerPiTool({
+    name: "dev_framework_runtime",
+    label: "Show runtime snapshot",
+    description:
+      "Show the live framework runtime snapshot for the project (hook registration, gate continuation posture, template drift). Read-only; use to inspect gate state mid-session.",
+    parameters: {
+      type: "object",
+      properties: {
+        directory: {
+          type: "string",
+          description: "Project directory (defaults to current project)",
+        },
+      },
+      additionalProperties: false,
+    },
+    executionMode: "parallel",
+    execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
+      const args = params as { directory?: string };
+      const targetDir = args.directory ?? hook?.directory ?? ctx.cwd;
+      const snapshot = await readRuntimeStatus(targetDir);
+      return textResult(renderRuntimeStatus(snapshot));
+    },
   });
 }

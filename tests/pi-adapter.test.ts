@@ -68,6 +68,25 @@ type BeforeSettleHandler = (
   ctx: PiExtensionContext,
 ) => Promise<PiAgentBeforeSettleResult | undefined> | PiAgentBeforeSettleResult | undefined;
 
+interface PiRecordedCommand {
+  name: string;
+  description: string;
+  handler: (args: string, ctx: PiExtensionContext) => unknown;
+}
+
+interface PiRecordedTool {
+  name: string;
+  description: string;
+  parameters: unknown;
+  executionMode?: string;
+  execute: (...args: never[]) => unknown;
+}
+
+interface PiSentMessage {
+  message: { customType?: unknown; content?: unknown; display?: unknown };
+  options?: { deliverAs?: unknown; triggerTurn?: unknown };
+}
+
 interface PiHandlers {
   session_start?: SessionStartHandler;
   session_shutdown?: SessionShutdownHandler;
@@ -82,9 +101,19 @@ interface Notified {
   type?: string;
 }
 
-function stubApi(): { pi: PiApi; handlers: PiHandlers; notified: Notified[] } {
+function stubApi(): {
+  pi: PiApi;
+  handlers: PiHandlers;
+  notified: Notified[];
+  commands: PiRecordedCommand[];
+  tools: PiRecordedTool[];
+  sent: PiSentMessage[];
+} {
   const handlers: PiHandlers = {};
   const notified: Notified[] = [];
+  const commands: PiRecordedCommand[] = [];
+  const tools: PiRecordedTool[] = [];
+  const sent: PiSentMessage[] = [];
   const pi: PiApi = {
     on: (event, handler) => {
       if (event === "session_start") {
@@ -120,8 +149,27 @@ function stubApi(): { pi: PiApi; handlers: PiHandlers; notified: Notified[] } {
         }
       };
     },
+    registerCommand: (name, options) => {
+      commands.push({
+        name,
+        description: options.description,
+        handler: options.handler as PiRecordedCommand["handler"],
+      });
+    },
+    registerTool: (tool) => {
+      tools.push({
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.parameters,
+        executionMode: tool.executionMode,
+        execute: tool.execute as PiRecordedTool["execute"],
+      });
+    },
+    sendMessage: (message, options) => {
+      sent.push({ message, options });
+    },
   };
-  return { pi, handlers, notified };
+  return { pi, handlers, notified, commands, tools, sent };
 }
 
 type ExecImpl = (
@@ -1581,5 +1629,403 @@ describe("pi adapter slice 4: settlement gate", () => {
     expect(isPiChildProcess({} as NodeJS.ProcessEnv)).toBe(false);
     expect(isPiChildProcess({ ODF_PI_CHILD: "1" } as NodeJS.ProcessEnv)).toBe(true);
     expect(isPiChildProcess({ ODF_PI_CHILD: "0" } as NodeJS.ProcessEnv)).toBe(false);
+  });
+});
+
+describe("pi adapter slice 5: tools and human commands", () => {
+  let extraDirs: string[];
+
+  beforeEach(() => {
+    clearConfigCache();
+    extraDirs = [];
+  });
+
+  afterEach(() => {
+    for (const dir of extraDirs) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    extraDirs = [];
+    clearConfigCache();
+    setActiveState(null);
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  /** Isolated directory with its own config (avoids the per-dir config cache). */
+  function isolatedDir(body: string): string {
+    const dir = mkdtempSync(join(tmpdir(), "odf-pi-"));
+    extraDirs.push(dir);
+    writeConfig(dir, body);
+    return dir;
+  }
+
+  interface Slice5Harness {
+    handlers: PiHandlers;
+    ctx: PiExtensionContext;
+    notified: Notified[];
+    commands: PiRecordedCommand[];
+    tools: PiRecordedTool[];
+    sent: PiSentMessage[];
+    spawned: string[][];
+    command: (name: string, args?: string, hasUI?: boolean) => Promise<unknown>;
+    tool: (name: string, input?: unknown) => Promise<unknown>;
+  }
+
+  async function mountSlice5(
+    dir: string,
+    sessionId: string,
+    behavior: Record<
+      string,
+      { stdout?: string; stderr?: string; code?: number; killed?: boolean }
+    > = {},
+  ): Promise<Slice5Harness> {
+    const spawned: string[][] = [];
+    const { pi, handlers, notified, commands, tools, sent } = stubApi();
+    piFactory(pi);
+    const ctx = stubCtx(dir, sessionId, notified, false, async (command, args) => {
+      spawned.push([command, ...args]);
+      const found = behavior[command];
+      return {
+        stdout: found?.stdout ?? "",
+        stderr: found?.stderr ?? "",
+        code: found?.code ?? 0,
+        killed: found?.killed ?? false,
+      };
+    });
+    await handlers.session_start?.(startEvent(), ctx);
+    const findCommand = (name: string): PiRecordedCommand => {
+      const found = commands.find((entry) => entry.name === name);
+      if (found === undefined) {
+        throw new Error(`command not registered: ${name}`);
+      }
+      return found;
+    };
+    const findTool = (name: string): PiRecordedTool => {
+      const found = tools.find((entry) => entry.name === name);
+      if (found === undefined) {
+        throw new Error(`tool not registered: ${name}`);
+      }
+      return found;
+    };
+    return {
+      handlers,
+      ctx,
+      notified,
+      commands,
+      tools,
+      sent,
+      spawned,
+      command: (input: string, hasUI = false) => {
+        const space = input.indexOf(" ");
+        const name = space === -1 ? input : input.slice(0, space);
+        const args = space === -1 ? "" : input.slice(space + 1);
+        const entry = findCommand(name);
+        const commandCtx: PiExtensionContext = hasUI ? { ...ctx, hasUI: true } : ctx;
+        return entry.handler(args, commandCtx);
+      },
+      tool: (name, input = {}) =>
+        findTool(name).execute("tool_test", input, undefined, undefined, ctx),
+    };
+  }
+
+  function trackFile(dir: string, name: string): void {
+    writeFileSync(join(dir, name), "content\n", "utf8");
+    getActiveState()?.tracker.add(name, dir);
+  }
+
+  it("registers all commands and tools, and no df-goal", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const { commands, tools } = await mountSlice5(dir, "s-1");
+    expect(commands.map((entry) => entry.name).sort()).toEqual(
+      [
+        "df-help",
+        "df-ignore",
+        "df-init",
+        "df-profile",
+        "df-runtime",
+        "df-status",
+        "df-update",
+        "df-verify",
+      ].sort(),
+    );
+    expect(tools.map((entry) => entry.name).sort()).toEqual(
+      [
+        "dev_framework_verify",
+        "dev_framework_set_profile",
+        "dev_framework_ignore",
+        "dev_framework_status",
+        "dev_framework_init",
+        "dev_framework_update",
+        "dev_framework_runtime",
+      ].sort(),
+    );
+  });
+
+  it("lists help without a goal command and names the gap", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const harness = await mountSlice5(dir, "s-1");
+    const logged: string[] = [];
+    const logSpy = vi.spyOn(console, "log").mockImplementation((text: unknown) => {
+      logged.push(String(text));
+    });
+    try {
+      await harness.command("df-help");
+    } finally {
+      logSpy.mockRestore();
+    }
+    const text = logged.join("\n");
+    expect(text).toContain("/df-status");
+    expect(text).toContain("/df-verify");
+    expect(text).not.toMatch(/^\/df-goal /m);
+    expect(text).toContain("not available on Pi");
+  });
+
+  it("displays status text without a model turn and reports real limits", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const harness = await mountSlice5(dir, "s-1");
+    trackFile(dir, "a.ts");
+    const logged: string[] = [];
+    const logSpy = vi.spyOn(console, "log").mockImplementation((text: unknown) => {
+      logged.push(String(text));
+    });
+    try {
+      await harness.command("df-status");
+    } finally {
+      logSpy.mockRestore();
+    }
+    const text = logged.join("\n");
+    expect(text).toContain("Profile: standard");
+    expect(text).toContain("a.ts");
+    expect(text).toContain("Continuation (settlement): armed");
+    expect(text).toContain("Pi adapter limits");
+    expect(text).toContain("no df-goal");
+  });
+
+  it("shows block counts and dispatched continuation after a red gate", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const harness = await mountSlice5(dir, "s-1");
+    trackFile(dir, "a.ts");
+    await harness.handlers.agent_before_settle?.(
+      { type: "agent_before_settle", entries: [], continue: false, outcome: "completed" },
+      harness.ctx,
+    );
+    const logged: string[] = [];
+    const logSpy = vi.spyOn(console, "log").mockImplementation((text: unknown) => {
+      logged.push(String(text));
+    });
+    try {
+      await harness.command("df-status");
+    } finally {
+      logSpy.mockRestore();
+    }
+    const text = logged.join("\n");
+    expect(text).toContain("Completion gate blocks");
+    expect(text).toContain("1/3");
+    expect(text).toContain("Continuation (settlement): active");
+  });
+
+  it("notifies in UI mode instead of logging to stdout", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const harness = await mountSlice5(dir, "s-1");
+    const logged: string[] = [];
+    const logSpy = vi.spyOn(console, "log").mockImplementation((text: unknown) => {
+      logged.push(String(text));
+    });
+    try {
+      await harness.command("df-status", true);
+    } finally {
+      logSpy.mockRestore();
+    }
+    expect(logged).toEqual([]);
+    expect(harness.notified.length).toBeGreaterThan(0);
+  });
+
+  it("verifies without touching retry state", async () => {
+    const dir = isolatedDir("profile: standard\ngate:\n  require_review: false\n");
+    const harness = await mountSlice5(dir, "s-1");
+    const first = (await harness.tool("dev_framework_verify")) as {
+      content: Array<{ text?: string }>;
+    };
+    expect(first.content[0]?.text ?? "").toContain("DEV_FRAMEWORK_VERDICT: PASS");
+    expect(getActiveState()?.blocks.size).toBe(0);
+  });
+
+  it("rejects invalid profiles and applies valid ones through the shared reload", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const harness = await mountSlice5(dir, "s-1");
+    const logged: string[] = [];
+    const errorSpy = vi.spyOn(console, "error").mockImplementation((text: unknown) => {
+      logged.push(String(text));
+    });
+    try {
+      await harness.command("df-profile enterprise");
+    } finally {
+      errorSpy.mockRestore();
+    }
+    expect(logged.join("\n")).toContain("Unknown profile");
+
+    const tool = harness.tools.find((entry) => entry.name === "dev_framework_set_profile");
+    expect(tool).toBeDefined();
+    const result = (await harness.tool("dev_framework_set_profile", {
+      profile: "strict",
+    })) as { content: Array<{ text?: string }> };
+    expect(result.content[0]?.text ?? "").toContain("strict");
+    expect(readFileSync(join(dir, ".dev-framework.yml"), "utf8")).toContain("strict");
+    expect(getActiveState()?.config.profile).toBe("strict");
+  });
+
+  it("manages the ignore hotlist with readable errors", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const harness = await mountSlice5(dir, "s-1");
+    const errors: string[] = [];
+    const errorSpy = vi.spyOn(console, "error").mockImplementation((text: unknown) => {
+      errors.push(String(text));
+    });
+    try {
+      expect(await harness.command("df-ignore -z")).toBeUndefined();
+    } finally {
+      errorSpy.mockRestore();
+    }
+    expect(errors.join("\n")).toContain("Unknown /df-ignore flag");
+
+    const tool = harness.tools.find((entry) => entry.name === "dev_framework_ignore");
+    expect(tool).toBeDefined();
+    const bad = (await harness.tool("dev_framework_ignore", { patterns: "nope" })) as {
+      content: Array<{ text?: string }>;
+    };
+    expect(bad.content[0]?.text ?? "").toContain("Invalid dev_framework_ignore input");
+
+    const added = (await harness.tool("dev_framework_ignore", { patterns: ["scratch/**"] })) as {
+      content: Array<{ text?: string }>;
+    };
+    expect(added.content[0]?.text ?? "").toContain("scratch/**");
+    expect(getActiveState()?.sessionIgnores).toContain("scratch/**");
+
+    const listed = (await harness.tool("dev_framework_ignore", { list: true })) as {
+      content: Array<{ text?: string }>;
+    };
+    expect(listed.content[0]?.text ?? "").toContain("scratch/**");
+  });
+
+  it("stores ignores to the config and makes them effective", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const harness = await mountSlice5(dir, "s-1");
+    const stored = (await harness.tool("dev_framework_ignore", {
+      patterns: ["scratch/**"],
+      store: true,
+    })) as { content: Array<{ text?: string }> };
+    expect(stored.content[0]?.text ?? "").toContain("Stored permanently");
+    expect(readFileSync(join(dir, ".dev-framework.yml"), "utf8")).toContain("scratch/**");
+    expect(getActiveState()?.config.gate.ignore).toContain("scratch/**");
+  });
+
+  it("hands init and update briefs off via nextTurn, staying silent when clean", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const harness = await mountSlice5(dir, "s-1");
+    await harness.command("df-init");
+    expect(harness.sent).toHaveLength(1);
+    expect(harness.sent[0]?.options?.deliverAs).toBe("nextTurn");
+    expect(String(harness.sent[0]?.message.content ?? "")).not.toBe("");
+
+    // Clean rerun: no handoff, quiet confirmation instead.
+    const logged: string[] = [];
+    const logSpy = vi.spyOn(console, "log").mockImplementation((text: unknown) => {
+      logged.push(String(text));
+    });
+    try {
+      await harness.command("df-init");
+    } finally {
+      logSpy.mockRestore();
+    }
+    expect(harness.sent).toHaveLength(1);
+    expect(logged.join("\n")).toContain("already configured");
+  });
+
+  it("hands the update brief off on drift and stays silent when current", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const harness = await mountSlice5(dir, "s-1");
+    await harness.command("df-init");
+    expect(harness.sent).toHaveLength(1);
+
+    // Drift a deployed template: the next update hands the refresh list off.
+    const deployed = join(dir, ".opencode", "agents", "code-reviewer.md");
+    writeFileSync(deployed, `${readFileSync(deployed, "utf8")}\n<!-- drift -->\n`, "utf8");
+    await harness.command("df-update");
+    expect(harness.sent).toHaveLength(2);
+    expect(harness.sent[1]?.options?.deliverAs).toBe("nextTurn");
+    expect(String(harness.sent[1]?.message.content ?? "")).toContain("code-reviewer.md");
+  });
+
+  it("returns init and update briefs as tool results without a session handoff", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const harness = await mountSlice5(dir, "s-1");
+    const before = harness.sent.length;
+    const report = (await harness.tool("dev_framework_init", { wizard: false })) as {
+      content: Array<{ text?: string }>;
+    };
+    expect(report.content[0]?.text ?? "").toContain("Installed opencode-dev-framework templates");
+    expect(harness.sent.length).toBe(before);
+
+    const drifted = (await harness.tool("dev_framework_update")) as {
+      content: Array<{ text?: string }>;
+    };
+    // Fresh scaffold: nothing drifted yet.
+    expect(drifted.content[0]?.text ?? "").toContain("templates current");
+    expect(harness.sent.length).toBe(before);
+  });
+
+  it("reads the runtime snapshot without guessing", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const harness = await mountSlice5(dir, "s-1");
+    const logged: string[] = [];
+    const logSpy = vi.spyOn(console, "log").mockImplementation((text: unknown) => {
+      logged.push(String(text));
+    });
+    try {
+      await harness.command("df-runtime");
+    } finally {
+      logSpy.mockRestore();
+    }
+    // The session_start stamp is fire-and-forget; poll for the write.
+    let text = logged.join("\n");
+    for (
+      let i = 0;
+      i < 50 && !text.includes("Settlement hook") && !text.includes("not reported yet");
+      i++
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      logged.length = 0;
+      const retrySpy = vi.spyOn(console, "log").mockImplementation((entry: unknown) => {
+        logged.push(String(entry));
+      });
+      try {
+        await harness.command("df-runtime");
+      } finally {
+        retrySpy.mockRestore();
+      }
+      text = logged.join("\n");
+    }
+    expect(text).toMatch(/Settlement hook|not reported yet/);
+  });
+
+  it("denies every gate tool to child sessions with a redirect", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const harness = await mountSlice5(dir, "s-1");
+    const saved = process.env.ODF_PI_CHILD;
+    process.env.ODF_PI_CHILD = "1";
+    try {
+      for (const tool of harness.tools) {
+        const result = (await harness.tool(tool.name, {})) as {
+          content: Array<{ text?: string }>;
+        };
+        expect(result.content[0]?.text ?? "", tool.name).toContain("report findings back as text");
+      }
+    } finally {
+      if (saved === undefined) {
+        delete process.env.ODF_PI_CHILD;
+      } else {
+        process.env.ODF_PI_CHILD = saved;
+      }
+    }
   });
 });

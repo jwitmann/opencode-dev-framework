@@ -151,8 +151,11 @@ export function renderConfigStatus(
 
 /**
  * Render a help message listing the available dev-framework slash commands.
+ * `includeGoal: false` drops `/df-goal` for hosts with no native goal
+ * contract (Pi); the adapter names the gap itself so the list never
+ * advertises an unregistered command.
  */
-export function renderHelp(): string {
+export function renderHelp(options?: { includeGoal?: boolean }): string {
   const lines: string[] = [];
   lines.push("dev-framework commands");
   lines.push("");
@@ -160,7 +163,9 @@ export function renderHelp(): string {
   lines.push("/df-profile   Change the profile to off, advisory, standard, or strict");
   lines.push("/df-verify    Run the completion gate manually");
   lines.push("/df-ignore    Ignore globs for this session (-s stores, -l lists, -r removes)");
-  lines.push("/df-goal      Start a verified native goal (verification contract + native /goal)");
+  if (options?.includeGoal !== false) {
+    lines.push("/df-goal      Start a verified native goal (verification contract + native /goal)");
+  }
   lines.push("/df-init      Set up this project (scaffold, detected config, trial-run, brief)");
   lines.push(
     "/df-update    Check installed templates against shipped (refresh/add, approved per file)",
@@ -179,7 +184,16 @@ export function renderHelp(): string {
 export function renderStatus(
   config: ResolvedConfig,
   state?: HookState | null,
-  options?: { formatOwner?: "core" | "adapter" },
+  options?: {
+    formatOwner?: "core" | "adapter";
+    /**
+     * Replace the continuation block verbatim. Hosts whose gate does not
+     * continue through the OpenCode idle hook pass their own honest line
+     * (Pi: settlement continuation); unset keeps the idle/fallback
+     * wording for the hosts that own it.
+     */
+    continuationLine?: string;
+  },
 ): string {
   const lines: string[] = [renderConfigStatus(config, options)];
 
@@ -188,7 +202,9 @@ export function renderStatus(
     // synthetic continuation) once it has completed an evaluation, else
     // the `event.subscribe` idle re-prompt net.
     lines.push("");
-    if (state.continuationLevel === "idle") {
+    if (options?.continuationLine !== undefined) {
+      lines.push(options.continuationLine);
+    } else if (state.continuationLevel === "idle") {
       lines.push(
         `Continuation (idle): active — gate failures continue the same execution via synthetic`,
       );
