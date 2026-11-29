@@ -1076,8 +1076,15 @@ spike proves tool interception and settlement continuation.
   errors); additive core render options; 17 new tests green
   (fail-before: 13 fail without the adapter), full matrix green (786),
   peer review clean — no blocking issues.
-- [ ] 45.6 Optional specialist subprocess dispatch, or document inline fallback
-  without claiming automatic dispatch.
+- [x] 45.6 Specialist subprocess dispatch (user-approved 2026-11-29; inline
+  fallback documented instead of claimed).
+  DONE: `dispatchSpecialists` (review-block gated, per-signature dedup
+  with pass/stand-down reset, no-model loud fallback, timeout watchdog,
+  marker-file role backup, best-effort cleanup) + read-only
+  `pi --mode json` children; `isPiChildSession` + `PI_CHILD_MARKER_FILE`;
+  18 new tests green (fail-before proven twice), full matrix green
+  (799), peer review clean — no blocking issues. Live proof (one real
+  finding + one clean review) runs in the slice-7 live matrix.
 - [ ] 45.7 Package lifecycle, Pi manual, current docs, live matrix, peer review,
   and full verification. Local commits only; no push/release without the user.
 

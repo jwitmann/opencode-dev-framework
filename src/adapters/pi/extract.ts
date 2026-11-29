@@ -206,10 +206,56 @@ export function extractPiShellTargets(toolName: string, command: string): string
  * tool carries `parentToolCallId` (`<calling id>/<n>`). Named `has*`
  * (not `isChild*` like DSH's `isChildAgent`) because it reports the
  * presence of a parent id, not child status — out-of-process Pi
- * subagents share no session with the parent (slice 6 adds explicit
- * role propagation); until then this nested-call signal is the parent
- * evidence the review-artifact guard acts on.
+ * subagents share no session with the parent, so dispatched reviewers
+ * carry an explicit role instead (session id, opt-in env flag); this
+ * nested-call signal remains the parent evidence the review-artifact
+ * guard acts on.
  */
+
+/** Assistant text of the last assistant message in one JSON-mode stdout. */
+export function extractPiAssistantText(stdout: string): string | null {
+  const texts: string[] = [];
+  for (const line of stdout.split("\n")) {
+    if (line.trim() === "") {
+      continue;
+    }
+    let event: unknown;
+    try {
+      event = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (typeof event !== "object" || event === null) {
+      continue;
+    }
+    const { type, message } = event as { type?: unknown; message?: unknown };
+    if (type !== "message_end" || typeof message !== "object" || message === null) {
+      continue;
+    }
+    const { role, content } = message as { role?: unknown; content?: unknown };
+    if (role !== "assistant" || !Array.isArray(content)) {
+      continue;
+    }
+    const text = content
+      .filter(
+        (part): part is { type: string; text: string } =>
+          typeof part === "object" &&
+          part !== null &&
+          (part as { type?: unknown }).type === "text" &&
+          typeof (part as { text?: unknown }).text === "string",
+      )
+      .map((part) => part.text)
+      .join("");
+    if (text.trim() !== "") {
+      texts.push(text);
+    }
+  }
+  if (texts.length === 0) {
+    return null;
+  }
+  return texts[texts.length - 1] as string;
+}
+
 export function hasParentToolCall(event: { parentToolCallId?: unknown }): boolean {
   return typeof event.parentToolCallId === "string" && event.parentToolCallId !== "";
 }
@@ -218,12 +264,36 @@ export function hasParentToolCall(event: { parentToolCallId?: unknown }): boolea
  * Whether this process is a dispatched specialist child. Pi session
  * headers carry `parentSession`, but ordinary forks retain it too, so a
  * header read cannot tell a reviewer child from a user fork — and a
- * forked user session must keep its gate. The unambiguous signal is
- * explicit role propagation: the slice-6 dispatcher sets
- * `ODF_PI_CHILD=1` in reviewer children. Until then, absence means
- * top-level: the gate runs. Pure except for the env read, which tests
- * control directly.
+ * forked user session must keep its gate. The primary signal is the
+ * dispatched session id (`isPiChildSession`); this env flag remains as
+ * a manual/debug override (e.g. running a child role by hand) since the
+ * `ctx.exec` transport has no env channel for the dispatcher to set it.
+ * Absence of both means top-level: the gate runs. Pure except for the
+ * env read, which tests control directly.
  */
 export function isPiChildProcess(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.ODF_PI_CHILD === "1";
+}
+
+/** Session-id stem the dispatcher gives reviewer children. */
+export const PI_CHILD_SESSION_PREFIX = "odf-reviewer-";
+
+/**
+ * Marker file the dispatcher drops in each reviewer child's session
+ * dir (role propagation that survives process boundaries without an
+ * env channel). The child reads its own session dir, so no cross-
+ * session state is shared.
+ */
+export const PI_CHILD_MARKER_FILE = "odf-reviewer-child.json";
+
+/**
+ * Whether a session id names a dispatched reviewer child (the second
+ * role-propagation channel next to `isPiChildProcess`). The dispatcher
+ * spawns children with `--session-id odf-reviewer-<kind>-…` in an
+ * isolated session dir, so the child reads its own marked identity —
+ * no environment passing required (the `ctx.exec` transport has no
+ * env channel).
+ */
+export function isPiChildSession(sessionId: string): boolean {
+  return sessionId.startsWith(PI_CHILD_SESSION_PREFIX);
 }

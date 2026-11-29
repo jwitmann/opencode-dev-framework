@@ -4,12 +4,15 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   buildPiSections,
+  extractPiAssistantText,
   extractPiCommand,
   extractPiPaths,
   extractPiShellTargets,
   extractPowerShellTargets,
   hasParentToolCall,
   isPiChildProcess,
+  isPiChildSession,
+  PI_CHILD_SESSION_PREFIX,
   PI_CONSTITUTION_SECTION,
   PI_DRIFT_SECTION,
   PI_ROSTER_SECTION,
@@ -17,6 +20,7 @@ import {
 } from "../src/adapters/pi/extract";
 import piFactory, {
   lintBlockLines,
+  loadSpecialistBrief,
   PI_COMPLETION_GATE_TYPE,
   type PiAgentBeforeSettleEvent,
   type PiAgentBeforeSettleResult,
@@ -1841,7 +1845,15 @@ describe("pi adapter slice 5: tools and human commands", () => {
   });
 
   it("verifies without touching retry state", async () => {
-    const dir = isolatedDir("profile: standard\ngate:\n  require_review: false\n");
+    const dir = isolatedDir(
+      [
+        "profile: standard",
+        "gate:",
+        "  require_review: false",
+        "commands:",
+        '  test: "fail-stub"',
+      ].join("\n"),
+    );
     const harness = await mountSlice5(dir, "s-1");
     const first = (await harness.tool("dev_framework_verify")) as {
       content: Array<{ text?: string }>;
@@ -2030,7 +2042,15 @@ describe("pi adapter slice 5: tools and human commands", () => {
   });
 
   it("survives a host that drops the onUpdate argument", async () => {
-    const dir = isolatedDir("profile: standard\ngate:\n  require_review: false\n");
+    const dir = isolatedDir(
+      [
+        "profile: standard",
+        "gate:",
+        "  require_review: false",
+        "commands:",
+        '  test: "fail-stub"',
+      ].join("\n"),
+    );
     const harness = await mountSlice5(dir, "s-1");
     const tool = harness.tools.find((entry) => entry.name === "dev_framework_verify");
     expect(tool).toBeDefined();
@@ -2082,5 +2102,432 @@ describe("pi adapter slice 5: tools and human commands", () => {
       content: Array<{ text?: string }>;
     };
     expect(result.content[0]?.text ?? "").toContain("Profile: strict");
+  });
+});
+
+describe("pi adapter slice 6: specialist subprocess dispatch", () => {
+  let extraDirs: string[];
+
+  beforeEach(() => {
+    clearConfigCache();
+    extraDirs = [];
+  });
+
+  afterEach(() => {
+    for (const dir of extraDirs) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    extraDirs = [];
+    clearConfigCache();
+    setActiveState(null);
+    vi.useRealTimers();
+  });
+
+  /** Isolated directory with its own config (avoids the per-dir config cache). */
+  function isolatedDir(body: string): string {
+    const dir = mkdtempSync(join(tmpdir(), "odf-pi-"));
+    extraDirs.push(dir);
+    writeConfig(dir, body);
+    return dir;
+  }
+
+  function piJsonStdout(texts: string[]): string {
+    return `${texts
+      .map((text) =>
+        JSON.stringify({
+          type: "message_end",
+          message: { role: "assistant", content: [{ type: "text", text }] },
+        }),
+      )
+      .join("\n")}\n`;
+  }
+
+  // Slice-6 harness records full exec calls (command + args + options)
+  // instead of the argv-only shape slices 1–5 use, because dispatch
+  // assertions need the timeout/signal options, not just argv.
+  // Slice-6 harness records full exec calls (command + args + options)
+  // instead of the argv-only shape slices 1–5 use, because dispatch
+  // assertions need the timeout/signal options, not just argv.
+  interface SpawnRecord {
+    command: string;
+    args: string[];
+    options?: { cwd?: string; timeout?: number; signal?: unknown };
+  }
+
+  interface Slice6Harness {
+    handlers: PiHandlers;
+    ctx: PiExtensionContext;
+    spawned: SpawnRecord[];
+    settle: (
+      event: PiAgentBeforeSettleEvent,
+    ) => Promise<PiAgentBeforeSettleResult | undefined> | PiAgentBeforeSettleResult | undefined;
+  }
+
+  function settleEvent(
+    entries: PiBoundaryEntry[] = [],
+    outcome: "completed" | "aborted" | "error" = "completed",
+  ): PiAgentBeforeSettleEvent {
+    return { type: "agent_before_settle", entries, continue: false, outcome };
+  }
+
+  function trackFile(name: string, dir: string): void {
+    writeFileSync(join(dir, name), "content\n", "utf8");
+    getActiveState()?.tracker.add(name, dir);
+  }
+
+  /** Registered tool definitions only (a fresh factory, no session needed). */
+  function captureTools(): PiRecordedTool[] {
+    const { pi, tools } = stubApi();
+    piFactory(pi);
+    return tools;
+  }
+
+  async function mountSlice6(
+    dir: string,
+    sessionId: string,
+    opts: {
+      model?: { provider: string; id: string };
+      piResult?: { stdout?: string; stderr?: string; code?: number; killed?: boolean };
+      piThrows?: unknown;
+      signal?: AbortSignal;
+    } = {},
+  ): Promise<Slice6Harness> {
+    const spawned: SpawnRecord[] = [];
+    const { pi, handlers, notified } = stubApi();
+    piFactory(pi);
+    const base = stubCtx(dir, sessionId, notified);
+    const ctx: PiExtensionContext = {
+      ...base,
+      ...(opts.model === undefined ? {} : { model: opts.model }),
+      ...(opts.signal === undefined ? {} : { signal: opts.signal }),
+      exec: async (command, args, options) => {
+        spawned.push({ command, args, options });
+        if (args.includes("--mode")) {
+          if (opts.piThrows !== undefined) {
+            throw opts.piThrows;
+          }
+          const found = opts.piResult ?? {};
+          return {
+            stdout: found.stdout ?? piJsonStdout(["finding: consider X [blocking]"]),
+            stderr: found.stderr ?? "",
+            code: found.code ?? 0,
+            killed: found.killed ?? false,
+          };
+        }
+        return { stdout: "", stderr: "", code: 0, killed: false };
+      },
+    };
+    await handlers.session_start?.(startEvent(), ctx);
+    const settle = (event: PiAgentBeforeSettleEvent) => handlers.agent_before_settle?.(event, ctx);
+    return { handlers, ctx, spawned, settle };
+  }
+
+  it("dispatches all three read-only specialists on a blocked gate", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const harness = await mountSlice6(dir, "s-1", {
+      model: { provider: "kimi-coding", id: "kimi-for-coding" },
+    });
+    trackFile("a.ts", dir);
+    const result = await harness.settle(settleEvent());
+    const piCalls = harness.spawned.filter((call) => call.args.includes("--mode"));
+    expect(piCalls).toHaveLength(3);
+    for (const call of piCalls) {
+      expect(call.args).toContain("--model");
+      expect(call.args).toContain("kimi-coding/kimi-for-coding");
+      expect(call.args).toContain("--tools");
+      expect(call.args[call.args.indexOf("--tools") + 1]).toBe("read,grep,find,ls");
+      expect(call.args).toContain("--session-id");
+      const idIndex = call.args.indexOf("--session-id");
+      const idPattern = new RegExp(
+        `^${PI_CHILD_SESSION_PREFIX}(pattern-guardian|style-enforcer|code-reviewer)-`,
+      );
+      expect(String(call.args[idIndex + 1])).toMatch(idPattern);
+      const task = String(call.args[call.args.length - 1] ?? "");
+      expect(task.startsWith("Task: ")).toBe(true);
+      expect(task.toLowerCase()).toContain("do not edit");
+      expect(task).toContain("s-1");
+    }
+    expect(result?.continue).toBe(true);
+    const body = String(
+      (result?.entries?.at(-1) as { content?: unknown } | undefined)?.content ?? "",
+    );
+    expect(body).toContain("- [pattern-guardian]");
+    expect(body).toContain("- [style-enforcer]");
+    expect(body).toContain("- [code-reviewer]");
+    expect(body).toContain("finding: consider X");
+  });
+
+  it("falls back loudly without a session model", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const harness = await mountSlice6(dir, "s-1");
+    writeFileSync(join(dir, "a.ts"), "x\n", "utf8");
+    getActiveState()?.tracker.add("a.ts", dir);
+    const result = await harness.settle(settleEvent());
+    expect(harness.spawned.filter((call) => call.args.includes("--mode"))).toHaveLength(0);
+    expect(result?.continue).toBe(true);
+    const body = String(
+      (result?.entries?.at(-1) as { content?: unknown } | undefined)?.content ?? "",
+    );
+    expect(body).toContain("specialists unavailable (no session model)");
+  });
+
+  it("dispatches once per gate signature", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const harness = await mountSlice6(dir, "s-1", {
+      model: { provider: "kimi-coding", id: "kimi-for-coding" },
+    });
+    writeFileSync(join(dir, "a.ts"), "x\n", "utf8");
+    getActiveState()?.tracker.add("a.ts", dir);
+    expect((await harness.settle(settleEvent()))?.continue).toBe(true);
+    expect((await harness.settle(settleEvent()))?.continue).toBe(true);
+    expect(harness.spawned.filter((call) => call.args.includes("--mode"))).toHaveLength(3);
+  });
+
+  it("re-dispatches after a pass clears the gate signature", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const harness = await mountSlice6(dir, "s-1", {
+      model: { provider: "kimi-coding", id: "kimi-for-coding" },
+    });
+    writeFileSync(join(dir, "a.ts"), "x\n", "utf8");
+    getActiveState()?.tracker.add("a.ts", dir);
+    expect((await harness.settle(settleEvent()))?.continue).toBe(true);
+    const piCalls = () => harness.spawned.filter((call) => call.args.includes("--mode"));
+    expect(piCalls()).toHaveLength(3);
+    // A fresh, substantive review artifact passes the gate and clears
+    // the dispatch record (artifact newer than the tracked edit, and
+    // naming the changed files it covers).
+    mkdirSync(join(dir, ".dev-framework"), { recursive: true });
+    writeFileSync(
+      join(dir, ".dev-framework", "review.md"),
+      "Review of the a.ts change: substantive findings, evidence, and resolutions documented here for the gated edit.\n".repeat(
+        20,
+      ),
+      "utf8",
+    );
+    const later = new Date(Date.now() + 5000);
+    utimesSync(join(dir, ".dev-framework", "review.md"), later, later);
+    expect(await harness.settle(settleEvent())).toBeUndefined();
+    // Re-breaking with the identical signature dispatches again instead
+    // of reusing the consumed findings.
+    rmSync(join(dir, ".dev-framework", "review.md"));
+    getActiveState()?.tracker.add("a.ts", dir);
+    expect((await harness.settle(settleEvent()))?.continue).toBe(true);
+    expect(piCalls()).toHaveLength(6);
+  });
+
+  it("turns child failure, timeout, and spawn errors into loud inline notes", async () => {
+    const cases: Array<{
+      name: string;
+      piResult?: { stdout?: string; stderr?: string; code?: number; killed?: boolean };
+      piThrows?: unknown;
+      expected: string;
+    }> = [
+      {
+        name: "exit",
+        piResult: { stdout: "", stderr: "model exploded", code: 1 },
+        expected: "unavailable (exit 1",
+      },
+      { name: "timeout", piResult: { killed: true }, expected: "timed out or aborted" },
+      {
+        name: "spawn",
+        piThrows: new Error("spawn pi ENOENT"),
+        expected: "unavailable (spawn failed",
+      },
+      {
+        name: "unparseable",
+        piResult: { stdout: "not json\n", code: 0 },
+        expected: "no parseable findings",
+      },
+    ];
+    for (const item of cases) {
+      const dir = isolatedDir("profile: standard\n");
+      const harness = await mountSlice6(dir, "s-1", {
+        model: { provider: "kimi-coding", id: "kimi-for-coding" },
+        ...(item.piResult === undefined ? {} : { piResult: item.piResult }),
+        ...(item.piThrows === undefined ? {} : { piThrows: item.piThrows }),
+      });
+      trackFile("a.ts", dir);
+      const result = await harness.settle(settleEvent());
+      expect(result?.continue, item.name).toBe(true);
+      const body = String(
+        (result?.entries?.at(-1) as { content?: unknown } | undefined)?.content ?? "",
+      );
+      expect(body, item.name).toContain(item.expected);
+    }
+  });
+
+  it("extracts the last assistant text from JSON-mode output", () => {
+    expect(extractPiAssistantText("not json\n")).toBeNull();
+    expect(extractPiAssistantText("")).toBeNull();
+    expect(
+      extractPiAssistantText(
+        `${JSON.stringify({ type: "message_end", message: { role: "user", content: [{ type: "text", text: "hi" }] } })}\n` +
+          `${JSON.stringify({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "first" }] } })}\n` +
+          `${JSON.stringify({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "second" }] } })}\n`,
+      ),
+    ).toBe("second");
+  });
+
+  it("recognizes dispatched child sessions by id prefix", () => {
+    expect(isPiChildSession(`${PI_CHILD_SESSION_PREFIX}pattern-guardian-abc`)).toBe(true);
+    expect(isPiChildSession("s-1")).toBe(false);
+    expect(isPiChildSession("")).toBe(false);
+  });
+
+  it("loads briefs from override, bundled package, then fallback", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    mkdirSync(join(dir, ".opencode", "agents"), { recursive: true });
+    writeFileSync(join(dir, ".opencode", "agents", "pattern-guardian.md"), "OVERRIDE\n", "utf8");
+    expect(await loadSpecialistBrief("pattern-guardian", dir)).toContain("OVERRIDE");
+    expect(await loadSpecialistBrief("style-enforcer", dir)).toContain("style-enforcer");
+    expect(await loadSpecialistBrief("no-such-kind", dir)).toContain("read-only reviewer");
+  });
+
+  it("passes the abort signal through to reviewer children", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const controller = new AbortController();
+    controller.abort();
+    const harness = await mountSlice6(dir, "s-1", {
+      model: { provider: "kimi-coding", id: "kimi-for-coding" },
+      signal: controller.signal,
+    });
+    trackFile("a.ts", dir);
+    const result = await harness.settle(settleEvent());
+    expect(result?.continue).toBe(true);
+    const withSignal = harness.spawned.filter((call) => call.args.includes("--mode"));
+    expect(withSignal.length).toBe(3);
+    for (const call of withSignal) {
+      expect(call.options?.signal).toBe(controller.signal);
+    }
+  });
+
+  it("caps folded findings at the truncation budget", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const long = "x".repeat(5000);
+    const harness = await mountSlice6(dir, "s-1", {
+      model: { provider: "kimi-coding", id: "kimi-for-coding" },
+      piResult: { stdout: piJsonStdout([long]), code: 0 },
+    });
+    trackFile("a.ts", dir);
+    const result = await harness.settle(settleEvent());
+    const body = String(
+      (result as { entries?: Array<{ content?: unknown }> } | undefined)?.entries?.[0]?.content ??
+        "",
+    );
+    // Every child finding is capped individually; the marker proves it.
+    expect(body).toContain("(truncated)");
+    const folded = body.split("- [").slice(1);
+    expect(folded).toHaveLength(3);
+    for (const line of folded) {
+      // Join separators are not finding content: compare the exact capped text.
+      const text = line.slice(line.indexOf("] ") + 2).trimEnd();
+      expect(text).toBe(`${"x".repeat(2000 - "… (truncated)".length)}… (truncated)`);
+    }
+  });
+
+  it("prefers the neutral brief override over the shipped home", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    mkdirSync(join(dir, ".dev-framework", "agents"), { recursive: true });
+    writeFileSync(
+      join(dir, ".dev-framework", "agents", "pattern-guardian.md"),
+      "NEUTRAL\n",
+      "utf8",
+    );
+    mkdirSync(join(dir, ".opencode", "agents"), { recursive: true });
+    writeFileSync(join(dir, ".opencode", "agents", "pattern-guardian.md"), "OVERRIDE\n", "utf8");
+    expect(await loadSpecialistBrief("pattern-guardian", dir)).toContain("NEUTRAL");
+  });
+
+  it("does not dispatch on gate failures (review blocks only)", async () => {
+    const dir = isolatedDir(
+      [
+        "profile: standard",
+        "gate:",
+        "  require_review: false",
+        "commands:",
+        '  test: "fail-stub"',
+      ].join("\n"),
+    );
+    const spawned: string[][] = [];
+    const { pi, handlers, notified } = stubApi();
+    piFactory(pi);
+    const ctx = stubCtx(dir, "s-1", notified, false, async (command, args) => {
+      spawned.push([command, ...args]);
+      if (command === "fail-stub") {
+        return { stdout: "boom", stderr: "", code: 1, killed: false };
+      }
+      return { stdout: "", stderr: "", code: 0, killed: false };
+    });
+    await handlers.session_start?.(startEvent(), ctx);
+    writeFileSync(join(dir, "a.ts"), "x\n", "utf8");
+    getActiveState()?.tracker.add("a.ts", dir);
+    const result = await handlers.agent_before_settle?.(
+      { type: "agent_before_settle", entries: [], continue: false, outcome: "completed" },
+      { ...ctx, model: { provider: "kimi-coding", id: "kimi-for-coding" } },
+    );
+    // Still blocked (gate failed), but with the gate message only — no
+    // specialist section, no subprocess spawned.
+    expect(result?.continue).toBe(true);
+    const body = String(
+      (result as { entries?: Array<{ content?: unknown }> } | undefined)?.entries?.[0]?.content ??
+        "",
+    );
+    expect(body).toContain("checks are failing");
+    expect(body).not.toContain("Specialist review");
+    expect(spawned.filter((argv) => argv[0] === "pi" || argv.includes("--mode"))).toHaveLength(0);
+  });
+
+  it("skips the gate for reviewer sessions identified by id or marker file", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const { pi, handlers, notified } = stubApi();
+    piFactory(pi);
+    const spawned: string[][] = [];
+    const baseExec = async (command: string, args: string[]) => {
+      spawned.push([command, ...args]);
+      return { stdout: "", stderr: "", code: 0, killed: false };
+    };
+    // Session-id prefix alone skips without spawning anything.
+    const childCtx: PiExtensionContext = {
+      ...stubCtx(dir, `${PI_CHILD_SESSION_PREFIX}code-reviewer-x1`, notified),
+      model: { provider: "kimi-coding", id: "kimi-for-coding" },
+      exec: baseExec,
+    };
+    await handlers.session_start?.(startEvent(), childCtx);
+    trackFile("a.ts", dir);
+    const skipped = await handlers.agent_before_settle?.(
+      { type: "agent_before_settle", entries: [], continue: false, outcome: "completed" },
+      childCtx,
+    );
+    expect(skipped).toBeUndefined();
+    expect(spawned.filter((argv) => argv.includes("--mode"))).toHaveLength(0);
+
+    // Marker file alone (session id mangled by the host, session dir
+    // intact) also denies child tool use via the same identity check.
+    const markerDir = mkdtempSync(join(tmpdir(), "odf-marker-"));
+    try {
+      writeFileSync(
+        join(markerDir, "odf-reviewer-child.json"),
+        JSON.stringify({ version: 1, parentSession: "s-9", kind: "style-enforcer", depth: 1 }),
+        "utf8",
+      );
+      const tools = captureTools();
+      const status = tools.find((tool) => tool.name === "dev_framework_status");
+      expect(status).toBeDefined();
+      const markerCtx: PiExtensionContext = {
+        ...stubCtx(dir, "s-plain", notified),
+        sessionManager: {
+          getSessionId: () => "s-plain",
+          getSessionDir: () => markerDir,
+        },
+        exec: baseExec,
+      };
+      const denial = (await status?.execute("t0", {}, undefined, undefined, markerCtx)) as {
+        content: Array<{ text?: unknown }>;
+        isError?: unknown;
+      };
+      expect(String(denial.content[0]?.text ?? "")).toContain("report findings back as text");
+    } finally {
+      rmSync(markerDir, { recursive: true, force: true });
+    }
   });
 });

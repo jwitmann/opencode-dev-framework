@@ -1,7 +1,7 @@
 /**
- * Pi adapter (plan 29 slices 1–5: lifecycle, constitution, duties,
+ * Pi adapter (plan 29 slices 1–6: lifecycle, constitution, duties,
  * pre-flight, guardrails, post-edit feedback, settlement gate,
- * agent tools, human commands).
+ * agent tools, human commands, specialist subprocess dispatch).
  *
  * One logic, three wirings: every verdict, reason string, and gate
  * evaluation comes from core. This module is only wiring: Pi event
@@ -11,8 +11,9 @@
  * Seams touched: events (`session_start`, `session_shutdown`,
  * `before_agent_start`, `tool_call`, `tool_result`,
  * `agent_before_settle`, agent tools (`registerTool`), human commands
- * (`registerCommand`), next-turn handoff (`sendMessage`). Remaining
- * future work is the slice-6 specialist dispatcher.
+ * (`registerCommand`), next-turn handoff (`sendMessage`), read-only
+ * reviewer subprocess dispatch (`isPiChildProcess` /
+ * `isPiChildSession` role evidence).
  *
  * Directory: `ctx.cwd` of the starting session. An empty `cwd` stays
  * dormant (fail closed): enforcing under an unknown project directory
@@ -30,6 +31,8 @@
  * `ctx.ui.notify` when a UI exists.
  */
 
+import { existsSync, promises as fsPromises } from "node:fs";
+import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { createBlockStore, createStuckSnapshotStore } from "../../core/block-store.js";
 import {
@@ -51,6 +54,7 @@ import {
   preflightBlockReason,
 } from "../../core/harness.js";
 import { runInitCommand, runInitScaffold, scaffoldReportLines } from "../../core/init.js";
+import { TEMPLATES_DIR } from "../../core/installer.js";
 import {
   createLintLimiter,
   detectPreCommitAvailability,
@@ -89,11 +93,15 @@ import {
 import { snapshotEnforceable } from "../../core/weakening.js";
 import {
   buildPiSections,
+  extractPiAssistantText,
   extractPiCommand,
   extractPiPaths,
   extractPiShellTargets,
   hasParentToolCall,
   isPiChildProcess,
+  isPiChildSession,
+  PI_CHILD_MARKER_FILE,
+  PI_CHILD_SESSION_PREFIX,
   sessionIdOf,
 } from "./extract.js";
 
@@ -120,12 +128,21 @@ export interface PiExtensionContext {
   readonly cwd: string;
   readonly mode: PiMode;
   readonly hasUI: boolean;
+  /** Model serving the current session, if the host reports one. */
+  readonly model?: {
+    readonly provider: string;
+    readonly id: string;
+  };
   readonly sessionManager: {
     getSessionId(): string;
+    /** Session directory when the host tracks one; absent in some modes. */
+    getSessionDir?: () => string | undefined;
   };
   readonly ui: {
     notify(message: string, type?: "info" | "warning" | "error"): void;
   };
+  /** Current abort signal, or undefined when the agent is not streaming. */
+  readonly signal?: AbortSignal;
   exec(
     command: string,
     args: string[],
@@ -367,10 +384,18 @@ interface PiSessionScope {
   driftLine: string | null;
   /** A blocked settlement already continued this session (status wording). */
   settlementDispatched: boolean;
+  /** Gate signature already reviewed by dispatched specialists, if any. */
+  lastDispatchedSignature: string | null;
 }
 
 function freshScope(): PiSessionScope {
-  return { injected: new Map(), driftDone: false, driftLine: null, settlementDispatched: false };
+  return {
+    injected: new Map(),
+    driftDone: false,
+    driftLine: null,
+    settlementDispatched: false,
+    lastDispatchedSignature: null,
+  };
 }
 
 /** Pi-specific status tail: the contract as it actually stands on Pi. */
@@ -378,7 +403,7 @@ function piLimitationLines(): string[] {
   return [
     "Pi adapter limits (current):",
     "- settlement continuation, not idle re-prompt: red gates request one more provider request via agent_before_settle",
-    "- no automatic specialist dispatch: review runs inline until subprocess dispatch is live-proven",
+    "- read-only specialist subprocesses at review blocks (pattern-guardian, style-enforcer, code-reviewer); inline review is the fallback when they are unavailable",
     "- no df-goal: Pi exposes no native goal/delegation contract",
     "- memory-only block and no-progress state: gate budgets reset when the process restarts",
   ];
@@ -468,6 +493,85 @@ export function lintBlockLines(outcomes: LintOutcome[]): string[] {
     ...shown.map((fault) => fault.line),
     `(findings omitted for ${omitted.length} more files: ${omitted.join(", ")})`,
   ];
+}
+
+/** Read-only reviewers dispatched at review-blocks, mirroring the DSH kinds. */
+const SPECIALIST_KINDS = ["pattern-guardian", "style-enforcer", "code-reviewer"] as const;
+
+type SpecialistKind = (typeof SPECIALIST_KINDS)[number];
+
+/** Per-child wall-clock budget: a hung reviewer must never wedge the gate. */
+const SPECIALIST_TIMEOUT_MS = 120_000;
+
+/**
+ * Grace past the per-child budget before the adapter-side watchdog
+ * fires. The host timeout is the primary mechanism; this only bounds
+ * the parent's wait if the host ignores `timeout`/`signal`.
+ */
+const SPECIALIST_TIMEOUT_GRACE_MS = 30_000;
+
+/** Maximum folded characters per child; the tail names the truncation. */
+const MAX_SPECIALIST_FINDING_CHARS = 2000;
+
+/** Truncation marker, mirroring the lint-feedback shape. */
+const SPECIALIST_TRUNCATED_SUFFIX = "… (truncated)";
+
+/** Read-only tool allowlist for reviewer children: reads and search only. */
+const SPECIALIST_TOOLS = "read,grep,find,ls";
+
+/** Brief source roots, in override order (the bundled-package step lives in `loadSpecialistBrief`). */
+const SPECIALIST_BRIEF_RELS = [".dev-framework/agents", ".opencode/agents"] as const;
+
+/** Read-only investigation brief when no agent file is readable. */
+const SPECIALIST_FALLBACK_BRIEF =
+  "You are a read-only reviewer: investigate the changed files below, report findings " +
+  "as text, and do not edit anything. Never write files, never run commands that " +
+  "modify the tree, and never invoke dev_framework_* tools (they will refuse child sessions).";
+
+/**
+ * Resolve the `pi` invocation the way the host's own subagent example
+ * does: a real script path reuses the current runtime, otherwise the
+ * `pi` binary on PATH. Kept dependency-free (no registry lookup).
+ */
+function resolvePiInvocation(): { command: string; prefixArgs: string[] } {
+  const entry = process.argv[1];
+  if (
+    typeof entry === "string" &&
+    entry !== "" &&
+    !entry.startsWith("/$bunfs/root/") &&
+    !/^[A-Za-z]:[\\/]~BUN[\\/]root[\\/]/.test(entry) &&
+    existsSync(entry)
+  ) {
+    return { command: process.execPath, prefixArgs: [entry] };
+  }
+  return { command: "pi", prefixArgs: [] };
+}
+
+/** Load the specialist brief: neutral override, OpenCode home, bundled package, fallback. */
+export async function loadSpecialistBrief(kind: string, directory: string): Promise<string> {
+  for (const rel of SPECIALIST_BRIEF_RELS) {
+    try {
+      return await fsPromises.readFile(join(directory, rel, `${kind}.md`), "utf8");
+    } catch {
+      // Next brief source.
+    }
+  }
+  try {
+    return await fsPromises.readFile(
+      join(TEMPLATES_DIR, ".opencode", "agents", `${kind}.md`),
+      "utf8",
+    );
+  } catch {
+    return SPECIALIST_FALLBACK_BRIEF;
+  }
+}
+
+function capFinding(text: string): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= MAX_SPECIALIST_FINDING_CHARS) {
+    return trimmed === "" ? "(no output)" : trimmed;
+  }
+  return `${trimmed.slice(0, MAX_SPECIALIST_FINDING_CHARS - SPECIALIST_TRUNCATED_SUFFIX.length)}${SPECIALIST_TRUNCATED_SUFFIX}`;
 }
 
 /**
@@ -769,8 +873,8 @@ export default function (pi: PiApi): void {
       // both pre-flight and the guard tiers, where the specific duty
       // message wins. A nested call (parentToolCallId set) is the only
       // in-process parentage Pi exposes; top-level sessions pass through:
-      // the duty is theirs. Out-of-process subagents get explicit role
-      // propagation in slice 6.
+      // the duty is theirs. Reviewer subprocesses carry an explicit role
+      // instead (dispatched session id, opt-in env flag).
       {
         const candidates =
           command === undefined
@@ -1031,9 +1135,9 @@ export default function (pi: PiApi): void {
     // hook state. Neither needs live config.
     // Review duty belongs to the top-level session: a dispatched child
     // never gates, never continues. Header parentage cannot tell a
-    // reviewer child from a user fork, so only explicit role
-    // propagation (set by the slice-6 dispatcher) opts out.
-    if (isPiChildProcess()) {
+    // reviewer child from a user fork, so role is resolved explicitly
+    // (env flag, dispatched session id, session-dir marker).
+    if (await resolvePiChild(ctx)) {
       await safeLog(current, "debug", "settlement gate skipped: child session", {
         sessionID: sessionIdOf(ctx),
       });
@@ -1055,25 +1159,83 @@ export default function (pi: PiApi): void {
       }
       const sessionId = sessionIdOf(ctx);
       const verdict = await runCompletion(current, sessionId);
+      if (verdict.decision !== "blocked") {
+        const scope = sessionId === "unknown" ? freshScope() : scopeFor(sessionId);
+        scope.settlementDispatched = false;
+        // A pass/stand-down consumes the previous dispatch: a later
+        // re-break re-verifies from scratch, including fresh specialists.
+        scope.lastDispatchedSignature = null;
+        stampRuntimeStatus(current.directory, "settlement", "armed");
+        await actOnVerdict(current, verdict);
+        return undefined;
+      }
       const message = await actOnVerdict(current, verdict);
-      // PASS and stand-down add no continuation: the run settles. The
-      // snapshot re-arms so status reflects the current posture instead
-      // of a stale dispatched one.
+      const scope = sessionId === "unknown" ? freshScope() : scopeFor(sessionId);
       if (message === null) {
-        scopeFor(sessionId).settlementDispatched = false;
+        // Unreachable armor: a blocked verdict always yields text, but
+        // the contract types the message nullable, so degrade to a
+        // re-armed settle instead of crashing into the host.
+        scope.settlementDispatched = false;
+        scope.lastDispatchedSignature = null;
         stampRuntimeStatus(current.directory, "settlement", "armed");
         return undefined;
       }
-      // Blocked: preserve every proposed entry in order, append one
-      // display-false gate entry, and request exactly one more provider
-      // request. The adapter's own prior gate entry is filtered first so
-      // repeated blocks stay idempotent whether or not the host carries
+      // Blocked: run the read-only specialists first (each may take up
+      // to its timeout), then ask for exactly one more provider request
+      // carrying both the gate work and the folded findings. The
+      // adapter's own prior gate entry is filtered first so repeated
+      // blocks stay idempotent whether or not the host carries
       // handler-added entries into the next settle. An unconditional
-      // continuation would loop forever; existing block budgets and
-      // no-progress stand-down bound it.
+      // continuation would loop forever; existing block budgets,
+      // no-progress stand-down, and per-signature dispatch dedup bound it.
       // "idle" is the ContinuationState hook-fired value (same overload
       // as the DSH turn-stopping site), not an idle-hook claim.
-      scopeFor(sessionId).settlementDispatched = true;
+      const model = ctx.model;
+      const modelRef =
+        model !== undefined && model.provider !== "" && model.id !== ""
+          ? `${model.provider}/${model.id}`
+          : undefined;
+      // Dispatch is defense-in-depth fallible: any unexpected throw
+      // degrades to an inline-review note rather than swallowing the
+      // red gate (the per-child paths already convert every known
+      // failure into notes; this guards the unknown-unknowns).
+      let findings: string[];
+      try {
+        findings = await dispatchSpecialists({
+          state: current,
+          sessionId,
+          reason: verdict.reason,
+          changedFiles: verdict.changedFiles,
+          gateSummary: message,
+          modelRef,
+          directory: current.directory,
+          signal: ctx.signal ?? undefined,
+          scope,
+          exec: (command, args, signal) =>
+            ctx.exec(command, args, {
+              cwd: current.directory,
+              timeout: SPECIALIST_TIMEOUT_MS,
+              signal,
+            }),
+        });
+      } catch (error) {
+        await safeLog(
+          current,
+          "warn",
+          `specialist dispatch failed (inline review applies): ${String(error)}`,
+          {
+            sessionID: sessionId,
+          },
+        );
+        findings = [
+          "- [dispatch] unavailable (dispatch failed): perform the pattern/style/correctness review inline and write the fresh review artifact.",
+        ];
+      }
+      const body =
+        findings.length > 0
+          ? `${message}\n\nSpecialist review (read-only children — address each finding or rebut it with evidence, then write the fresh review artifact):\n${findings.join("\n")}`
+          : message;
+      scope.settlementDispatched = true;
       stampRuntimeStatus(current.directory, "settlement", "idle");
       return {
         entries: [
@@ -1081,7 +1243,7 @@ export default function (pi: PiApi): void {
           {
             type: "custom_message",
             customType: PI_COMPLETION_GATE_TYPE,
-            content: message,
+            content: body,
             display: false,
           },
         ],
@@ -1191,9 +1353,57 @@ export default function (pi: PiApi): void {
     pi.sendMessage({ customType: kind, content: text, display: true }, { deliverAs: "nextTurn" });
   }
 
-  /** Review duty belongs to the top level: children get the redirect, never a gate evaluation. */
-  function childToolDenial(tool: string): string | null {
-    if (isPiChildProcess()) {
+  /**
+   * Full child-identity resolution: env flag (manual/debug override),
+   * then the dispatched session-id prefix, then the role-marker file
+   * the dispatcher drops in each reviewer child's own session dir.
+   * The marker is the only channel that survives process boundaries
+   * (the exec transport has no env), so it is the load-bearing backup
+   * when the host mangles the session id. Absent everything reads as
+   * top-level: a degraded identity still gates rather than silently
+   * standing down. Never throws.
+   */
+  async function resolvePiChild(ctx: PiExtensionContext): Promise<boolean> {
+    try {
+      if (isPiChildProcess()) {
+        return true;
+      }
+    } catch {
+      // Degraded env reads as top-level.
+    }
+    let sessionId = "";
+    try {
+      sessionId = sessionIdOf(ctx);
+    } catch {
+      return false;
+    }
+    if (sessionId !== "" && isPiChildSession(sessionId)) {
+      return true;
+    }
+    try {
+      const dir =
+        typeof ctx.sessionManager?.getSessionDir === "function"
+          ? ctx.sessionManager.getSessionDir()
+          : undefined;
+      if (typeof dir !== "string" || dir === "") {
+        return false;
+      }
+      await fsPromises.access(join(dir, PI_CHILD_MARKER_FILE));
+      return true;
+    } catch {
+      // Absent/unreadable marker reads as top-level.
+      return false;
+    }
+  }
+
+  /**
+   * Child denial honoring the full identity resolution (env flag,
+   * session-id prefix, session-dir marker file). Awaited by the tool
+   * wrapper before any gate evaluation so a reviewer child can never
+   * run a gate tool.
+   */
+  async function childToolDenial(tool: string, ctx: PiExtensionContext): Promise<string | null> {
+    if (await resolvePiChild(ctx)) {
       return (
         `Child sessions may not invoke ${tool}: the review duty belongs ` +
         "to the top-level session — report findings back as text and let the " +
@@ -1201,6 +1411,248 @@ export default function (pi: PiApi): void {
       );
     }
     return null;
+  }
+
+  /** Monotonic child-session stem (avoids reusing one directory twice). */
+  let childCounter = 0;
+
+  /**
+   * Run one read-only reviewer as an isolated `pi` subprocess (JSON
+   * mode, ephemeral session in a disposable dir, read/search tools
+   * only) and return its folded finding line. Never throws: every
+   * failure mode — missing model already excluded by the caller,
+   * spawn error, timeout/abort, nonzero exit, unparseable output —
+   * becomes a loud status line so the parent still continues instead
+   * of wedging on a reviewer.
+   */
+  async function spawnSpecialist(input: {
+    state: HookState;
+    kind: SpecialistKind;
+    sessionId: string;
+    changedFiles: string[];
+    gateSummary: string;
+    modelRef: string;
+    directory: string;
+    signal?: AbortSignal;
+    exec: (
+      command: string,
+      args: string[],
+      signal: AbortSignal | undefined,
+    ) => Promise<PiExecResult>;
+  }): Promise<string> {
+    const { state, kind, sessionId, changedFiles, gateSummary, modelRef, directory, signal, exec } =
+      input;
+    const stamp = `${Date.now().toString(36)}-${process.pid.toString(36)}-${childCounter++}`;
+    const childSessionId = `${PI_CHILD_SESSION_PREFIX}${kind}-${stamp}`;
+    const childSessionDir = join(tmpdir(), `odf-pi-child-${stamp}`);
+    // Role marker for the child to recognize itself with (see
+    // `resolvePiChild`): the session id is the primary channel, this
+    // file the backup for hosts that mangle it. Best-effort — a
+    // missing marker only loses the backup, never blocks the review.
+    try {
+      await fsPromises.mkdir(childSessionDir, { recursive: true });
+      await fsPromises.writeFile(
+        join(childSessionDir, PI_CHILD_MARKER_FILE),
+        JSON.stringify({ version: 1, parentSession: sessionId, kind, depth: 1 }),
+        "utf8",
+      );
+    } catch (error) {
+      await safeLog(state, "warn", `specialist session dir unavailable: ${String(error)}`, {
+        sessionID: sessionId,
+        kind,
+      });
+    }
+    const brief = await loadSpecialistBrief(kind, directory);
+    const prompt =
+      `${brief}\n\nYou are an ODF specialist reviewer child process ` +
+      `(child session ${childSessionId}, parent session ${sessionId}). ` +
+      "The parent owns the review artifact and the completion gate: report every finding " +
+      "as plain text and close with a short summary, mark blocking findings [blocking], " +
+      "fixes [should-fix], observations [note]. Do not edit anything, do not write files, " +
+      "and do not invoke dev_framework_* tools (they refuse child sessions).\n\n" +
+      `Changed files under review:\n${changedFiles.map((file) => `- ${file}`).join("\n")}\n\n` +
+      `Gate summary for this block:\n${gateSummary}`;
+    const { command, prefixArgs } = resolvePiInvocation();
+    const argv = [
+      ...prefixArgs,
+      "--mode",
+      "json",
+      "-p",
+      "--session-dir",
+      childSessionDir,
+      "--session-id",
+      childSessionId,
+      "--model",
+      modelRef,
+      "--tools",
+      SPECIALIST_TOOLS,
+      `Task: ${prompt}`,
+    ];
+    let result: PiExecResult;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      // Adapter-side watchdog alongside the host timeout: if the host
+      // ignores `timeout`/`signal`, the race still frees the settle
+      // instead of parking it indefinitely. A leaked child keeps no
+      // handle here — the host owns its process — so this only bounds
+      // the parent's wait, and says so in the note.
+      const watchdog: Promise<PiExecResult> = new Promise((resolve) => {
+        timer = setTimeout(
+          () =>
+            resolve({
+              stdout: "",
+              stderr: "adapter watchdog: host did not enforce the per-child timeout",
+              code: 124,
+              killed: true,
+            }),
+          SPECIALIST_TIMEOUT_MS + SPECIALIST_TIMEOUT_GRACE_MS,
+        );
+      });
+      result = await Promise.race([exec(command, argv, signal), watchdog]);
+    } catch (error) {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+      }
+      await safeLog(state, "warn", `specialist spawn failed (${kind}): ${String(error)}`, {
+        sessionID: sessionId,
+      });
+      return `- [${kind}] unavailable (spawn failed): perform this review inline.`;
+    }
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+    if (result.killed) {
+      await safeLog(state, "warn", `specialist timed out or aborted (${kind})`, {
+        sessionID: sessionId,
+      });
+      return `- [${kind}] unavailable (timed out or aborted): perform this review inline.`;
+    }
+    if (result.code !== 0) {
+      const detail = result.stderr.trim().slice(0, 200);
+      await safeLog(state, "warn", `specialist exited nonzero (${kind}, code ${result.code})`, {
+        sessionID: sessionId,
+        stderr: detail,
+      });
+      return `- [${kind}] unavailable (exit ${result.code}${detail !== "" ? `: ${detail}` : ""}): perform this review inline.`;
+    }
+    const findings = extractPiAssistantText(result.stdout);
+    if (findings === null) {
+      const excerpt = result.stdout.trim().slice(0, 200);
+      await safeLog(state, "warn", `specialist produced no parseable findings (${kind})`, {
+        sessionID: sessionId,
+        stdout: excerpt,
+      });
+      return `- [${kind}] finished with no parseable findings: perform this review inline.`;
+    }
+    const folded = `- [${kind}] ${capFinding(findings)}`;
+    // Best-effort cleanup of the disposable session dir; the finding is
+    // already folded, so a failed removal only leaks an empty scratch dir.
+    try {
+      await fsPromises.rm(childSessionDir, { recursive: true, force: true });
+    } catch {
+      // Disposable by design; the OS temp cleaner reclaims strays.
+    }
+    return folded;
+  }
+
+  /**
+   * Dispatch every specialist kind for a blocked gate and fold their
+   * closing text into continuation lines. Review-block scoped:
+   * test-grounding stays a lead duty (it needs an execution-capable
+   * context, not a read-only child). A gate signature is dispatched at
+   * most once per session — a repeat block reuses the already
+   * delivered findings instead of fanning out again. Absent model or
+   * repeated signature degrades to inline review, loudly: the
+   * continuation still carries the gate work plus the fallback note.
+   * Unknown (`"unknown"`) sessions get a throwaway scope, so their
+   * dedup never hits: degraded identity dispatches every block rather
+   * than risk skipping enforcement. Note: each child mounts the
+   * adapter in its own process and its `session_start` stamps the
+   * shared runtime snapshot back to "armed" — harmless and
+   * self-healing (armed understates rather than invents enforcement).
+   */
+  async function dispatchSpecialists(input: {
+    state: HookState;
+    sessionId: string;
+    reason: string;
+    changedFiles: string[];
+    gateSummary: string;
+    modelRef: string | undefined;
+    directory: string;
+    signal?: AbortSignal;
+    scope: PiSessionScope;
+    exec: (
+      command: string,
+      args: string[],
+      signal: AbortSignal | undefined,
+    ) => Promise<PiExecResult>;
+  }): Promise<string[]> {
+    const {
+      state,
+      sessionId,
+      reason,
+      changedFiles,
+      gateSummary,
+      modelRef,
+      directory,
+      signal,
+      scope,
+      exec,
+    } = input;
+    const signature = `${reason}:${[...changedFiles].sort().join(",")}`;
+    if (scope.lastDispatchedSignature === signature) {
+      await safeLog(
+        state,
+        "debug",
+        "specialists already dispatched for this gate signature; not respawning",
+        { sessionID: sessionId },
+      );
+      return [];
+    }
+    // Review blocks only (DSH parity): a red tree needs the lead to fix
+    // code first, and the gate already reports gate failures — burning
+    // three child runs for findings the gate states would waste model
+    // budget. Pattern/style/correctness review earns its keep on a
+    // green tree with an unmet review duty.
+    if (reason !== "review") {
+      await safeLog(
+        state,
+        "debug",
+        "specialists only dispatch at review blocks (gate failures need code fixes first)",
+        { sessionID: sessionId, reason },
+      );
+      return [];
+    }
+    if (modelRef === undefined) {
+      await safeLog(state, "warn", "specialist dispatch skipped: no session model", {
+        sessionID: sessionId,
+      });
+      return [
+        "- [dispatch] specialists unavailable (no session model): perform the pattern/style/correctness review inline and write the fresh review artifact.",
+      ];
+    }
+    // Record only actual dispatches: a missing model must not consume
+    // the signature, or a later block with a model would wrongly skip.
+    scope.lastDispatchedSignature = signature;
+    const lines = await Promise.all(
+      SPECIALIST_KINDS.map((kind) =>
+        spawnSpecialist({
+          state,
+          kind,
+          sessionId,
+          changedFiles,
+          gateSummary,
+          modelRef,
+          directory,
+          signal,
+          exec,
+        }),
+      ),
+    );
+    await safeLog(state, "info", `specialist reviews collected (${lines.length} kinds)`, {
+      sessionID: sessionId,
+    });
+    return lines;
   }
 
   function textResult(text: string): PiAgentToolResult {
@@ -1245,7 +1697,7 @@ export default function (pi: PiApi): void {
           const toolCallId = typeof outer[0] === "string" ? outer[0] : "unknown-tool-call";
           const params = outer[1];
           const signal = outer[2] instanceof AbortSignal ? outer[2] : undefined;
-          const denial = childToolDenial(def.name);
+          const denial = await childToolDenial(def.name, ctx);
           if (denial !== null) {
             await safeLog(getActiveState(), "warn", denial, { tool: def.name });
             return { content: [{ type: "text", text: denial }], details: {} };
