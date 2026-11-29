@@ -13,8 +13,8 @@ Three doors, pick yours:
   suite, cut a release. Start with
   [`dev/contributing.md`](dev/contributing.md), then
   [`dev/architecture.md`](dev/architecture.md) and
-  [`dev/releasing.md`](dev/releasing.md). `AGENTS.md` (repo root) is the
-  canonical contributor contract.
+  [`dev/releasing.md`](dev/releasing.md). AI coding agents additionally follow
+  [`AGENTS.md`](../AGENTS.md).
 - **Project history** — [`plans/`](plans/00-restart-brief.md) is the
   historical implementation log (master plan, hook mapping, config spec,
   dogfood receipts, release notes). It records *how the plugin was built*,

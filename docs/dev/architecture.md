@@ -1,49 +1,62 @@
 # Architecture (overview)
 
-The plugin is thin: shared logic in `src/`, per-project state in memory,
-host I/O behind an injectable seam so unit tests never shell out.
+The plugin is thin: harness-agnostic logic lives in `src/core/`, per-project
+state in the registry, and host I/O behind injectable seams. Adapters translate
+host lifecycle events into shared verdicts; unit tests stub those seams rather
+than shelling out to real tools.
 
 ## Entry points
 
-- `src/adapters/opencode/index.ts` — the only OpenCode-facing module: `Plugin.define`,
-  hook wiring, and custom tool/command registration. Everything else is
-  pure logic plus a `RunCommand`. The DSH-facing counterpart is
-  `src/adapters/dsh/index.ts` (Cordis wiring over the same `src/core/`).
-- `tui.tsx` — TUI companion (Solid): `/df-status`, `/df-help`,
-  `/df-profile`, `/df-verify` modals. Resolved through `package.json`
-  `exports` from the repo root; one `plugins` entry loads server + TUI.
-- `bin/df` — the `df init / profile / status / version` CLI (scaffolding
-  via `src/installer.ts` + `templates/`; `df init --wizard` also prints the
-  wizard brief).
+- `src/adapters/opencode/index.ts` — OpenCode `Plugin.define` registration,
+  hook wiring, and custom tool/command registration over `src/core/`.
+- `src/adapters/dsh/index.ts` — DSH `apply(ctx)` Cordis wiring over the same
+  core: pre/post-execute guards and lint, instruction injection, pre-terminal
+  completion, host commands, goals, and optional reviewer dispatch.
+  `src/adapters/dsh/extract.ts` is the pure DSH-envelope extraction boundary.
+- `tui.tsx` — **OpenCode-only** TUI companion (Solid): `/df-status`, `/df-help`,
+  `/df-profile`, `/df-verify`, and runtime modals. Resolved through
+  `package.json` `exports` from the repo root; one OpenCode `plugins` entry loads
+  server + TUI. DSH uses host commands returning text instead.
+- `bin/df` — shared shell CLI (`init`, `profile`, `status`, `version`) plus the
+  DSH-specific `install-dsh` profile installer. Scaffolding lives in
+  `src/core/installer.ts` + `templates/`; `df init --wizard` also prints the
+  wizard brief.
 
 ## Modules
 
-| Module | Owns |
-| ------ | ---- |
+| Module under `src/core/` | Owns |
+| ------------------------ | ---- |
 | `config.ts` | Config loading, precedence, profile defaults, Zod validation |
 | `rules.ts` | Constitution assembly (bundled + local + style guide) |
 | `protect.ts` | Protected-path and dangerous-command verdicts |
-| `lint.ts` | Per-edit lint orchestration + concurrency limiter |
+| `lint.ts` | Per-edit lint/format orchestration + concurrency limiter |
 | `gate.ts` | Completion gate steps (typecheck / tests / lint / acceptance) |
 | `harness.ts` | Pre/post-flight verdicts, changed-file union, pass cache |
-| `goal.ts` | `/df-goal` pure policy (thin adapter over native `/goal`) |
-| `commands.ts` | Shared slash-command logic (`verifyGate`, `changeProfile`) |
+| `run-hooks.ts` | Shared per-edit and completion flows driven by each adapter |
+| `goal.ts` | `df-goal` pure policy (thin adapter over the host goal system) |
+| `commands.ts` | Shared command logic (`verifyGate`, `changeProfile`) |
 | `installer.ts` | Template scaffolding, detection config writer, trial-run, wizard brief |
-| `registry.ts` | Per-project hook state registry |
+| `registry.ts` | Per-project adapter state registry |
 | `host.ts` | `RunCommand` abstraction (stubbed in tests, real spawn in prod) |
-| `block-store.ts` | Storage-backed gate block counts |
+| `block-store.ts` | Storage-backed gate block counts and no-progress snapshots |
 
-## Hook wiring (summary)
+## Shared lifecycle and adapter wiring
 
-| OpenCode hook | Plugin behavior |
-| ------------- | --------------- |
-| `session.hook("context")` (+ `generate`/`compaction`/`title`) | Constitution injection |
-| `permission.hook("evaluate")` | Guardrail verdicts (deny or abstain, never allow) |
-| `tool.hook("execute.before")` | Guardrails + pre-flight hard block |
-| `tool.hook("execute.after")` | Per-edit lint + change tracking |
-| `session.hook("experimental.idle")` (+ `idle` alias) | Completion gate, synthetic continuation on failure |
-| `event.subscribe` | File tracking + idle-net fallback |
-| `tool.transform` / `command.transform` | Custom tools + `/df-goal` wrapper |
+Both adapters drive the same ordered responsibilities:
+
+1. Inject the constitution and session duties at the host's model-request or
+   pre-step boundary.
+2. Evaluate pre-flight and guardrail verdicts before tool execution.
+3. Track landed edits and run the configured format/lint flow.
+4. Evaluate the same final-tree completion verdict at the host's stopping or
+   idle boundary, then use that host's bounded continuation mechanism.
+5. Expose the shared command and verified-goal policy through host-native
+   registration and rendering.
+
+The adapters translate events and apply verdicts; they do not maintain separate
+config, guard, lint, review, or gate implementations. Current host mechanics are
+documented in the [OpenCode contracts](../user/opencode.md#contracts) and
+[DSH contracts](../user/dsh.md#contracts).
 
 ## Canonical references
 
@@ -51,10 +64,12 @@ This page is an orientation map, not a spec. Authority lives in:
 
 - [`../plans/02-architecture.md`](../plans/02-architecture.md) — package
   type, entry point, modules, host abstraction, build output.
-- [`../plans/04-hook-mapping.md`](../plans/04-hook-mapping.md) — full
-  primitive mapping table, per-hook behavior, anti-patterns.
+- [`../plans/04-hook-mapping.md`](../plans/04-hook-mapping.md) — OpenCode
+  primitive mapping, per-hook behavior, and anti-patterns.
 - [`../plans/12-idle-hook-cutover.md`](../plans/12-idle-hook-cutover.md) —
-  idle-hook cutover and the event-net fallback.
+  OpenCode idle-hook cutover and the event-net fallback.
+- [`../plans/25-dsh-adapter.md`](../plans/25-dsh-adapter.md) — DSH adapter
+  design and extraction of the harness-agnostic shared core.
 
 ## Deferred and declined options
 

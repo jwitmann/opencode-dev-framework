@@ -110,9 +110,9 @@ df install-dsh --profile <name> --dist /path/to/opencode-dev-framework/dist/adap
 ```
 
 Rebuild after every source change; rerun `df install-dsh` any time
-(it is idempotent outside its managed block). The full contributor
-contract — validation commands, commit policy, never-push rule — is
-[`AGENTS.md`](AGENTS.md).
+(it is idempotent outside its managed block). Human validation and development
+workflow: [`docs/dev/contributing.md`](docs/dev/contributing.md). AI coding
+agents also follow [`AGENTS.md`](AGENTS.md).
 
 ## Harness differences
 
@@ -296,8 +296,8 @@ Host-specific failures: [`OpenCode`](docs/user/opencode.md#troubleshooting) ·
 
 ## Contributing
 
-`AGENTS.md` is the canonical contributor contract. Build/test commands and
-the release path: [`docs/dev/contributing.md`](docs/dev/contributing.md).
+Human development workflow: [`docs/dev/contributing.md`](docs/dev/contributing.md).
+AI coding agents also follow [`AGENTS.md`](AGENTS.md).
 
 ## Disclaimer
 

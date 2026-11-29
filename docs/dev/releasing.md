@@ -1,7 +1,8 @@
 # Releasing
 
-Releases are deliberate user actions: version bump, local commit, local tag.
-**Never push** — the user pushes the tag, and CI publishes to npm automatically.
+Releases are deliberate maintainer actions: version bump, local commit, local
+tag, then an explicit push when the release is ready. CI publishes to npm after
+the tag is pushed.
 
 ## Routine release
 
@@ -14,7 +15,8 @@ The script runs the full validation suite (`check`, `lint:md`,
 `package-lock.json` via `npm version`, prepends a `CHANGELOG.md` section
 generated from conventional commits since the previous tag
 (`scripts/changelog.sh` — no dependencies, fully offline), commits, and
-tags — but does **not** push. Then, on explicit user instruction:
+tags — but does **not** push. Review the generated changelog, release commit,
+and tag. When the release is ready, publish it with:
 
 ```bash
 git push origin main --tags

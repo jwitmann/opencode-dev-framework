@@ -1,7 +1,8 @@
 # Contributing
 
-`AGENTS.md` (repo root) is the canonical contributor contract — this page
-is a pointer, not a fork. If they ever disagree, `AGENTS.md` wins.
+`AGENTS.md` (repo root) governs AI coding agents working in this repository.
+This page is the human contributor guide: validation, local development, commit
+style, and repository hygiene.
 
 ## Validate before finishing any change
 
@@ -22,25 +23,15 @@ Node-only APIs, standard ESM imports. Unit tests use a stubbed
 
 ## Local loop
 
-Point OpenCode at the local repository **root** in your scratch project's
-`opencode.jsonc` (root path resolves through `exports`, loading server +
-TUI from one entry), rebuild after every source change, and clear the
-plugin cache when switching sources:
+Build from the checkout with `npm run build` after source changes. Adapter
+mounting, reload, cache/service restart, and local profile wiring are documented
+in the [OpenCode](../user/opencode.md#mount) and [DSH](../user/dsh.md#mount)
+manuals. Use the relevant adapter's troubleshooting section when a rebuilt
+checkout does not change runtime behavior.
 
-```bash
-npm run build
-rm -rf ~/.cache/opencode/packages/opencode-dev-framework*
-```
+## Commit style and repository hygiene
 
-See [`../user/troubleshooting.md`](../user/troubleshooting.md) for the
-duplicate-registration and stale-cache failure modes.
-
-## Commit policy
-
-- Commit locally when a logical unit is complete and all validation passes.
-- **Never push to remote and never publish** — the user controls releases
-  (see [`releasing.md`](releasing.md)).
-- Present-tense messages (`feat: …`, `fix: …`, `docs: …`, `perf: …`,
+- Use present-tense messages (`feat: …`, `fix: …`, `docs: …`, `perf: …`,
   `review: …`, `test: …`, `chore: …`).
 - Never commit `dist/`, `node_modules/`, or lockfiles (the release commit
   is the deliberate exception for the lockfile).
