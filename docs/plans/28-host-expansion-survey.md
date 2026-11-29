@@ -1,6 +1,6 @@
 # Host-expansion survey — research only
 
-**Status 2026-11-27:** no additional host adapter is scheduled. OpenCode and
+**Status 2026-11-29:** no additional host adapter is scheduled. OpenCode and
 DSH remain the supported product. This document records technical feasibility,
 not a roadmap or a commitment.
 
@@ -44,6 +44,8 @@ promised, post-edit feedback, and a bounded completion-continuation mechanism.
 | ---- | -------------------------- | ---------- |
 | **Pi** | In-process TypeScript extensions; `tool_call` can block or mutate input, `tool_result` can modify results, commands/tools are registerable, and settlement/turn events support continuation | Best architectural fit after OpenCode/DSH. No current usage, so no adapter is scheduled. |
 | **Gemini CLI** | Synchronous command hooks: `SessionStart`/`BeforeAgent`, denying `BeforeTool`, contextual `AfterTool`, and `AfterAgent` response rejection with retry | Strongest command-hook fit. Spikes would still be needed for packaging, real envelopes, retry bounds, reviewers, and durable session state. |
+| **Kimi Code** | Installable plugins bundle command hooks, agents, skills, prompts, MCP, and slash commands. `PreToolUse` and `Stop` can block; Stop starts a continuation turn. Post-tool events are observation-only | Technically credible command-hook adapter. Hook errors fail open, plugins are per-user rather than project-scoped, and remote sessions run hooks only on the local carrier. Stop-loop bounds and reviewer packaging need spikes. |
+| **Antigravity** | Plugins package synchronous command hooks; workspace-level configuration is also supported. `PreToolUse` supports deny/ask and argument overwrite; invocation hooks inject context; Stop supports `decision: continue`. Post-tool output is observation-only | Strong on paper, with native completion continuation and workspace packaging. App/CLI/IDE parity, hook failure semantics, retry caps, and the observation-only post-edit path need explicit scoping and spikes. |
 | **Goose** | Open Plugins bundles skills and hooks; `PreToolUse` and `Stop` can block, while most other lifecycle events are advisory | Technically viable with a smaller blocking surface. Not scheduled without usage. |
 | **Copilot CLI** | `sessionStart`, `preToolUse`, `postToolUse`, and `agentStop`; pre-tool allow/deny/modify and stop `decision: block` | Core enforcement is feasible, including native completion blocking. No current product reason to build it. |
 | **Claude Code** | Plugins bundle hooks, agents, and skills; `SessionStart`, `PreToolUse`, `PostToolUse`, and `Stop` | Feasible with native reviewer restrictions. The host overrides Stop hooks after eight consecutive blocks without progress; external state is still required. |
@@ -53,6 +55,11 @@ promised, post-edit feedback, and a bounded completion-continuation mechanism.
 Copilot CLI, Claude Code, and Codex CLI are also supported by the current
 `anticomputer/dev-framework`; that project is useful implementation evidence,
 but the capabilities above were checked against official host documentation.
+
+Antigravity here means **Google Antigravity**. The separate
+[`gravity-code`](https://github.com/gravity-code-hq/gravity-code) project is a
+local orchestrator for coding agents such as OpenCode and Pi, not a direct ODF
+adapter target; enforcement belongs in the underlying host.
 
 ## Unverified or insufficient surfaces
 
@@ -82,6 +89,11 @@ No spike is currently scheduled.
 - Pi: <https://pi.dev/docs/latest/extensions>
 - Gemini CLI: <https://github.com/google-gemini/gemini-cli/blob/main/docs/hooks/index.md>
   and <https://github.com/google-gemini/gemini-cli/blob/main/docs/hooks/reference.md>
+- Kimi Code:
+  <https://www.kimi.com/code/docs/en/kimi-code-cli/customization/hooks> and
+  <https://www.kimi.com/code/docs/en/kimi-code-cli/customization/plugins>
+- Antigravity: <https://antigravity.google/docs/hooks> and
+  <https://antigravity.google/docs/plugins>
 - Goose: <https://goose-docs.ai/docs/guides/context-engineering/hooks>
 - Copilot CLI:
   <https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-hooks-reference>
