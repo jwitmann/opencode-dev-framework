@@ -9,6 +9,7 @@ import {
   extractPiShellTargets,
   extractPowerShellTargets,
   hasParentToolCall,
+  isPiChildProcess,
   PI_CONSTITUTION_SECTION,
   PI_DRIFT_SECTION,
   PI_ROSTER_SECTION,
@@ -16,6 +17,7 @@ import {
 } from "../src/adapters/pi/extract";
 import piFactory, {
   lintBlockLines,
+  type PiAgentBeforeSettleEvent,
   type PiApi,
   type PiBeforeAgentStartEvent,
   type PiExtensionContext,
@@ -29,6 +31,7 @@ import piFactory, {
 } from "../src/adapters/pi/index";
 import { clearConfigCache } from "../src/core/config";
 import { getActiveState, setActiveState } from "../src/core/run-hooks";
+import { readRuntimeStatus } from "../src/core/runtime-status";
 
 function writeConfig(directory: string, body: string): void {
   writeFileSync(join(directory, ".dev-framework.yml"), body);
@@ -57,12 +60,18 @@ type ToolResultHandler = (
   ctx: PiExtensionContext,
 ) => Promise<PiToolResultPatch | undefined> | PiToolResultPatch | undefined;
 
+type BeforeSettleHandler = (
+  event: PiAgentBeforeSettleEvent,
+  ctx: PiExtensionContext,
+) => Promise<PiAgentBeforeSettleResult | undefined> | PiAgentBeforeSettleResult | undefined;
+
 interface PiHandlers {
   session_start?: SessionStartHandler;
   session_shutdown?: SessionShutdownHandler;
   before_agent_start?: BeforeAgentStartHandler;
   tool_call?: ToolCallHandler;
   tool_result?: ToolResultHandler;
+  agent_before_settle?: BeforeSettleHandler;
 }
 
 interface Notified {
@@ -83,6 +92,8 @@ function stubApi(): { pi: PiApi; handlers: PiHandlers; notified: Notified[] } {
         handlers.tool_call = handler as ToolCallHandler;
       } else if (event === "tool_result") {
         handlers.tool_result = handler as ToolResultHandler;
+      } else if (event === "agent_before_settle") {
+        handlers.agent_before_settle = handler as BeforeSettleHandler;
       } else if (event === "before_agent_start") {
         handlers.before_agent_start = handler as BeforeAgentStartHandler;
       } else {
@@ -99,6 +110,8 @@ function stubApi(): { pi: PiApi; handlers: PiHandlers; notified: Notified[] } {
           delete handlers.tool_call;
         } else if (event === "tool_result") {
           delete handlers.tool_result;
+        } else if (event === "agent_before_settle") {
+          delete handlers.agent_before_settle;
         } else {
           delete handlers.before_agent_start;
         }
@@ -1208,5 +1221,288 @@ describe("pi adapter slice 3: tracking and post-edit format/lint", () => {
     expect(capped[0]).toContain("err0");
     expect(capped[4]).toContain("err4");
     expect(capped[5]).toContain("2 more files: m5.ts, m6.ts");
+  });
+});
+
+describe("pi adapter slice 4: settlement gate", () => {
+  let extraDirs: string[];
+
+  beforeEach(() => {
+    clearConfigCache();
+    extraDirs = [];
+  });
+
+  afterEach(() => {
+    for (const dir of extraDirs) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    extraDirs = [];
+    clearConfigCache();
+    setActiveState(null);
+    vi.useRealTimers();
+  });
+
+  /** Isolated directory with its own config (avoids the per-dir config cache). */
+  function isolatedDir(body: string): string {
+    const dir = mkdtempSync(join(tmpdir(), "odf-pi-"));
+    extraDirs.push(dir);
+    writeConfig(dir, body);
+    return dir;
+  }
+
+  function settleEvent(
+    entries: Array<{ type: string; [key: string]: unknown }> = [],
+    outcome: "completed" | "aborted" | "error" = "completed",
+  ): PiAgentBeforeSettleEvent {
+    return { type: "agent_before_settle", entries, continue: false, outcome };
+  }
+
+  async function settleIn(
+    dir: string,
+    sessionId: string,
+    spawned: string[][],
+    behavior: Record<string, { stdout?: string; stderr?: string; code?: number; killed?: boolean }> = {},
+  ): Promise<{
+    handlers: PiHandlers;
+    ctx: PiExtensionContext;
+    settle: (
+      event: PiAgentBeforeSettleEvent,
+    ) => Promise<{ entries?: Array<Record<string, unknown>>; continue?: boolean } | undefined>;
+  }> {
+    const { pi, handlers, notified } = stubApi();
+    piFactory(pi);
+    const ctx = stubCtx(dir, sessionId, notified, false, async (command, args) => {
+      spawned.push([command, ...args]);
+      const found = behavior[command];
+      return {
+        stdout: found?.stdout ?? "",
+        stderr: found?.stderr ?? "",
+        code: found?.code ?? 0,
+        killed: found?.killed ?? false,
+      };
+    });
+    await handlers.session_start?.(startEvent(), ctx);
+    const settle = (event: PiAgentBeforeSettleEvent) => handlers.agent_before_settle?.(event, ctx);
+    return { handlers, ctx, settle };
+  }
+
+  function trackFile(name: string, dir: string): void {
+    writeFileSync(join(dir, name), "content\n", "utf8");
+    getActiveState()?.tracker.add(name, dir);
+  }
+
+  it("requests one continuation on a missing review", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const spawned: string[][] = [];
+    const { settle } = await settleIn(dir, "s-1", spawned);
+    trackFile("a.ts", dir);
+    const result = await settle(settleEvent());
+    expect(result).toEqual({
+      entries: [
+        {
+          type: "custom_message",
+          customType: "odf-completion-gate",
+          content: expect.stringContaining("peer-review"),
+          display: false,
+        },
+      ],
+      continue: true,
+    });
+  });
+
+  it("requests one continuation on a red gate", async () => {
+    const dir = isolatedDir(
+      ["profile: standard", "gate:", "  require_review: false", "commands:", '  test: "fail-stub"'].join("\n"),
+    );
+    const spawned: string[][] = [];
+    const { settle } = await settleIn(dir, "s-1", spawned, {
+      "fail-stub": { stdout: "boom", code: 1 },
+    });
+    trackFile("a.ts", dir);
+    const result = await settle(settleEvent());
+    expect(result?.continue).toBe(true);
+    expect(result?.entries).toHaveLength(1);
+    const content = (result?.entries?.[0] as { content?: unknown }).content;
+    expect(String(content)).toContain("checks are failing");
+  });
+
+  it("settles silently on a clean pass and clears tracking", async () => {
+    const dir = isolatedDir(
+      ["profile: standard", "gate:", "  require_review: false", "commands:", '  test: "ok-stub"'].join("\n"),
+    );
+    const spawned: string[][] = [];
+    const { settle } = await settleIn(dir, "s-1", spawned);
+    trackFile("a.ts", dir);
+    expect(await settle(settleEvent())).toBeUndefined();
+    expect(spawned.map((argv) => argv[0])).toContain("ok-stub");
+    expect(getActiveState()?.tracker.getChangedFiles()).toEqual([]);
+  });
+
+  it("skips an unchanged tree without running the gate", async () => {
+    const dir = isolatedDir(
+      ["profile: standard", "gate:", "  require_review: false", "commands:", '  test: "ok-stub"'].join("\n"),
+    );
+    const spawned: string[][] = [];
+    const { settle } = await settleIn(dir, "s-1", spawned);
+    expect(await settle(settleEvent())).toBeUndefined();
+    // The git changed-file fallback probe runs, but no gate suite does.
+    expect(spawned.map((argv) => argv[0])).not.toContain("ok-stub");
+  });
+
+  it("stands down at the block budget", async () => {
+    const dir = isolatedDir("profile: standard\ngate:\n  max_blocks: 1\n");
+    const spawned: string[][] = [];
+    const { settle } = await settleIn(dir, "s-1", spawned);
+    trackFile("a.ts", dir);
+    // Fire 1 (block 1/1): continuation. Fire 2 (block 2/1): stand-down.
+    // Stuck detection stays quiet: the second evaluation is only the
+    // first repeat, which is still admitted — the budget trips first.
+    expect((await settle(settleEvent()))?.continue).toBe(true);
+    expect(await settle(settleEvent())).toBeUndefined();
+  });
+
+  it("stands down on the third identical failure", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const spawned: string[][] = [];
+    const { settle } = await settleIn(dir, "s-1", spawned);
+    trackFile("a.ts", dir);
+    expect((await settle(settleEvent()))?.continue).toBe(true);
+    expect((await settle(settleEvent()))?.continue).toBe(true);
+    expect(await settle(settleEvent())).toBeUndefined();
+  });
+
+  it("admits again when new edits reset no-progress", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const spawned: string[][] = [];
+    const { settle } = await settleIn(dir, "s-1", spawned);
+    trackFile("a.ts", dir);
+    expect((await settle(settleEvent()))?.continue).toBe(true);
+    expect((await settle(settleEvent()))?.continue).toBe(true);
+    // A new edit changes the failure files: the count restarts, so the
+    // next identical evaluation blocks instead of standing down.
+    trackFile("b.ts", dir);
+    expect((await settle(settleEvent()))?.continue).toBe(true);
+    expect(await settle(settleEvent())).toBeUndefined();
+  });
+
+  it("blocks on a weakened contract with a reload between evaluations", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const spawned: string[][] = [];
+    const { settle } = await settleIn(dir, "s-1", spawned);
+    trackFile("a.ts", dir);
+    expect((await settle(settleEvent()))?.continue).toBe(true);
+    // Mid-session duty reduction (dropping require_review): the next
+    // evaluation names the weakening instead of the gate outcome.
+    // block_on_failure stays true, so the verdict still blocks.
+    vi.useFakeTimers();
+    try {
+      vi.advanceTimersByTime(1500);
+      const configPath = join(dir, ".dev-framework.yml");
+      writeConfig(dir, "profile: standard\ngate:\n  require_review: false\n");
+      const later = new Date(Date.now() + 5000);
+      utimesSync(configPath, later, later);
+      const result = await settle(settleEvent());
+      expect(result?.continue).toBe(true);
+      const content = String(
+        (result?.entries?.[0] as { content?: unknown } | undefined)?.content ?? "",
+      );
+      expect(content).toContain("weakened");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("skips child sessions, aborted runs, errors, and off profiles", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const spawned: string[][] = [];
+    const { settle } = await settleIn(dir, "s-1", spawned);
+    const saved = process.env.ODF_PI_CHILD;
+    process.env.ODF_PI_CHILD = "1";
+    try {
+      expect(await settle(settleEvent())).toBeUndefined();
+    } finally {
+      if (saved === undefined) {
+        delete process.env.ODF_PI_CHILD;
+      } else {
+        process.env.ODF_PI_CHILD = saved;
+      }
+    }
+    expect(spawned).toEqual([]);
+    expect(await settle(settleEvent([], "aborted"))).toBeUndefined();
+    expect(await settle(settleEvent([], "error"))).toBeUndefined();
+
+    const offDir = isolatedDir("profile: off\n");
+    const offSpawned: string[][] = [];
+    const off = await settleIn(offDir, "s-off", offSpawned);
+    expect(await off.settle(settleEvent())).toBeUndefined();
+    expect(offSpawned).toEqual([]);
+  });
+
+  it("preserves other extensions entries and requests exactly one turn", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const spawned: string[][] = [];
+    const { settle } = await settleIn(dir, "s-1", spawned);
+    trackFile("a.ts", dir);
+    const incoming = { type: "custom", customType: "other-ext", data: { n: 1 } };
+    const result = await settle(settleEvent([incoming]));
+    expect(result?.entries?.[0]).toEqual(incoming);
+    expect(result?.entries).toHaveLength(2);
+    expect(result).toEqual({
+      entries: [
+        incoming,
+        {
+          type: "custom_message",
+          customType: "odf-completion-gate",
+          content: expect.any(String),
+          display: false,
+        },
+      ],
+      continue: true,
+    });
+  });
+
+  it("counts blocks per session independently", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const spawned: string[][] = [];
+    const { pi, handlers, notified } = stubApi();
+    piFactory(pi);
+    const exec = async (command: string, args: string[]) => {
+      spawned.push([command, ...args]);
+      return { stdout: "", stderr: "", code: 0, killed: false };
+    };
+    const ctxA = stubCtx(dir, "s-A", notified, false, exec);
+    const ctxB = stubCtx(dir, "s-B", notified, false, exec);
+    await handlers.session_start?.(startEvent(), ctxA);
+    await handlers.session_start?.(startEvent(), ctxB);
+    trackFile("a.ts", dir);
+    const settleA = (event: PiAgentBeforeSettleEvent) => handlers.agent_before_settle?.(event, ctxA);
+    const settleB = (event: PiAgentBeforeSettleEvent) => handlers.agent_before_settle?.(event, ctxB);
+    const first = await settleA(settleEvent());
+    const secondA = await settleA(settleEvent());
+    const firstB = await settleB(settleEvent());
+    const text = (result: unknown): string =>
+      String((result as { entries?: Array<{ content?: unknown }> } | undefined)?.entries?.[0]?.content ?? "");
+    expect(text(first)).toContain("Block 1/");
+    expect(text(secondA)).toContain("Block 2/");
+    expect(text(firstB)).toContain("Block 1/");
+  });
+
+  it("stamps settlement snapshots from armed to dispatched", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const spawned: string[][] = [];
+    await settleIn(dir, "s-1", spawned);
+    let snapshot = await readRuntimeStatus(dir);
+    for (let i = 0; i < 50 && snapshot === null; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      snapshot = await readRuntimeStatus(dir);
+    }
+    expect(snapshot?.idleHookVia).toBe("settlement");
+    expect(snapshot?.continuation).toBe("armed");
+  });
+
+  it("reads child process identity from the environment", () => {
+    expect(isPiChildProcess({} as NodeJS.ProcessEnv)).toBe(false);
+    expect(isPiChildProcess({ ODF_PI_CHILD: "1" } as NodeJS.ProcessEnv)).toBe(true);
+    expect(isPiChildProcess({ ODF_PI_CHILD: "0" } as NodeJS.ProcessEnv)).toBe(false);
   });
 });

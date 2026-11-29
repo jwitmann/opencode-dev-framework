@@ -213,3 +213,17 @@ export function extractPiShellTargets(toolName: string, command: string): string
 export function hasParentToolCall(event: { parentToolCallId?: unknown }): boolean {
   return typeof event.parentToolCallId === "string" && event.parentToolCallId !== "";
 }
+
+/**
+ * Whether this process is a dispatched specialist child. Pi session
+ * headers carry `parentSession`, but ordinary forks retain it too, so a
+ * header read cannot tell a reviewer child from a user fork — and a
+ * forked user session must keep its gate. The unambiguous signal is
+ * explicit role propagation: the slice-6 dispatcher sets
+ * `ODF_PI_CHILD=1` in reviewer children. Until then, absence means
+ * top-level: the gate runs. Pure except for the env read, which tests
+ * control directly.
+ */
+export function isPiChildProcess(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.ODF_PI_CHILD === "1";
+}

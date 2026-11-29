@@ -54,10 +54,13 @@ import { renderDutyRoster } from "../../core/roster.js";
 import { loadConstitution } from "../../core/rules.js";
 import {
   type HookState,
+  actOnVerdict,
   reloadConfigIfChanged,
+  runCompletion,
   safeLog,
   setActiveState,
   setFallbackLog,
+  stampRuntimeStatus,
 } from "../../core/run-hooks.js";
 import type { Profile, ResolvedConfig } from "../../core/types.js";
 import { checkTemplateUpdates, driftMentionLine } from "../../core/update.js";
@@ -68,6 +71,7 @@ import {
   extractPiPaths,
   extractPiShellTargets,
   hasParentToolCall,
+  isPiChildProcess,
   sessionIdOf,
 } from "./extract.js";
 
@@ -196,6 +200,35 @@ export interface PiToolResultPatch {
   usage?: unknown;
 }
 
+/** A single entry in a settlement-boundary proposal. */
+export interface PiBoundaryEntry {
+  type: string;
+  customType?: string;
+  content?: unknown;
+  display?: boolean;
+  details?: unknown;
+  [key: string]: unknown;
+}
+
+/** The actionable settlement boundary: may append entries, may continue. */
+export interface PiAgentBeforeSettleEvent {
+  type: "agent_before_settle";
+  /** Entries proposed so far, in order — preserved, never replaced. */
+  entries: PiBoundaryEntry[];
+  /** Whether a continuation was already requested. */
+  continue: boolean;
+  /** How the run ended. Only `completed` runs reach the gate. */
+  outcome: "completed" | "aborted" | "error";
+}
+
+export interface PiAgentBeforeSettleResult {
+  entries?: PiBoundaryEntry[];
+  continue?: boolean;
+}
+
+/** Stable identity stamped on the gate's settlement entry. */
+export const PI_COMPLETION_GATE_TYPE = "odf-completion-gate";
+
 export interface PiApi {
   on(
     event: "session_start",
@@ -225,6 +258,13 @@ export interface PiApi {
       event: PiToolResultEvent,
       ctx: PiExtensionContext,
     ) => Promise<PiToolResultPatch | undefined> | PiToolResultPatch | undefined,
+  ): () => void;
+  on(
+    event: "agent_before_settle",
+    handler: (
+      event: PiAgentBeforeSettleEvent,
+      ctx: PiExtensionContext,
+    ) => Promise<PiAgentBeforeSettleResult | undefined> | PiAgentBeforeSettleResult | undefined,
   ): () => void;
 }
 
@@ -501,6 +541,12 @@ export default function (pi: PiApi): void {
     ) {
       hook.passCache.key = null;
       hook.passCache.summary = null;
+    }
+    // Runtime snapshot for status surfaces (fire-and-forget, never
+    // throws): "armed" until a gate evaluation reports otherwise. Only
+    // for live mounts — a failed config load stays snapshot-silent.
+    if (hook !== null) {
+      stampRuntimeStatus(directory, "settlement", "armed");
     }
     await safeLog(hook, "debug", `session started (${event.reason})`, { sessionID: sessionId });
   });
@@ -865,6 +911,71 @@ export default function (pi: PiApi): void {
         current,
         "warn",
         `tool_result feedback error (fail-open): ${(error as Error)?.message ?? error}`,
+      );
+      return undefined;
+    }
+  });
+
+  pi.on("agent_before_settle", async (event, ctx) => {
+    const current = hook;
+    // Dormant before any successful session_start: never block settling
+    // for a mount that never happened.
+    if (current === null) {
+      return undefined;
+    }
+    try {
+      await reloadConfigIfChanged(current);
+      // Fully off means no gate of any kind.
+      if (current.config.profile === "off") {
+        return undefined;
+      }
+      // Review duty belongs to the top-level session: a dispatched child
+      // never gates, never continues. Header parentage cannot tell a
+      // reviewer child from a user fork, so only explicit role
+      // propagation (set by the slice-6 dispatcher) opts out.
+      if (isPiChildProcess()) {
+        await safeLog(current, "debug", "settlement gate skipped: child session", {
+          sessionID: sessionIdOf(ctx),
+        });
+        return undefined;
+      }
+      // Aborted and errored runs never gate: there is no completed work
+      // to verify, and waking a new turn would resurrect a dead run.
+      if (event.outcome !== "completed") {
+        await safeLog(current, "debug", `settlement gate skipped: outcome ${event.outcome}`, {
+          sessionID: sessionIdOf(ctx),
+        });
+        return undefined;
+      }
+      const sessionId = sessionIdOf(ctx);
+      const verdict = await runCompletion(current, sessionId);
+      const message = await actOnVerdict(current, verdict);
+      // PASS and stand-down add no continuation: the run settles.
+      if (message === null) {
+        return undefined;
+      }
+      // Blocked: preserve every proposed entry in order, append one
+      // display-false gate entry, and request exactly one more provider
+      // request. An unconditional continuation would loop forever;
+      // existing block budgets and no-progress stand-down bound it.
+      stampRuntimeStatus(current.directory, "settlement", "idle");
+      return {
+        entries: [
+          ...event.entries,
+          {
+            type: "custom_message",
+            customType: PI_COMPLETION_GATE_TYPE,
+            content: message,
+            display: false,
+          },
+        ],
+        continue: true,
+      };
+    } catch (error) {
+      await safeLog(
+        current,
+        "warn",
+        `agent_before_settle error (fail-open): ${(error as Error)?.message ?? error}`,
       );
       return undefined;
     }

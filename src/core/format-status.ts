@@ -267,7 +267,9 @@ export function renderRuntimeStatus(snapshot: RuntimeStatus | null): string {
       ? "Idle hook: not registered — event-subscribe fallback only"
       : snapshot.idleHookVia === "turn-stopping"
         ? "Turn-stopping hook: pre-terminal — standard/strict red gates block stopping until pass or stand-down"
-        : `Idle hook: registered via ${snapshot.idleHookVia}`,
+        : snapshot.idleHookVia === "settlement"
+          ? "Settlement hook: agent_before_settle — standard/strict red gates request one continuation until pass or stand-down"
+          : `Idle hook: registered via ${snapshot.idleHookVia}`,
   );
   if (snapshot.continuation === "idle") {
     lines.push("Continuation: active — gate failures continue the same execution");

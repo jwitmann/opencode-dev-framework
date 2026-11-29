@@ -1060,7 +1060,14 @@ spike proves tool interception and settlement continuation.
   and `lintBlockLines`; 14 new tests green (fail-before proven by
   neutering and by stash: blocking behaviors fail without the handler),
   full matrix green (752 tests), peer review clean — no blocking issues.
-- [ ] 45.4 `agent_before_settle` completion gate and honest Pi runtime/status.
+- [x] 45.4 `agent_before_settle` completion gate and honest Pi runtime/status.
+  DONE 2026-11-29: settlement handler (off/child/abort/error skips,
+  `runCompletion` + `actOnVerdict`, entry-preserving `custom_message` +
+  exactly one continuation, fail-open catch), `settlement` runtime
+  vocabulary in core, `isPiChildProcess` env role signal; 13 new
+  adapter tests + 2 runtime-status tests green (fail-before proven: 9
+  fail with the handler neutered), full matrix green (767 tests), peer
+  review clean — no blocking issues.
 - [ ] 45.5 Native Pi tools and commands; `df-goal` remains unsupported without a
   native goal contract.
 - [ ] 45.6 Optional specialist subprocess dispatch, or document inline fallback

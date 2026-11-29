@@ -33,6 +33,13 @@ describe("runtime status snapshot", () => {
     expect(snapshotPath(dir)).toBe(join(dir, ".dev-framework/runtime-status.json"));
   });
 
+  it("round-trips the Pi settlement hook value", async () => {
+    await writeRuntimeStatus(dir, { idleHookVia: "settlement", continuation: "idle" });
+    const snapshot = await readRuntimeStatus(dir);
+    expect(snapshot?.idleHookVia).toBe("settlement");
+    expect(snapshot?.continuation).toBe("idle");
+  });
+
   it("resolves the real plugin version from the repo package.json", async () => {
     await writeRuntimeStatus(dir, { idleHookVia: "none", continuation: "fallback" });
     const snapshot = await readRuntimeStatus(dir);
@@ -172,6 +179,13 @@ describe("renderRuntimeStatus", () => {
     expect(
       renderRuntimeStatus({ ...base, idleHookVia: "none", continuation: "fallback" }),
     ).toContain("not registered — event-subscribe fallback only");
+  });
+
+  it("renders the Pi settlement hook without idle-boundary wording", () => {
+    const text = renderRuntimeStatus({ ...base, idleHookVia: "settlement" });
+    expect(text).toContain("Settlement hook: agent_before_settle");
+    expect(text).not.toContain("experimental.idle");
+    expect(text).not.toContain("turn-stopping");
   });
 
   it("renders template state unknown when the snapshot predates it", () => {
