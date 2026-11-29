@@ -1,8 +1,9 @@
 # Upgrade, disable, and remove
 
 The normal lifecycle for an existing installation. Package commands and profile
-wiring are adapter-specific: use the [OpenCode](opencode.md#upgrade-and-removal)
-or [DSH](dsh.md#upgrade-and-removal) section alongside this checklist.
+wiring are adapter-specific: use the [OpenCode](opencode.md#upgrade-and-removal),
+[DSH](dsh.md#upgrade-and-removal), or [Pi](pi.md#upgrade-and-removal) section
+alongside this checklist.
 
 ## Upgrade an existing installation
 
@@ -12,10 +13,11 @@ or [DSH](dsh.md#upgrade-and-removal) section alongside this checklist.
    local source checkout, update and rebuild that checkout instead of mixing it
    with a cached registry package.
 3. **Refresh adapter wiring where required.** Follow the adapter manual for any
-   profile or optional-service re-detection step. Installations without profile
+   profile or optional-service re-detection step. Pi needs no wiring step —
+   start a new `pi` process. Installations without profile
    wiring can continue to the restart.
-4. **Restart the adapter runtime.** A running OpenCode serve backend or DSH
-   process can continue using the old code even after the package changes.
+4. **Restart the adapter runtime.** A running OpenCode serve backend, DSH
+   process, or `pi` session can continue using the old code even after the package changes.
 5. **Review project template drift.** In each initialized project, run
    `df-update`. Refresh differing files and add missing ones individually, with
    user approval. The operation detects drift; it does not write templates
@@ -65,6 +67,10 @@ for audit and troubleshooting without keeping the adapter active.
   backend.
 - Use [DSH troubleshooting](dsh.md#troubleshooting) for a pended `odf-gates`
   entry, missing profile services, or a host/TUI compatibility lag.
+- Use [Pi troubleshooting](pi.md#troubleshooting) for a stale `dist`
+  build (rebuild, then start a new `pi` process), a broken
+  `.dev-framework.yml` (loud load error, no enforcement), or a
+  disposable-home reinstall to isolate the install from real settings.
 - Re-run template drift detection after runtime health is restored. Review every
   proposed scaffold change; keep project-specific edits unless you deliberately
   choose otherwise.

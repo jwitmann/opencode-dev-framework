@@ -1,10 +1,9 @@
 # Plan 29 — Pi adapter
 
-**Status:** ready for implementation, 2026-11-29. Research and planning are
-complete enough for an evidence spike. **No Pi product code exists yet.** Pi
-1.7.0 is installed locally and model discovery works. This document is the
-self-contained execution contract for a fresh session; no earlier conversation
-is required.
+**Status:** implemented and live-proven, 2026-11-29. Slices 0–7 green with
+full unit, review, and live matrices (see the Slice 7 receipt). Pi
+1.7.0 was the proven host. The adapter ships in the package manifest
+(`pi.extensions`) with the user manual at `docs/user/pi.md`.
 
 ## 1. Read first and obey the repository contract
 
@@ -532,19 +531,57 @@ review are green.
 - **Scope drift:** do not add BAS ports, other hosts, unrelated core refactors,
   or OpenCode/DSH changes. Report blockers and unrelated findings instead.
 
+## Slice 7 receipt (2026-11-29, Pi 1.7.0, `kimi-coding/kimi-for-coding`)
+
+Package lifecycle proven in disposable home `/tmp/odf-pi-pkg-home`
+(agent dir only, never the user's real settings): `pi install`
+(local path) → `pi list` shows the package → plain `pi -p`
+startup mounts the factory (no `-e`) → `pi update --extensions`
+("already up to date") → `pi remove` → `pi list` empty.
+`pi.extensions` manifest + `dist/adapters/pi/index.js` present in the
+built package (`files` already covers `dist/`). No `install-pi` added:
+`pi install/remove/update` suffice. Skills mirror
+(`./templates/.opencode/skills`) declared in the manifest; per-resource
+surfacing goes through `pi config` and is not separately live-proven.
+
+Live matrix (disposable project/home/sessions under
+`/tmp/odf-pi-live2/`, installed package, explicit model every run;
+prompts all scoped to the project dir per the roaming lesson):
+constitution/duties cited unprompted (R1); `.env` denied via `bash`
+and `edit` in standard (R1); pre-flight release via artifact (R-B2),
+with the bash-append bypass recorded as a known shared-core wrinkle
+(see `08-notes.md`); staged `NOLINT` marker failed post-edit lint
+(`exit 1`, model-facing) then repaired clean (R1); red tests repaired
+without weakening to PASS (R-D2); review-block continuation with
+three read-only specialist children, one `[should-fix]` resolved by
+rebuttal, fresh review, PASS (R-C); `max_blocks: 1` + always-red
+check stood down loudly with no false claim (R-E2); advisory
+warned/allowed/reported and `off` abstained with surfaces intact (R-F/G); unchanged
+skip (R-D) and SIGINT abort with no settle (R-I); all seven agent
+tools and all eight human commands exercised, `/df-status` and
+`/df-verify` rendering headless with no model turn (R-J/H).
+Honest deltas: red-`continue:true` is unit-pinned per reason and
+live-proven via the review-block wire; no-progress stand-down is
+unit-pinned (budget stand-down is the live-proven half);
+pre-flight denial on `edit`/`write`/`patch` is unit-pinned with live
+release. Preflight YAML breakage mid-matrix also demonstrated the
+documented fail-open: loud `loadConfig` error, no enforcement, no
+throw.
+
 ## 16. Completion checklist and handoff
 
-- [ ] Slice 0 evidence spike and stop/continue decision recorded.
-- [ ] Slice 1 lifecycle/constitution/duties green and reviewed.
-- [ ] Slice 2 pre-flight/guardrails green and reviewed.
-- [ ] Slice 3 tracking/format/lint green and reviewed.
-- [ ] Slice 4 settlement gate/status green and reviewed.
-- [ ] Slice 5 tools/commands green and reviewed.
-- [ ] Optional specialist claim either live-proven or explicitly deferred.
-- [ ] Package lifecycle proven in a disposable Pi home.
-- [ ] Pi manual and all current project documentation updated.
-- [ ] Full live matrix recorded on the final tree.
-- [ ] Full project matrix and peer review green on the final tree.
+- [x] Slice 0 evidence spike and stop/continue decision recorded.
+- [x] Slice 1 lifecycle/constitution/duties green and reviewed.
+- [x] Slice 2 pre-flight/guardrails green and reviewed.
+- [x] Slice 3 tracking/format/lint green and reviewed.
+- [x] Slice 4 settlement gate/status green and reviewed.
+- [x] Slice 5 tools/commands green and reviewed.
+- [x] Specialist dispatch live-proven (slice 6 + R-C clean review with
+  a real `[should-fix]` finding).
+- [x] Package lifecycle proven in a disposable Pi home.
+- [x] Pi manual and all current project documentation updated.
+- [x] Full live matrix recorded on the final tree.
+- [x] Full project matrix and peer review green on the final tree.
 - [ ] Local commits completed; nothing pushed or released without the user.
 
 Recommended prompt for the fresh session on an existing ODF host:

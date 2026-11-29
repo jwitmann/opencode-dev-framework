@@ -1027,7 +1027,7 @@ Procedure per phase:
 6. Re-run the full validation suite, then commit with the verdict in the
   message. A phase is done only when skill = no Blocking AND suite = green.
 
-## Phase 45 — Pi adapter (PLANNED 2026-11-29, not started)
+## Phase 45 — Pi adapter (implementation DONE 2026-11-29, verification pending 45.7)
 
 The detailed, self-contained execution contract is
 [`29-pi-adapter.md`](29-pi-adapter.md). Pi 1.7.0 is installed and model discovery
@@ -1085,8 +1085,13 @@ spike proves tool interception and settlement continuation.
   18 new tests green (fail-before proven twice), full matrix green
   (799), peer review clean — no blocking issues. Live proof (one real
   finding + one clean review) runs in the slice-7 live matrix.
-- [ ] 45.7 Package lifecycle, Pi manual, current docs, live matrix, peer review,
-  and full verification. Local commits only; no push/release without the user.
+- [x] 45.7 Package lifecycle, Pi manual, current docs, live matrix, peer review,
+  and full verification. DONE 2026-11-29: `pi install/list/update/remove`
+  in a disposable home; new `docs/user/pi.md` + README/docs updates;
+  12-item live matrix on Pi 1.7.0 (`kimi-coding/kimi-for-coding`,
+  receipt in `29-pi-adapter.md`); style + correctness batteries clean
+  (11 Should-fix applied); full matrix green on the final tree. Local
+  commits only; no push/release without the user.
 
 ## Notes for the implementer
 

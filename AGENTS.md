@@ -153,6 +153,9 @@ opencode-dev-framework/
 │   │   └── dsh/            # DSH Cordis wiring over core (plan 25)
 │   │       ├── index.ts    # apply(ctx): pre/post-execute, turn-stopping
 │   │       └── extract.ts  # DSH envelope → core guard inputs (pure)
+│   │   ├── pi/             # Pi extension factory over core (plan 29)
+│   │       ├── index.ts    # default extension factory + Pi registration
+│   │       └── extract.ts  # Pi-envelope → core guard inputs (pure)
 ├── tui.tsx                 # TUI plugin (Plugin.define via @opencode/plugin/tui, slot+keymap.layer)
 ├── bin/
 │   └── df                  # df init / profile / status / version CLI

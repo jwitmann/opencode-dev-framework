@@ -1,0 +1,181 @@
+# Pi adapter
+
+> Status: implemented (96 adapter tests, full suite green);
+> enforcement live-proven on Pi 1.7.0 (guard-deny, pre-flight
+> artifact release, post-edit lint feedback, settlement continuation,
+> budget stand-down, advisory/off, specialist subprocess dispatch).
+> Inline specialist review is the fallback when dispatch is
+> unavailable. There is no `/df-goal`: Pi exposes no native
+> goal/delegation contract.
+
+## Agent tools
+
+The agent-facing `dev_framework_*` tools and their shared behavior are listed in
+the [command reference](commands.md#agent-tools). On Pi they are native
+tools with plain JSON Schema input — no TypeBox, no bundled host copy.
+
+Same core (`src/core/`), different wiring: the Pi adapter registers the shared
+ODF gates on a Pi extension context. Project configuration is the
+same `.dev-framework.yml` (legacy `.opencode-dev-framework.yml` still read) in
+the project directory. See the shared [configuration](configuration.md) and
+[enforcement contract](enforcement.md).
+
+## Mount
+
+`src/adapters/pi/index.ts` is the default extension factory; the package
+declares it via the `pi.extensions` manifest entry, so no hand-written
+wiring is needed:
+
+```bash
+pi install opencode-dev-framework
+```
+
+Then run `pi` from the project directory (the adapter resolves the
+project from `ctx.cwd`). A missing or broken config error-logs and mounts
+no enforcement; it never throws at mount. `profile: off` leaves
+enforcement inert (handlers abstain; commands and tools stay
+registered) — switching from `off` to an enforcing profile
+takes effect through the shared config-reload path (`/reload` or a new
+session).
+
+The package also declares the existing `.opencode/skills` directory as
+its skills mirror (no second copy); per-resource enablement follows
+Pi's package mechanism (`pi config`). The skills mirror is declared
+but its Pi-side surfacing is not separately live-proven — only the extension loading
+itself is live-proven.
+
+From source (local development): `npm run build`, then
+`pi install /path/to/opencode-dev-framework` into a disposable Pi
+home (`PI_CODING_AGENT_DIR`) to keep the test install away from real
+settings. Every new `pi` process picks up the current `dist` build —
+there is no in-process hot reload to manage.
+
+## Upgrade and removal
+
+Follow the shared [lifecycle checklist](lifecycle.md) for project template
+updates and post-upgrade verification.
+
+```bash
+pi update --extensions   # pulls a newer installed copy
+pi remove opencode-dev-framework
+```
+
+Start a new Pi process afterward. Project configuration and scaffolding
+are preserved; see
+[Remove the plugin](lifecycle.md#remove-the-plugin) before deleting project
+files.
+
+## Contracts
+
+| Mechanism | Pi hook | Strength |
+| --------- | ------- | -------- |
+| Protected paths + dangerous commands | `tool_call` deny | **Hard block** before the tool runs (`{ block: true, reason }`; never `terminate`, so a denied edit does not kill the run). Shell redirect targets are guard-checked too. Live: `.env` append denied via both `bash` and `edit` (`edit on protected path "/tmp/.../.env" is blocked (matched ".env")`); file unchanged. |
+| Pre-flight gate | `tool_call` deny, before guardrails | **Hard block** on `edit`/`write`/`patch` until the `.dev-framework/preflight.md` artifact exists; advisory warns and continues; the artifact path stays writable (relative or absolute spelling). Live: artifact written, then the queued edit landed. Known core wrinkle (all hosts, not Pi-specific): shell-append redirections (`printf ... >> file`) bypass the pre-flight check — only the `edit`/`write`/`patch` tools are gated. Tracked for a future core pass; it does not weaken guardrails, lint, or the gate. |
+| Per-edit lint + format | `tool_result` patch | Findings are appended to the result as model-facing `[odf post-edit]` feedback (`isError: true` in standard/strict, report-only in advisory); the edit itself has landed. Original `content`, `details`, `structuredContent`, and `usage` are preserved. Live: a staged `NOLINT` marker failed the edit's lint (`exit 1`, finding text returned), the agent removed the marker, relint passed. Timeouts, exit-127, and silent nonzero exits stay accept + error-log with the file tracked (infra the model cannot fix). |
+| Completion gate | `agent_before_settle` + one `custom_message` entry, `continue: true` | **Bounded continuation**: a red verdict appends one `odf-completion-gate` entry (`display: false`) and requests exactly one more provider request; PASS or stand-down adds nothing. Other extensions' entries and continuation proposals are preserved. Never gates on `agent_end`; aborted runs skip the boundary. Live: missing-review block continued the turn — three specialist children ran, findings folded, agent wrote the review, PASS. Budget: `max_blocks: 1` with an always-red check stood down loudly after one block; the agent correctly refused to weaken the gate to pass it. |
+| Warn tier | allow + warn log on every hook | Advisory never blocks by construction. Live: `.env` append allowed under `profile: advisory`, gate reported problems without blocking. (Log wording notes the path as "blocked" in warn mode even though the write lands — a known log-accuracy wrinkle shared with the core wording; the behavior is warn-and-allow.) |
+| Kill switch | profile `off` skips everything; `protect_off` stands down guardrails only | Live: under `off`, handlers abstained (startup/shutdown logs only; commands/tools stay registered). Pre-flight, lint, and the gate still fire under `protect_off`. |
+| Specialist dispatch | reviewer subprocesses at review-blocks | On review-blocks (green tree, review missing/stale) the adapter spawns one isolated `pi --mode json` child per kind (`pattern-guardian`, `style-enforcer`, `code-reviewer`) with `--tools` restricted to `read,grep,find,ls`, a session-id + marker role file, an explicit model, and a timeout watchdog; their closing text folds into the continuation exactly once per gate signature. Gate-blocks (red tree) dispatch nothing. Live: all three ran, cleanup removed their scratch dirs, one `[should-fix]` (leftover probe comments) resolved by rebuttal with evidence, gate PASS. No model, spawn failure, timeout, or nonzero exit degrades to inline review, loudly. |
+| Unchanged tree / abort | settle skip | No changed files → gate skips without running checks. Aborted runs never reach the boundary. Live-proven both. |
+
+The adapter comparison lives in the shared
+[README harness matrix](../../README.md#harness-differences); the common
+profile, budget, review, and weakening semantics are in
+[Enforcement](enforcement.md).
+
+## Instruction and commands
+
+Command semantics are shared in the [command reference](commands.md). The
+following covers Pi registration and rendering only.
+
+- **Constitution**: `before_agent_start` sets the constitution, duty
+  roster, and startup drift mention as structured `systemPromptOptions.sections`  under stable ODF keys — the agent works under the contract from its
+  first step. Sections are only rewritten when content changes (no
+  duplicate injection, no prompt-cache churn). Live: the agent cited
+  the framework rules as its governing contract unprompted.
+- **`/df-verify`**: runs the full completion gate on demand;
+  `DEV_FRAMEWORK_VERDICT: PASS/FAIL`, never blocks or continues.
+- **`/df-profile <off|advisory|standard|strict>`**: switches profile;
+  invalid names are rejected; the change applies via the shared reload path.
+- **`/df-status`, `/df-runtime`, `/df-help`**: full text reports without
+  feeding a model turn (print/RPC-safe; UI notifications only when a UI
+  exists). Live: `/df-status` and `/df-verify` rendered headless via
+  `pi -p` with no model reply.
+- **`/df-ignore`**: session and stored ignore management with readable
+  invalid-input results.
+- **`/df-init` / `/df-update`**: deterministic scaffold/drift-check in
+  code. An agent-tool call during a running turn returns the brief as
+  the tool result (never recursively starts another run); a human
+  command delivers a handoff via the spike-proven `nextTurn` path only
+  when needed — a clean rerun stays silent. Live: `df_init` scaffolded
+  10 template files and returned text; `df_update` reported
+  `templates current`.
+- **No `/df-goal`.** Pi exposes no native goal/delegation contract, so
+  the adapter registers no goal wrapper and the help text says so
+  explicitly.
+- **Child sessions**: the settlement gate skips Pi child sessions
+  (session-id + marker role evidence); children owe no review duty,
+  cannot invoke gate tools, and cannot write the parent's review
+  artifact (deny + redirect, unit-pinned).
+
+## Troubleshooting
+
+For changed files, scratch files, review artifacts, profiles, and logs, use the
+shared [troubleshooting guide](troubleshooting.md).
+
+### Gates silent
+
+Check stderr for `[odf]` lines — a config load failure disables
+everything by design (one loud error, no enforcement). Run with a valid
+`.dev-framework.yml` in the directory Pi starts in (`ctx.cwd`). A broken
+edit to the YAML (e.g. bad indentation) has the same effect: fix the
+file and start a new Pi process.
+
+### Turn ends despite a failing gate
+
+`profile: off` skips the gate, `advisory` reports without blocking, and
+budget exhaustion (`gate.max_blocks`) stands down loudly — all by design.
+No cached PASS ever survives a process restart: a new Pi process
+re-verifies from scratch. `/df-status` shows the live state.
+
+### The agent edited outside the project
+
+ODF guardrails deny protected paths and dangerous commands — they do not
+sandbox the model to one directory. Scope every live prompt with "work
+only inside the current project directory" (or run Pi with a tool
+allowlist that cannot reach outside it). Treat any out-of-tree edit by
+a live agent as untrusted input: review it line-by-line, never commit
+it blind. (Learned when a live probe agent patched the operator's own
+repo to fix a real transport gap — the fix direction was sound and is
+now covered, but the roaming was not asked for.)
+
+## Live evidence (2026-11-29, Pi 1.7.0, `kimi-coding/kimi-for-coding`)
+
+Disposable project, home, and session dirs; installed package (no `-e`);
+nothing user-real touched. Sessions `01a226fc…` (R1), `01a226fe…` (R-B),
+`01a226ff…` (R-C), `01a22700…` (R-D), `01a22702…` (R-E/F), `01a22703…`
+(R-G/off, status, abort probe), `01a22704…` (R-J/tools, `/df-help`,
+`/df-verify`).
+
+1. Constitution/duty injection without duplication (`sections` set at
+   `before_agent_start`, rewritten only on change).
+2. Protected-path + dangerous-command denial (`.env` via `bash` and `edit`).
+3. Pre-flight artifact release (denial unit-pinned for
+   `edit`/`write`/`patch`; release live-proven; bash-append bypass
+   recorded as a known core wrinkle above).
+4. Post-edit lint feedback and same-run repair (staged marker → `exit 1`
+   finding → clean relint).
+5. Red-test gate failure repaired without weakening (agent fixed the
+   function, not the test) to PASS.
+6. Missing/stale-review continuation with specialist dispatch and a
+   fresh artifact to PASS.
+7. Budget stand-down without a false completion claim.
+8. Advisory (warn + allow + report) and `off` (handlers abstain;
+   commands/tools stay registered).
+9. Unchanged-tree skip and abort-without-settle.
+10. `dev_framework_status` / `verify` / `runtime` / `init` / `update` /
+    `ignore` / `set_profile` tools plus all eight human commands.
+11. Package install, list, load, `update --extensions`, and removal in a
+    disposable home; new processes pick up the current build.
+12. Specialist subprocess dispatch (three read-only children, findings
+    folded once, scratch dirs cleaned, PASS).

@@ -9,9 +9,11 @@ a completion gate that runs your real checks, and verified goals that require
 a tool-result PASS on the final tree. Exit codes don't negotiate.
 
 One shared enforcement core powers adapters for
-[OpenCode](https://opencode.ai) and [DSH](https://www.deepseek.com/en/harness/)
-(DeepSeek Harness, via Cordis), with
-the same config, profiles, rules, and gates on both.
+[OpenCode](https://opencode.ai),
+[DSH](https://www.deepseek.com/en/harness/)
+(DeepSeek Harness, via Cordis), and [Pi](https://pi.dev)
+(Pi coding agent, via the extension API), with
+the same config, profiles, rules, and gates on all three.
 
 Inspired by
 [anticomputer/dev-framework](https://github.com/anticomputer/dev-framework),
@@ -61,6 +63,19 @@ df install-dsh --profile <name>  # preset seam + verification
 ```
 
 Full DSH reference: [`docs/user/dsh.md`](docs/user/dsh.md).
+
+**On Pi:**
+
+Requires Pi `1.7.0` or newer (live-verified on `1.7.0`).
+
+```bash
+pi install opencode-dev-framework
+```
+
+Then run `pi` from the project directory. No `/df-goal`: Pi exposes no
+native goal/delegation contract.
+
+Full Pi reference: [`docs/user/pi.md`](docs/user/pi.md).
 
 ## Quickstart
 
@@ -119,33 +134,36 @@ agents also follow [`AGENTS.md`](AGENTS.md).
 ## Harness differences
 
 Same core, same config, same profiles — different wiring where the hosts
-differ. Neither harness is the "real" one; each is stronger somewhere:
+differ. No harness is the "real" one; each is stronger somewhere:
 
-| Area | OpenCode | DSH |
-| ---- | -------- | --- |
-| Completion gate | Synthetic continuation at the idle boundary (re-prompt round-trip) | **Blocks termination pre-terminal; failure work continues in the same turn** |
-| Per-edit lint | Logged against the landed edit | **Fails the tool call (`block`) — agent retries same turn** |
-| Guard `warn` | Logged (advisory never blocks) | Logged, or **prompts the human as `ask`** when the `approval` seam is injected |
-| Redirect targets (`a > file`) | Not guard-checked | **Guard-checked** (wider than OpenCode) |
-| denial identity | Reason text | Reason text + structured `{name, code}` |
-| Skills | `.opencode/skills` (native) | `.dsh/skills` (installed by `df-init`, kept current by `df-update`) |
-| Reviewer agents | `.opencode/agents` specialists run as subagents (least-privilege `permissions` frontmatter: no edits, no shell except test-grounder) | **Adapter-dispatched DSH children on review-blocks** (one per kind; read-only preset where the registry exists; findings fold into the steer; customize via `.dev-framework/agents/`); inline steer when the seam is absent |
-| Goals | `/df-goal` wraps native `/goal` | `df-goal` creates the host goal with the same verification contract |
-| Install | One command (`opencode plugin add`) | `dsh plugin add` + `df install-dsh` (bundle auto-wires the base entry) |
-| Review UI | Instant TUI modals, never feed the LLM | Host commands returning text |
+| Area | OpenCode | DSH | Pi |
+| ---- | -------- | --- | --- |
+| Completion gate | Synthetic continuation at the idle boundary (re-prompt round-trip) | **Blocks termination pre-terminal; failure work continues in the same turn** | **Bounded settlement continuation** (`agent_before_settle` + one `custom_message` entry, exactly one more provider request) |
+| Per-edit lint | Logged against the landed edit | **Fails the tool call (`block`) — agent retries same turn** | Appended to the result as model-facing feedback (`isError` in standard/strict) |
+| Guard `warn` | Logged (advisory never blocks) | Logged, or **prompts the human as `ask`** when the `approval` seam is injected | Logged (advisory never blocks) |
+| Redirect targets (`a > file`) | Not guard-checked | **Guard-checked** (wider than OpenCode) | **Guard-checked** (same core seam as DSH) |
+| denial identity | Reason text | Reason text + structured `{name, code}` | Reason text |
+| Skills | `.opencode/skills` (native) | `.dsh/skills` (installed by `df-init`, kept current by `df-update`) | `.opencode/skills` via the package manifest (declare + enable in `pi config`) |
+| Reviewer agents | `.opencode/agents` specialists run as subagents (least-privilege `permissions` frontmatter: no edits, no shell except test-grounder) | **Adapter-dispatched DSH children on review-blocks** (one per kind; read-only preset where the registry exists; findings fold into the steer; customize via `.dev-framework/agents/`); inline steer when the seam is absent | **Adapter-dispatched `pi` subprocesses on review-blocks** (one per kind; read-only `--tools` allowlist; findings fold into the continuation; customize via `.dev-framework/agents/`); inline review when unavailable |
+| Goals | `/df-goal` wraps native `/goal` | `df-goal` creates the host goal with the same verification contract | No `/df-goal` (no native goal contract on Pi) |
+| Install | One command (`opencode plugin add`) | `dsh plugin add` + `df install-dsh` (bundle auto-wires the base entry) | One command (`pi install`, manifest-declared entry) |
+| Review UI | Instant TUI modals, never feed the LLM | Host commands returning text | Host commands returning text |
 
 Bold marks where DSH currently enforces harder — the host exposes
 pre-terminal hooks, tool-call blocking, and human approval, so the
 same verdict bites earlier and louder there. OpenCode keeps the edge
-in install simplicity and instant review UI; both run the identical
-gate contract (typecheck, tests, acceptance, review artifact,
+in install simplicity and instant review UI; Pi matches DSH's install
+simplicity (one manifest-declared command) with OpenCode-style
+post-edit feedback and its own settlement-continuation gate. All three
+run the identical gate contract (typecheck, tests, acceptance, review artifact,
 `max_blocks` budgeting).
 
-Identical on both: pre-execute deny hardness, pre-flight ordering and
+Identical on all three: pre-execute deny hardness, pre-flight ordering and
 semantics, block budgeting, `protect_off` scope, and the same command and
 agent-tool contracts. Details:
 [`docs/user/opencode.md`](docs/user/opencode.md) (OpenCode),
-[`docs/user/dsh.md`](docs/user/dsh.md) (DSH).
+[`docs/user/dsh.md`](docs/user/dsh.md) (DSH),
+[`docs/user/pi.md`](docs/user/pi.md) (Pi).
 
 ## What it does
 
@@ -222,7 +240,7 @@ embedded above by absolute URL so it renders on npm too — update both together
 
 Shared enforcement semantics: [`docs/user/enforcement.md`](docs/user/enforcement.md).
 Host mechanics: [`OpenCode`](docs/user/opencode.md#contracts) ·
-[`DSH`](docs/user/dsh.md#contracts).
+[`DSH`](docs/user/dsh.md#contracts) · [`Pi`](docs/user/pi.md#contracts).
 
 ## Commands
 
@@ -246,7 +264,7 @@ of modals. Full reference:
 
 ## Limitations (short version)
 
-### Both harnesses
+### All harnesses
 
 - Completion enforcement is bounded by `gate.max_blocks` (and stands down
   earlier after repeated failures with no new edits). Stand-down is loud,
@@ -287,15 +305,28 @@ of modals. Full reference:
   services disable only their enhancement; `df-status` reports the seams.
   `df install-dsh` handles the profile-dependent preset wiring.
 
+### Pi
+
+- In `standard`/`strict`, a failed completion gate appends one entry and
+  requests exactly one more provider request at `agent_before_settle`,
+  until pass or stand-down.
+- After a restart, all prior gate state is unknown (block budget
+  included) — the gate re-verifies from scratch. State is memory-only
+  by design; `df-status` reports the live settlement state.
+- Reviewer dispatch spawns isolated `pi` subprocesses with a read-only
+  tool allowlist; when unavailable (no model, spawn failure, timeout),
+  review stays inline. There is no `/df-goal` on Pi.
+
 Full story: [`docs/user/opencode.md`](docs/user/opencode.md)
-(OpenCode), [`docs/user/dsh.md`](docs/user/dsh.md) (DSH).
+(OpenCode), [`docs/user/dsh.md`](docs/user/dsh.md) (DSH),
+[`docs/user/pi.md`](docs/user/pi.md) (Pi).
 
 ## Troubleshooting
 
 Upgrade, disable, or remove: [`docs/user/lifecycle.md`](docs/user/lifecycle.md).
 Shared gate and review diagnostics: [`docs/user/troubleshooting.md`](docs/user/troubleshooting.md).
 Host-specific failures: [`OpenCode`](docs/user/opencode.md#troubleshooting) ·
-[`DSH`](docs/user/dsh.md#troubleshooting).
+[`DSH`](docs/user/dsh.md#troubleshooting) · [`Pi`](docs/user/pi.md#troubleshooting).
 
 ## Contributing
 

@@ -13,6 +13,11 @@ than shelling out to real tools.
   core: pre/post-execute guards and lint, instruction injection, pre-terminal
   completion, host commands, goals, and optional reviewer dispatch.
   `src/adapters/dsh/extract.ts` is the pure DSH-envelope extraction boundary.
+- `src/adapters/pi/index.ts` — Pi default extension factory over the same
+  core: `tool_call`/`tool_result` guards and lint, `before_agent_start`
+  constitution sections, `agent_before_settle` completion, native tools
+  and human commands, and optional reviewer subprocess dispatch.
+  `src/adapters/pi/extract.ts` is the pure Pi-envelope extraction boundary.
 - `tui.tsx` — **OpenCode-only** TUI companion (Solid): `/df-status`, `/df-help`,
   `/df-profile`, `/df-verify`, and runtime modals. Resolved through
   `package.json` `exports` from the repo root; one OpenCode `plugins` entry loads
@@ -42,7 +47,7 @@ than shelling out to real tools.
 
 ## Shared lifecycle and adapter wiring
 
-Both adapters drive the same ordered responsibilities:
+All three adapters drive the same ordered responsibilities:
 
 1. Inject the constitution and session duties at the host's model-request or
    pre-step boundary.
@@ -55,8 +60,9 @@ Both adapters drive the same ordered responsibilities:
 
 The adapters translate events and apply verdicts; they do not maintain separate
 config, guard, lint, review, or gate implementations. Current host mechanics are
-documented in the [OpenCode contracts](../user/opencode.md#contracts) and
-[DSH contracts](../user/dsh.md#contracts).
+documented in the [OpenCode contracts](../user/opencode.md#contracts),
+[DSH contracts](../user/dsh.md#contracts), and
+[Pi contracts](../user/pi.md#contracts).
 
 ## Canonical references
 
@@ -70,15 +76,15 @@ This page is an orientation map, not a spec. Authority lives in:
   OpenCode idle-hook cutover and the event-net fallback.
 - [`../plans/25-dsh-adapter.md`](../plans/25-dsh-adapter.md) — DSH adapter
   design and extraction of the harness-agnostic shared core.
-- [`../plans/29-pi-adapter.md`](../plans/29-pi-adapter.md) — active Pi evidence
-  spike and implementation contract; not supported until its acceptance matrix
-  passes.
+- [`../plans/29-pi-adapter.md`](../plans/29-pi-adapter.md) — Pi adapter
+  design and implementation contract, live-proven on Pi 1.7.0; the
+  user manual is [`user/pi.md`](../user/pi.md).
 
 ## Deferred and declined options
 
-- **Additional host adapters.** Pi is the active in-process candidate, with
-  [`plan 29`](../plans/29-pi-adapter.md) ready for an evidence spike; it is not
-  supported until that plan's acceptance matrix passes. Any other in-process
+- **Additional host adapters.** The Pi adapter is implemented and
+  live-proven ([`plan 29`](../plans/29-pi-adapter.md),
+  [`user/pi.md`](../user/pi.md)). Any other in-process
   expansion still needs maintainer adoption or a concrete supported-user request.
   Command-hook hosts route to `anticomputer/dev-framework`; valuable ODF features
   should be ported there rather than duplicated in a second ODF engine. The dated

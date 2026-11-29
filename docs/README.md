@@ -3,8 +3,9 @@
 Three doors, pick yours:
 
 - **Use the plugin** — choose your adapter manual:
-  [`user/opencode.md`](user/opencode.md) or [`user/dsh.md`](user/dsh.md).
-  Both share the same [configuration](user/configuration.md),
+  [`user/opencode.md`](user/opencode.md), [`user/dsh.md`](user/dsh.md),
+  or [`user/pi.md`](user/pi.md).
+  All three share the same [configuration](user/configuration.md),
   [command contracts](user/commands.md),
   [enforcement contract](user/enforcement.md),
   [upgrade/removal lifecycle](user/lifecycle.md), and
@@ -26,7 +27,7 @@ Three doors, pick yours:
 
 - `../README.md` — front door: what it does, installation, quickstart, concept
   map, and an adapter comparison.
-- `user/opencode.md`, `user/dsh.md` — parallel adapter manuals: host setup,
+- `user/opencode.md`, `user/dsh.md`, `user/pi.md` — parallel adapter manuals: host setup,
   registration, enforcement mechanics, limitations, and host-specific
   troubleshooting.
 - `user/configuration.md`, `user/commands.md`, `user/enforcement.md`,

@@ -2,6 +2,52 @@
 
 Use this file to capture anything that comes up during implementation that future sessions need to know.
 
+## Pi live-matrix tripwires (2026-11-29)
+
+- **Live agents roam: scope every live run to the disposable project.**
+  The R1 live agent (task: edit files in `/tmp/odf-pi-live/project`)
+  investigated a red gate by reading the *operator's own repo*
+  (`/home/jerome/opencode-dev-framework/...`) and wrote a fix
+  directly into `src/adapters/pi/index.ts`. ODF guardrails only deny
+  protected paths/dangerous commands — they do not sandbox the model
+  to one directory. Every live prompt must therefore say "work only
+  inside the current project directory" (or run Pi with a tool
+  allowlist that cannot reach outside it). Treat any out-of-tree edit
+  by a live agent as untrusted input: review it line-by-line like any
+  foreign contribution, never commit it blind.
+- **Pi 1.7 has no per-context `exec`.** Verified against the installed
+  `dist/core/extensions/types.d.ts`: `exec(command, args, options)`
+  lives on `ExtensionAPI` (`pi`), while `ExtensionContext` carries no
+  `exec` at all. The adapter's original structural `PiExtensionContext`
+  declared one (never verified against the host), so *every* gate/lint/
+  tool subprocess silently failed with exit 127 while pure-verdict
+  paths (guardrails, settlement text) worked fine — exactly the
+  split the R1 live run showed. Fix: `resolveExec` (ctx → api →
+  core `runCommand` fallback) with ms↔s conversions at each boundary.  Lesson: every field of a hand-written host-structural type must be
+  ticked off against the installed `.d.ts`, not just the events the
+  spike happened to exercise.
+- **`--session-id` / `--session-dir` / `--tools` allowlist verified
+  against `pi --help` on the installed host** (all present with the
+  documented semantics). `--tools` is an allowlist ("comma-separated
+  allowlist of tool names"), which is what the read-only reviewer
+  dispatch relies on.
+- **Pre-flight gates only `edit`/`write`/`patch` — shell appends bypass
+  it on every host.** Live-proven on Pi (a `printf ... >> add.js` via
+  `bash` landed with no pre-flight artifact present), but the check
+  lives in shared core (`preflightBlockReason`, `FILE_TOOLS`), so
+  OpenCode and DSH behave identically. Guardrails, lint, and the gate
+  are unaffected (redirect targets are still guard-checked). Do not
+  "fix" this in the Pi adapter alone — a fix belongs in core with the
+  full suite, and it changes OpenCode/DSH behavior, so it needs its
+  own plan slice.
+- **Warn-mode log wording says "blocked" for allowed writes.**
+  Guard warn verdicts (`protect.ts` reason strings) log `"<tool> on
+  protected path ... is blocked"` even when advisory `warn` allows the write
+  (live-proven: `.env` append landed under `profile: advisory`). Behavior is
+  correct (warn-and-allow); only the wording misleads. Same shared
+  wording on all hosts — a core fix needs its own slice, not a Pi
+  one-off.
+
 ## DSH community docs observations (2026-11-18)
 
 Source: `deepseekdocs.com` (community docs, open source) — skill system
