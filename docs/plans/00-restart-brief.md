@@ -9,12 +9,12 @@ Use this file to get back up to speed in a new session.
 - **GitHub repo:** `github.com/jwitmann/opencode-dev-framework` (push the local repo when ready)
 - **npm package:** `opencode-dev-framework`
 - **License:** MIT
-- **Inspiration:** `anticomputer/dev-framework` (command-hook engine for Copilot CLI, Claude Code, and Codex CLI). This is an independent implementation supporting OpenCode and DSH, with Pi as the active in-process adapter candidate.
+- **Inspiration:** `anticomputer/dev-framework` (command-hook engine for Copilot CLI, Claude Code, and Codex CLI). This is an independent implementation supporting OpenCode, DSH, and Pi.
 
 ## What this project does
 
 It is an AI-agent enforcement framework with one shared core and adapters for
-OpenCode and DSH; the Pi adapter is planned in `29-pi-adapter.md`:
+OpenCode, DSH, and Pi:
 
 - Injects constitution/rules into context (bundled, local override, or explicit `rules`).
 - Guards protected paths and dangerous commands.
@@ -33,23 +33,28 @@ runs — a deletion can break dependents).
 
 ## Key decisions already made
 
-1. One shared core supports OpenCode and DSH; Pi is the active in-process candidate under plan 29. Command-hook hosts route to `anticomputer/dev-framework`.
+1. One shared core supports OpenCode, DSH, and Pi; optional Pi goal-provider integration is deferred under plan 30. Command-hook hosts route to `anticomputer/dev-framework`.
 2. Primary config: `.dev-framework.yml`; legacy `.opencode-dev-framework.yml` remains a read fallback.
 3. Framework-private home: `.dev-framework/`; legacy `.opencode/opencode-dev-framework/` remains a read fallback.
-4. The npm package exposes host adapters through `package.json` exports and host-specific manifests; Pi will use `pi.extensions` if plan 29 succeeds.
+4. The npm package exposes host adapters through `package.json` exports and host-specific manifests; Pi uses `pi.extensions`.
 5. No upstream assumption for `anticomputer/dev-framework`; useful ODF policy/evidence features may be ported there instead of adding command-hook hosts to ODF.
 
 ## Where to start next session
 
-The implementation plan is complete through the existing OpenCode/DSH work;
-`v1.13.2` is on npm. The active next unit is the **Pi adapter evidence spike and
-implementation plan** in [`29-pi-adapter.md`](29-pi-adapter.md):
+The OpenCode/DSH implementation and Pi adapter plan 29 are complete;
+`v1.13.2` is on npm. The deferred optional unit is **Pi verified-goal
+integration** in [`30-pi-goal-integration.md`](30-pi-goal-integration.md):
 
-1. Read that plan first, then `05-implementation-checklist.md` for its current
-   execution state and `08-notes.md` for existing tripwires.
-2. Begin with the baseline matrix and Slice 0. Do not write product code before
-   the spike proves Pi's tool and settlement seams.
-3. `01-master-plan.md`, `03-config-spec.md`, and `02-architecture.md` remain
+1. Read that plan first, then Phase 46 of
+   [`05-implementation-checklist.md`](05-implementation-checklist.md).
+2. Begin with the source/host-contract audit and hermetic scripted-model
+   spike. Do not implement before delegation and settlement composition are
+   proven.
+3. A compatible provider present means `/df-goal` may be registered and used
+   by internal plan workflows; absent means no command and ordinary verify +
+   completion-gate guidance. Keep registration, help/status, constitution,
+   and setup guidance on the same capability result.
+4. `01-master-plan.md`, `03-config-spec.md`, and `02-architecture.md` remain
    historical background; current user behavior lives in `docs/user/`.
 
 ## Mandatory validation before any commit

@@ -79,6 +79,9 @@ This page is an orientation map, not a spec. Authority lives in:
 - [`../plans/29-pi-adapter.md`](../plans/29-pi-adapter.md) — Pi adapter
   design and implementation contract, live-proven on Pi 1.7.0; the
   user manual is [`user/pi.md`](../user/pi.md).
+- [`../plans/30-pi-goal-integration.md`](../plans/30-pi-goal-integration.md) —
+  proposed optional Pi goal-provider integration, including capability-aware
+  command registration and internal delegation guidance; not implemented.
 
 ## Deferred and declined options
 

@@ -5,8 +5,9 @@
 > artifact release, post-edit lint feedback, settlement continuation,
 > budget stand-down, advisory/off, specialist subprocess dispatch).
 > Inline specialist review is the fallback when dispatch is
-> unavailable. There is no `/df-goal`: Pi exposes no native
-> goal/delegation contract.
+> unavailable. `/df-goal` is not currently registered; optional
+> third-party goal-provider integration is only at the
+> [planning stage](../plans/30-pi-goal-integration.md).
 
 ## Agent tools
 
@@ -111,9 +112,10 @@ following covers Pi registration and rendering only.
   when needed — a clean rerun stays silent. Live: `df_init` scaffolded
   10 template files and returned text; `df_update` reported
   `templates current`.
-- **No `/df-goal`.** Pi exposes no native goal/delegation contract, so
-  the adapter registers no goal wrapper and the help text says so
-  explicitly.
+- **No current `/df-goal`.** A future integration will register it only when
+  a compatible third-party goal provider is loaded; absent provider means no
+  command. See [Plan 30](../plans/30-pi-goal-integration.md) for the deferred
+  research and stop/go contract.
 - **Child sessions**: the settlement gate skips Pi child sessions
   (session-id + marker role evidence); children owe no review duty,
   cannot invoke gate tools, and cannot write the parent's review

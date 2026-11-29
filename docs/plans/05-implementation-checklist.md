@@ -1093,6 +1093,22 @@ spike proves tool interception and settlement continuation.
   (11 Should-fix applied); full matrix green on the final tree. Local
   commits only; no push/release without the user.
 
+## Phase 46 — Pi verified-goal integration (PROPOSED, deferred)
+
+The candidate research and stop/go contract live in
+[`30-pi-goal-integration.md`](30-pi-goal-integration.md). Third-party Pi goal
+packages exist, but none is integrated or compatibility-proven. Do not implement
+before the source audit and hermetic continuation spike succeed.
+
+- [ ] 46.0 Source/host-contract audit and provider stop/go decision.
+- [ ] 46.1 Hermetic scripted-model spike for delegation, settlement composition,
+  evidence freshness, and lifecycle behavior.
+- [ ] 46.2 Explicit-model live compatibility matrix in disposable Pi state.
+- [ ] 46.3 Minimal thin-wrapper implementation with fail-before regressions,
+  including provider-aware command registration, help/status, and internal
+  delegation/setup guidance.
+- [ ] 46.4 Optional-install documentation, full verification, and peer review.
+
 ## Notes for the implementer
 
 - Do all tests first; use the stub host.

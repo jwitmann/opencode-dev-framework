@@ -57,6 +57,15 @@ the evidence is a verdict the agent produces, never a summary it writes.
 Rejections are actionable errors naming the exact cause — fix the cause, don't
 route around the wrapper.
 
+## Pi status
+
+Pi does not currently register `df-goal`. Third-party goal providers exist,
+but none is integrated or compatibility-proven. The deferred contract is
+[Plan 30](../plans/30-pi-goal-integration.md): register and use `df-goal`
+only when a compatible provider is loaded, and keep command registration,
+help/status, and internal delegation/setup guidance consistent with that
+capability.
+
 ## Worked run
 
 [Plan under `df-goal`](sessions/verified-goal-run.md): a two-step `PLAN.md`
