@@ -80,6 +80,35 @@ adapter target; enforcement belongs in the underlying host.
 - Any future host must be assessed from its current official documentation and
   real hook envelopes, not from marketplace claims alone.
 
+## ODF features that could transfer to BAS
+
+Port **policy and evidence**, not host plumbing. BAS already has constitution
+injection, profiles, protected paths, per-edit format/lint, completion
+typecheck/tests, block caps, specialists, and minimal file-backed state. TUI
+parity is irrelevant: ordinary CLI and text output are sufficient for every
+candidate below.
+
+| Candidate | Fit and qualification |
+| --------- | --------------------- |
+| Substantive, fresh review artifact with changed-file coverage and aggregated diagnostics | Strongest meaningful addition: makes peer review required evidence rather than optional guidance. Can use Git's changed-file set, BAS's edit-marker timestamp, review artifact, and existing block counter; no in-process `HookState` needed. |
+| Optional pre-flight research gate | Clean fit through the existing pre-tool hook. The artifact itself is the evidence; advisory warns while blocking profiles deny edits until it exists. |
+| Project-specific acceptance checks | Extends the gate beyond typecheck/tests/lint for migration, API, generated-code, or architecture contracts. BAS's flat dotted config keys can express named checks without changing engine class. |
+| Report-only `df verify` | Reuses the gate verdict before the Stop boundary without mutating retry state or requesting continuation. Provides the useful part of ODF's verify tool through an ordinary shell command. |
+| Generated session-duty roster | Extends BAS's existing session-start banner with exact configured checks, review/pre-flight duties, docs-only scope, unchanged-tree behavior, and block budget. |
+
+No-progress stand-down, mid-session weakening detection, dangerous-shell policy,
+and agent-led initialization are possible follow-ups, not default candidates.
+They add state or policy tradeoffs and need a concrete observed use case.
+
+Do not port OpenCode's idle/synthetic/event/permission hooks, DSH's Cordis,
+steer, approval, subagent, or preset wiring, in-memory `HookState`, custom
+in-process tools, or a universal native-goal wrapper. BAS's existing host
+feedback channels already provide their equivalents. Template-drift mirrors are
+also unnecessary where BAS does not copy framework scaffolding into projects.
+
+These are research candidates, not commitments. A concrete use case should choose
+a feature first; no port is currently scheduled.
+
 ## Spike required before any future commitment
 
 A host moving from "possible" to "supported" needs, at minimum:
