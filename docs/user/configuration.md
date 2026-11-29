@@ -2,14 +2,14 @@
 
 Create `.dev-framework.yml` in your project root. Two paths:
 
-- **Conversational (default):** run `/df-init` in the project. It scaffolds
+- **Conversational (default):** run `df-init` in the project. It scaffolds
   the templates, writes a detected config, trial-runs it, and hands the
   wizard brief to the agent — which reads your Makefile, CI, and
   CONTRIBUTING, maps the real verification commands (wrappers like
   `make check`, never reconstructed bare tools), asks at most 3 genuinely
   user-only questions, and ends at a config + `hardening.md` diff for your
   review. Never merge unreviewed.
-- **Scripted:** `df init` from a shell (see the [Quickstart](../README.md#quickstart))
+- **Scripted:** `df init` from a shell (see the [Quickstart](../../README.md#quickstart))
   auto-detects your language and writes a matching config — then adjust
   it. `init` also trial-runs the detected test/typecheck once and
   reports PASS/FAIL per command, so guesses arrive verified or flagged.
@@ -18,7 +18,7 @@ Create `.dev-framework.yml` in your project root. Two paths:
 
 Trust model for the agentic path: the agent proposes, the shared
 enforceability bar checks the draft (blocking profile plus at least one
-real check — the same bar `/df-goal` applies, so no vacuous config can
+real check — the same bar `df-goal` applies, so no vacuous config can
 pass), and you review the diff and commit. No party trusted alone.
 
 What follows is the full commented reference. The authoritative schema
@@ -53,7 +53,7 @@ gate:
 
   # Optional: glob patterns the gate treats as unchanged (scratch notes,
   # generated output). Ignored files skip gate steps, review duty, and the
-  # pass-cache fingerprint. Session additions via /df-ignore filter
+  # pass-cache fingerprint. Session additions via df-ignore filter
   # identically; flat-key equivalent: gate_ignore: "scratch/**".
   # ignore:
   #   - scratch/**

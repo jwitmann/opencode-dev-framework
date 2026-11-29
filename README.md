@@ -16,7 +16,7 @@ the same config, profiles, rules, and gates on both.
 Inspired by
 [anticomputer/dev-framework](https://github.com/anticomputer/dev-framework),
 which supports Copilot CLI, Claude Code, and Codex CLI; this is an independent
-implementation. DSH guide: [`docs/user/dsh.md`](docs/user/dsh.md).
+implementation.
 
 ## Principles
 
@@ -48,6 +48,8 @@ Or declare it in `opencode.json`:
   "plugins": ["opencode-dev-framework"]
 }
 ```
+
+Full OpenCode reference: [`docs/user/opencode.md`](docs/user/opencode.md).
 
 **On DSH:**
 
@@ -138,9 +140,9 @@ gate contract (typecheck, tests, acceptance, review artifact,
 `max_blocks` budgeting).
 
 Identical on both: pre-execute deny hardness, pre-flight ordering and
-semantics, block budgeting, `protect_off` scope, and all eight
-`df-*`/`dev_framework_*` command and tool names. Details:
-[`docs/user/enforcement.md`](docs/user/enforcement.md) (OpenCode),
+semantics, block budgeting, `protect_off` scope, and the same command and
+agent-tool contracts. Details:
+[`docs/user/opencode.md`](docs/user/opencode.md) (OpenCode),
 [`docs/user/dsh.md`](docs/user/dsh.md) (DSH).
 
 ## What it does
@@ -194,58 +196,18 @@ starters: [`examples/go-service/`](examples/go-service/).
 
 Every session runs the same loop — constitution, guardrails, lint, gate —
 whether or not it starts under `/df-goal`. A goal just wraps that loop in
-native verification. The diagram below shows the OpenCode wiring (idle
-synthetic continuation); on DSH the same verdict bites earlier — the
-pre-terminal completion block, same-turn lint `block`s, and dispatched
-reviewers above all run inside the turn instead of round-tripping through it:
+native verification. The diagram below shows the blocking OpenCode path
+(`standard`/`strict`, idle synthetic continuation); on DSH the same verdict
+bites earlier — the pre-terminal completion block, same-turn lint `block`s, and
+dispatched reviewers above all run inside the turn instead of round-tripping
+through it:
 
 ![Enforcement flow: implement, guardrails, lint, gate, wrapped by verified goals](https://raw.githubusercontent.com/jwitmann/opencode-dev-framework/HEAD/docs/assets/flow.svg)
 
-Text version of the same diagram (identical content, for text-mode readers):
-
-```text
-                        user prompt
-                  (plain or /df-goal plan)
-                                |
-                                v
-                       agent implements
-                                |
-                                v
-                       tool.execute.before
-                        /                \
-                     allow                deny: protected / dangerous / pre-flight
-                       |                                |
-                       v                                v
-                   edit lands                 BLOCKED before landing
-                       |
-                       v
-           per-edit lint + change tracker
-                /                         \
-               v                           v
-agent runs dev_framework_verify        session idle
-               |                               |
-               v                               v
-            verdict               completion gate (same full contract)
-             /    \                     |             |               |                    |
-          PASS    FAIL                 PASS    within max_blocks   past max_blocks   identical x3, no new edits
-            |       |                   |             |               |                    |
-            v       v                   v             v               v                    v
-      gate green   loops back         done     synthetic          STAND DOWN (honest unmet report)
-      (in a goal:  to agent                        continuation
-       evidence     implements                            |
-       into /goal)                                        v
-                                                 loops back to agent implements
-
-wrappers (dotted lines in the diagram version):
-  /df-goal plan (optional) ── delegates once, appends contract ──> native /goal (owns objective + review)
-  native /goal ── wraps the loop, drives turns ──> agent implements
-```
-
-Flow source lives in [`docs/user/enforcement.md`](docs/user/enforcement.md#flow)
+Flow source lives in [`docs/user/opencode.md`](docs/user/opencode.md#flow)
 as mermaid; `docs/assets/flow.svg` is rendered from it
 (`npx @mermaid-js/mermaid-cli -i <mermaid> -o docs/assets/flow.svg`) and
-embedded above by absolute URL so it renders on npm too — update all three
-together.
+embedded above by absolute URL so it renders on npm too — update both together.
 
 ## Profiles
 
@@ -256,8 +218,9 @@ together.
 | `standard` | deny       | error         | yes          | deny edits | blocks completion | The default when a config file exists. |
 | `strict`   | deny       | error         | yes          | deny edits | blocks completion | Also lints changed files in the gate. |
 
-How each layer is enforced, and what it honestly cannot do:
-[`docs/user/enforcement.md`](docs/user/enforcement.md).
+Shared enforcement semantics: [`docs/user/enforcement.md`](docs/user/enforcement.md).
+Host mechanics: [`OpenCode`](docs/user/opencode.md#contracts) ·
+[`DSH`](docs/user/dsh.md#contracts).
 
 ## Commands
 
@@ -322,13 +285,14 @@ of modals. Full reference:
   services disable only their enhancement; `df-status` reports the seams.
   `df install-dsh` handles the profile-dependent preset wiring.
 
-Full story: [`docs/user/enforcement.md`](docs/user/enforcement.md)
+Full story: [`docs/user/opencode.md`](docs/user/opencode.md)
 (OpenCode), [`docs/user/dsh.md`](docs/user/dsh.md) (DSH).
 
 ## Troubleshooting
 
-Duplicate plugin IDs, stale npm cache, TUI not loading, version matrix:
-[`docs/user/troubleshooting.md`](docs/user/troubleshooting.md).
+Shared gate and review diagnostics: [`docs/user/troubleshooting.md`](docs/user/troubleshooting.md).
+Host-specific failures: [`OpenCode`](docs/user/opencode.md#troubleshooting) ·
+[`DSH`](docs/user/dsh.md#troubleshooting).
 
 ## Contributing
 

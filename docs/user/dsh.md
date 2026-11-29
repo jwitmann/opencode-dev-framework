@@ -3,10 +3,10 @@
 > Status: implemented (73 adapter tests, full suite green);
 > enforcement live-proven on stock `headless` (guard-deny, lint
 > `block`, pre-terminal completion block) and on `dsh-tui` (warn→ask, human
-> `/df-goal`, review-block dispatch). Instruction pillar
-> (`agent/pre-step` constitution prepend), all eight `df-*`
-> commands (host-native, text-returning), and all six
-> `dev_framework_*` agent tools are wired and live-proven; review
+> `df-goal`, review-block dispatch). Instruction pillar
+> (`agent/pre-step` constitution prepend), all nine `df-*`
+> commands (host-native, text-returning), and the `dev_framework_*`
+> agent tools are wired and live-proven; review
 > children dispatch with the read-only `odf-reviewer` preset where
 > the registry exists (TUI-proven), preset-less with prompt-level
 > restriction + guards elsewhere. Children may neither touch
@@ -15,20 +15,16 @@
 
 ## Agent tools
 
-The same six `dev_framework_*` agent tools, callable by the model
-mid-turn: `dev_framework_verify`
-(mid-session gate check, reports only), `dev_framework_set_profile`
-(applies immediately), `dev_framework_status` (live state),
-`dev_framework_init` (scaffold + report), `dev_framework_update`
-(drift brief, mirror included — present each file before editing),
-`dev_framework_runtime` (read-only snapshot). The definitions are plain
-objects in the host's compiled tool shape — no host-internal import,
-no new dependency.
+The agent-facing `dev_framework_*` tools and their shared behavior are listed in
+the [command reference](commands.md#agent-tools). On DSH their definitions are
+plain objects in the host's compiled tool shape — no host-internal import and no
+new dependency.
 
-Same core (`src/core/`), different wiring: the DSH adapter registers
-the ODF gates on a DeepSeek Harness Cordis context.
-Project config is the same `.dev-framework.yml` (legacy
-`.opencode-dev-framework.yml` still read) in the project directory.
+Same core (`src/core/`), different wiring: the DSH adapter registers the shared
+ODF gates on a DeepSeek Harness Cordis context. Project configuration is the
+same `.dev-framework.yml` (legacy `.opencode-dev-framework.yml` still read) in
+the project directory. See the shared [configuration](configuration.md) and
+[enforcement contract](enforcement.md).
 
 ## Mount
 
@@ -106,17 +102,15 @@ nothing; it never throws at mount.
 | Kill switch | profile `off` skips everything; `protect_off` stands down guardrails only | Pre-flight, lint, and the gate still fire under `protect_off`. |
 | Specialist dispatch | `subagents.startActivation` at review-blocks + completion-notice fold | On review-blocks (green tree, review missing/stale) the adapter spawns one child per reviewer kind (`odf-pattern-guardian-N`, `odf-style-enforcer-N`, `odf-code-reviewer-N`) via the `spawn` provider with delivery-to-parent; their closing messages fold into the next steer exactly once. Gate-blocks (red tree) dispatch nothing — reviewing broken code wastes runs. No seam, advisory/off, or child session → inline steer, unchanged. Live 2026-11-17 (headless): all three dispatched, notices folded, a real CommonJS-in-ESM finding fixed, gate PASS. |
 
-## Differences from the OpenCode adapter
-
-Stronger where the host allows more: pre-terminal completion blocking
-with same-turn recovery, model-facing post-execute `block`, structured denial
-identity, abort-aware steering, redirect-target guard coverage,
-adapter-dispatched reviewer children on review-blocks.
-Identical where the hosts agree: pre-execute deny hardness,
-warn→allow-with-log, pre-flight ordering and semantics, block
-budgeting, `protect_off` scope.
+The adapter comparison lives in the shared
+[README harness matrix](../../README.md#harness-differences); the common
+profile, budget, review, and weakening semantics are in
+[Enforcement](enforcement.md).
 
 ## Instruction and commands
+
+Command semantics are shared in the [command reference](commands.md). The
+following covers DSH registration, host services, and rendering only.
 
 - **Constitution**: `agent/pre-step` prepends the constitution, the
   duty roster, and any startup drift mention once per session, so the
@@ -170,6 +164,50 @@ budgeting, `protect_off` scope.
   never need OpenCode's home directory.
 
 ## Troubleshooting
+
+For changed files, scratch files, review artifacts, profiles, and logs, use the
+shared [troubleshooting guide](troubleshooting.md).
+
+### `odf-gates` pending (`waiting for service`) after a host upgrade
+
+The `odf-gates` entry must only inject services the profile provides — injecting
+a missing service pends the entire plugin at boot (one stderr line, then
+silence). `df install-dsh` handles this per profile.
+
+The CLI and the TUI bundle ship separately and the TUI can lag by one rc: on
+`dsh 0.2.2-rc.4`, bundle `dsh-tui@0.20.1` declares requirements only up to rc.3,
+so the host skips it as incompatible. Every service that bundle provided
+(`agentPresets` among them) vanishes — and since `df install-dsh` wrote
+`agentPresets` into your profile's inject block back when the registry existed,
+the missing service now pends the whole entry (`1 entry did not activate`).
+Gates are down, not degraded: a pended entry never runs `apply()`.
+
+Pick one:
+
+1. Full fidelity (recommended while the lag lasts): downgrade the CLI to the rc
+   the TUI bundle supports:
+
+   ```bash
+   npm i -g @deepseek-ai/dsh@0.2.2-rc.3
+   ```
+
+2. Degraded on the new CLI: rerun the installer so it re-detects seams and drops
+   the missing one:
+
+   ```bash
+   df install-dsh --profile <name>
+   ```
+
+   Gates load without the read-only reviewer preset (prompt-restricted reviewers
+   instead) until the TUI bundle catches up; rerun again after it does.
+
+Do not take the `allow-version` exemption the error suggests — upstream warns it
+may crash or lose data, and a degraded-but-honest gate beats a forced
+composition. Expect this whenever the TUI bundle's requirements exclude your
+CLI: the symptom is the same line (`pending (waiting for service: …)`), and the
+fix is downgrade-or-redetect.
+
+### General adapter checks
 
 - Gates silent: check the host log for `[odf]` lines — a config load
   failure disables everything by design. Run with a valid

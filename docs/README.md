@@ -2,13 +2,13 @@
 
 Three doors, pick yours:
 
-- **Use the plugin** — install it in your project, configure it, run
-  sessions under it. Start with the [Quickstart](../README.md#quickstart),
-  then [`user/configuration.md`](user/configuration.md),
-  [`user/commands.md`](user/commands.md),
-  [`user/enforcement.md`](user/enforcement.md), and
-  [`user/troubleshooting.md`](user/troubleshooting.md) as needed. DSH
-  users start with [`user/dsh.md`](user/dsh.md) instead.
+- **Use the plugin** — choose your adapter manual:
+  [`user/opencode.md`](user/opencode.md) or [`user/dsh.md`](user/dsh.md).
+  Both share the same [configuration](user/configuration.md),
+  [command contracts](user/commands.md),
+  [enforcement contract](user/enforcement.md), and
+  [gate troubleshooting](user/troubleshooting.md). Start with the adapter's
+  installation section in the [README](../README.md#install), then its manual.
 - **Hack on the plugin** — build it, understand the architecture, run the
   suite, cut a release. Start with
   [`dev/contributing.md`](dev/contributing.md), then
@@ -22,8 +22,16 @@ Three doors, pick yours:
 
 ## Map
 
-- `../README.md` — front door: what it does, quickstart, concept map.
-- `user/` — end-user docs (config, commands, enforcement, troubleshooting).
+- `../README.md` — front door: what it does, installation, quickstart, concept
+  map, and an adapter comparison.
+- `user/opencode.md`, `user/dsh.md` — parallel adapter manuals: host setup,
+  registration, enforcement mechanics, limitations, and host-specific
+  troubleshooting.
+- `user/configuration.md`, `user/commands.md`, `user/enforcement.md`,
+  `user/troubleshooting.md` — shared user contracts; adapter-specific behavior
+  belongs in the manuals above.
+- `user/hardening.md`, `user/verified-goals.md` — focused shared workflows and
+  worked examples.
 - `dev/` — contributor docs (architecture overview, contributing, releasing).
 - `plans/` — process history. Frozen except for new dated entries; the
   authoritative references inside it are

@@ -1,95 +1,112 @@
-# Slash commands
+# Commands
 
-Five slash commands are **TUI commands** registered by the bundled `./tui`
-companion module. They open instantly and **never** feed text back to the LLM:
+Nine command names expose the same behavioral contracts on both adapters:
+`df-status`, `df-runtime`, `df-help`, `df-profile`, `df-verify`, `df-init`,
+`df-update`, `df-ignore`, and `df-goal`.
 
-- `/df-status` — shows the current profile, guardrails, completion gate, and
-  configured commands in a modal dialog.
-- `/df-runtime` — shows the plugin version and live hook/gate runtime state
-  (which idle-hook method the core accepted, dispatch history) in a modal
-  dialog, plus the template drift state (up to date, drifted, or not
-  installed). Read from a snapshot the server writes per project; reports
-  "not reported yet" before the first session instead of guessing.
-- `/df-help` — lists the available dev-framework commands in a modal dialog.
-- `/df-profile` — opens a profile picker (off / advisory / standard / strict) in
-  a modal dialog; selecting one switches the active profile immediately (written
-  to the config file). With an argument (`/df-profile standard`) it switches
-  directly with a toast instead of the picker.
-- `/df-verify` — runs the configured verification suite (the completion gate)
-  manually and shows a pass/fail summary in a modal dialog.
+This page describes command names without host-specific invocation or rendering.
+Those details, along with registration and host-only setup behavior, live in the
+[OpenCode](opencode.md) and [DSH](dsh.md) manuals.
 
-`/df-init` is a **server-side command** (registered by the server plugin, not
-the TUI): per-project setup in one step. It scaffolds the bundled agents,
-skills, and default config, trial-runs the detected commands, and hands the
-wizard brief back to the agent with standing instructions — resolve what it
-can, ask at most 3 genuinely user-only questions, draft config + `hardening.md`,
-and end at a review diff. Safe to re-run: on an already-configured project it
-reports status instead of touching anything. No terminal, no flags.
+## Status and control
 
-`df init` from a shell is the scripted equivalent (CI, dotfiles,
-non-interactive runs): same scaffold, detect, and trial-run, with
-`--overwrite-existing` / `--skip-existing` for conflicts. A clean re-run
-stays silent server-side (log line only, no agent turn) — same
-prompt-or-nothing constraint as `/df-update` below. The `dev_framework_*`
-custom *tools* remain available for in-agent use (e.g. when the model wants to
-change the profile itself); `dev_framework_init` accepts `wizard: true` to
-append the same brief to its result when the scaffold changed anything (a
-status note when already configured) for the session agent.
+- `df-status` — current profile, guardrails, completion gate, configured
+  commands, and adapter runtime state.
+- `df-runtime` — plugin version, live hook/gate runtime state, dispatch history,
+  and template drift. It reads the reported runtime snapshot rather than
+  guessing before the first session.
+- `df-help` — available dev-framework commands.
+- `df-profile <off|advisory|standard|strict>` — switch the active profile
+  immediately and write it to the project config. Invalid names are rejected.
+- `df-verify` — run the full completion gate on demand and report PASS/FAIL.
+  This is side-effect-free with respect to retry state: it never admits a
+  continuation or changes the block count.
 
-`/df-update` is the same shape (server-side command, deterministic check in
-code, handoff back via `session.prompt`): it diffs the installed templates
-against the shipped set and hands the drift to the agent — refresh differing
-files, add missing ones (absence usually means a partial install), each with
-user approval. Detection only, never writes; the user config is not in the
-template set, so it cannot be touched. On a tree with nothing installed it
-says to run `/df-init` instead. Stays silent (log line only, no agent turn)
-when everything already matches — the server command API has no
-result channel, so a "nothing to do" turn would be pure waste. At session
-startup the plugin mentions drift (if any) with a one-line
-`dev_framework_update` pointer — current and empty trees stay silent.
+The corresponding `dev_framework_verify` agent tool is the explicit final-tree
+check used by agents and verified goals.
 
-`/df-ignore` is the same shape (server-side command plus the
-`dev_framework_ignore` custom tool for in-agent use): it manages the
-completion-gate ignore hotlist. Bare patterns (`/df-ignore scratch/**
-*.local`) skip matching files for this session only — the gate treats them
-as unchanged (no steps, no review duty, no fingerprint). Flags: `-s` stores
-to `gate.ignore` in the config file (permanent, shape-aware: flat files grow
-the `gate_ignore:` line, native files the `gate: ignore:` sequence),
-`-l` lists session plus stored patterns, `-r` drops session patterns
-(stored config is never modified by removals — un-storing needs a config
-edit). Session-scoped by default; permanence is always explicit.
+## Project setup and drift
 
-`/df-goal <objective>` is a **server-side command** instead (registered by the
-server plugin, not the TUI): it starts a **verified** native goal. The plugin
-appends a short verification contract to your objective verbatim and delegates
-exactly once to native `/goal`, which keeps owning state, review,
-pause/resume/clear, and continuations. Requires all three: native `/goal` on
-the core, a blocking profile (`standard`/`strict`, i.e.
-`gate.block_on_failure: true`), and at least one configured completion check
-(typecheck/test command, changed-file lint, `gate.acceptance`, or
-`gate.require_review`). Otherwise it fails with an actionable error instead of
-starting an unverified goal — use native `/goal` directly for purely semantic
-objectives. The objective plus addendum must fit native `/goal`'s 4,000-character
-limit; overflow is rejected, never truncated.
+`df-init` performs per-project setup: scaffold the bundled agents, skills, and
+default config; detect and trial-run project commands; then hand the wizard
+brief to the agent. The agent resolves what it can, asks at most three genuinely
+user-only questions, drafts config plus `hardening.md`, and ends at a review
+diff. Safe to rerun: an already-configured project receives status rather than
+an unrequested rewrite.
 
-The agent must run `dev_framework_verify` after its final changes; the native
-reviewer weighs that tool result as evidence and the framework idle gate stays
-an independent backstop. This is layered verification, not a hard lock:
-native `/goal` can still mark complete while the gate fails (or keep going
-after it passes), both tenants can admit a continuation at one idle boundary,
-and the framework stands down after `gate.max_blocks` at the latest (earlier
-on zero progress).
+`df init` from a shell is the scripted equivalent for CI, dotfiles, and
+non-interactive runs. It uses the same scaffold, detection, and trial-run, with
+`--overwrite-existing` / `--skip-existing` for conflicts. Adapter-specific
+scaffolding is documented in the relevant adapter manual.
 
-**Run plans under `/df-goal`.** When a task starts from a written plan, make
-the objective the plan inline (short plans) or `Implement the plan in <path>`
-(long plans). Native completion then requires the gate's PASS on the final
-tree — a stronger enforcement than a bare turn, where only your summary stands
-between the plan and "done".
+`df-update` detects installed-template drift: refresh differing files and add
+missing ones, each with user approval. Detection never writes; user config is
+not part of the template set and cannot be touched by the update. On a tree with
+nothing installed, run `df-init` instead. Startup mentions available drift once;
+current and empty trees stay silent.
 
-## On DSH
+The `dev_framework_init` agent tool accepts `wizard: true` to append the setup
+brief when scaffolding changed anything. `dev_framework_update` returns the
+drift brief for agent-led review.
 
-The same nine names exist as host commands returning text instead of
-modals (`df-status`, `df-runtime`, `df-help`, `df-profile`,
-`df-verify`, `df-init`, `df-update`, `df-goal`, `df-ignore`). Behavior contracts
-are identical; only the rendering differs. Details:
-[`dsh.md`](dsh.md).
+## Ignore scratch files
+
+`df-ignore` manages the completion-gate ignore hotlist. Bare patterns such as
+`df-ignore scratch/** *.local` skip matching files for this session only — the
+gate treats them as unchanged, with no steps, review duty, or pass-cache
+fingerprint.
+
+- `-s` stores patterns in `gate.ignore` for permanent exclusion. The writer is
+  shape-aware: flat config grows the `gate_ignore:` line; native config grows
+  the `gate: ignore:` sequence.
+- `-l` lists session and stored patterns.
+- `-r` removes session patterns. Stored config is never modified by removals;
+  un-storing requires an explicit config edit.
+
+Session scope is the default; permanence is always explicit. The same operation
+is available through `dev_framework_ignore`.
+
+## Verified goals
+
+`df-goal <objective>` starts a verified native goal. The plugin appends a short
+verification contract to the objective verbatim and delegates exactly once to
+the host's native goal system, which continues to own state, review,
+pause/resume/clear, and continuations.
+
+The wrapper requires all three:
+
+1. A host-native goal capability. Otherwise it reports a capability error
+   rather than silently starting an unverified substitute.
+2. A blocking profile (`standard`/`strict`, i.e.
+   `gate.block_on_failure: true`). Advisory never gains a blocking side channel
+   through the wrapper.
+3. At least one real completion check: typecheck/test command, changed-file
+   lint, a non-empty `gate.acceptance` list, or `gate.require_review`.
+
+The agent must run `dev_framework_verify` after its final changes. The native
+reviewer weighs that tool result as evidence and the completion gate remains an
+independent backstop. This is layered verification, not a hard lock: native goal
+completion and gate completion remain distinct, and framework enforcement stays
+bounded by `gate.max_blocks` (earlier on zero progress).
+
+When a task starts from a written plan, make the objective the plan inline for a
+short plan or `Implement the plan in <path>` for a long one. Native completion
+then has the gate's PASS on the final tree as evidence rather than relying only
+on the agent's summary. See [Verified goals](verified-goals.md) for the detailed
+contract and a worked example. Host invocation and rendering are documented in
+the adapter manuals.
+
+## Agent tools
+
+The agent-facing `dev_framework_*` tools expose the operations needed mid-turn:
+
+- `dev_framework_status` and `dev_framework_runtime` — live state and runtime
+  inspection.
+- `dev_framework_set_profile` — immediate profile changes.
+- `dev_framework_verify` — report-only final-tree verification.
+- `dev_framework_init` and `dev_framework_update` — project scaffolding and
+  template-drift handoff.
+- `dev_framework_ignore` — session or stored gate-ignore management.
+
+These are agent tools, not TUI or host commands. Child sessions cannot invoke
+gate tools; they report evidence to the parent, which owns the completion duty.

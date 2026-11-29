@@ -50,8 +50,8 @@ Cover these five sections, in your project's terms:
 4. **Scope discipline.** Implement the written plan verbatim; park unrelated
    findings in one line each under a dated heading; report them or state
    none were parked. Commit locally, never push.
-5. **Execute plans under `/df-goal`.** Route written plans through
-   `/df-goal` (plan inline when short, `Implement the plan in <path>` when
+5. **Execute plans under `df-goal`.** Route written plans through
+   `df-goal` (plan inline when short, `Implement the plan in <path>` when
    long) so native completion requires the gate's PASS — and treat a
    `dev_framework_verify` FAIL as a verdict, never advice.
 
