@@ -1057,7 +1057,7 @@ spike proves tool interception and settlement continuation.
   DONE 2026-11-29: `tool_result` handler (track-before-error,
   format-then-lint under shared limiter with inflight guard, model-fault
   same-turn error, infra accept-with-tracking, field-preserving patches)
-  and `lintBlockLines`; 16 new tests green (fail-before proven by
+  and `lintBlockLines`; 14 new tests green (fail-before proven by
   neutering and by stash: blocking behaviors fail without the handler),
   full matrix green (752 tests), peer review clean — no blocking issues.
 - [ ] 45.4 `agent_before_settle` completion gate and honest Pi runtime/status.
