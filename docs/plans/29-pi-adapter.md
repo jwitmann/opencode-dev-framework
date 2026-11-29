@@ -568,6 +568,11 @@ release. Preflight YAML breakage mid-matrix also demonstrated the
 documented fail-open: loud `loadConfig` error, no enforcement, no
 throw.
 
+Verification contract: `dev_framework_verify` run on the final
+committed tree returned `DEV_FRAMEWORK_VERDICT: PASS` (no changed
+files, gate skipped by rule). Tool-result evidence, not a substitute
+matrix — the full matrix above stands as the behavioral proof.
+
 ## 16. Completion checklist and handoff
 
 - [x] Slice 0 evidence spike and stop/continue decision recorded.
