@@ -1034,9 +1034,18 @@ The detailed, self-contained execution contract is
 works; no Pi product code exists. Do not implement before the Slice-0 evidence
 spike proves tool interception and settlement continuation.
 
-- [ ] 45.0 Baseline matrix + disposable Pi evidence spike; record stop/continue
-  decision and sanitized envelopes.
-- [ ] 45.1 Adapter lifecycle, constitution, duties, and state reset tests.
+- [x] 45.0 Baseline matrix + disposable Pi evidence spike; record stop/continue
+  decision and sanitized envelopes. DONE 2026-11-29: baseline green
+  (check, lint:md, typecheck, 705 tests, build); Pi 1.7.0,
+  `kimi-coding/kimi-for-coding`; all seven spike seams live-proven in
+  `/tmp/opencode/odf-pi-spike/` (never committed) with user-approved
+  model runs; CONTINUE recorded in `29-pi-adapter.md`.
+- [x] 45.1 Adapter lifecycle, constitution, duties, and state reset tests.
+  DONE 2026-11-29: `src/adapters/pi/index.ts` (default extension
+  factory, session_start/shutdown, before_agent_start section injection)
+  and `extract.ts` (`sessionIdOf`, `buildPiSections`); 11 tests green
+  (fail-before proven), full matrix green; peer-review pass + commit
+  pending reviewer findings.
 - [ ] 45.2 Pre-flight and protected-path/dangerous-command guardrails.
 - [ ] 45.3 Changed-file tracking and post-edit format/lint with result preservation.
 - [ ] 45.4 `agent_before_settle` completion gate and honest Pi runtime/status.

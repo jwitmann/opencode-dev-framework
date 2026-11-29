@@ -555,3 +555,62 @@ Recommended prompt for the fresh session on an existing ODF host:
 
 Begin with the baseline matrix and Slice 0 only. Do not start product
 implementation until the spike's exit criteria are met.
+
+## Slice 0 receipt (2026-11-29, all seven seams proven)
+
+Baseline matrix before the first probe edit: `npm run check` clean,
+`npm run lint:md` 0 issues, `npm run typecheck` clean, `npm run test`
+35 files / 705 passed, `npm run build` clean with `dist/` produced.
+
+Host: Pi 1.7.0. `pi --list-models` exposes `kimi-coding/kimi-for-coding`
+(plus `k3`, `k3.1-pro`, others).
+
+Probe: `/tmp/opencode/odf-pi-spike/probe/probe.ts` (sanitized JSON-lines
+observer: event name, tool name, argument KEYS only, cwd, session id,
+outcome; sentinel-path block only). Never committed to the repo.
+`sendMessage(..., { deliverAs: "nextTurn" })` confirmed present in the
+installed `types.d.ts` as the designed init/update handoff path (to be
+live-proven in slice 5).
+
+Stop/continue: CONTINUE — all seven seams proven (2026-11-29, model
+`kimi-coding/kimi-for-coding`, disposable agent/session dirs and project;
+no user settings, sessions, credentials, or projects touched):
+
+1. Extension loads from the compiled JS entry (`tsc`-emitted `probe.js`
+   via `-e`) and from the documented dev path (`-e ./probe.ts`, jiti).
+   Factory runs clean on bare startup; trivial tool (`odf_spike_echo`)
+   and command (`/odf-spike-status`) register without error.
+2. `before_agent_start` exposes `systemPromptOptions` with a mutable
+   `sections` object (`customPrompt`, `forceSystemPrompt`,
+   `selectedTools`, `hiddenTools`, `toolSnippets`, `toolGuidelines`,
+   `promptGuidelines`, `appendSystemPrompt`, `sections`, `cwd`,
+   `contextFiles`, `skills`). Live write-path proven: setting
+   `sections["odf-spike"]` made the model begin its reply `PINEAPPLE`.
+3. Real `tool_call` envelopes: `write` `{path, content}`, `edit`
+   `{path, edits}`, `bash` `{command[, timeout]}`, `read` `{path}`.
+   Denial honored: sentinel `ODF_PI_SPIKE_DENY.txt` write returned
+   `block: true`, produced no `tool_result`, left no file, and the run
+   continued to `done`.
+4. Real `tool_result` envelopes carry `content` blocks,
+   `structuredContent`, `details`, `isError`, `usage` (edit result had
+   `details`; bash result had `structuredContent`); chained-patch
+   preservation is documented host behavior the adapter will rely on.
+5. `agent_before_settle` bounded continuation proven: first settle with
+   `continue: true` + one `custom_message` entry drove exactly one more
+   provider request, the second settle passed, then `agent_settled`
+   (`aborted: false`). Abort: SIGINT to a mid-tool `pi -p` run kills the
+   process with no settle handlers firing and no continuation — consistent
+   with the skip-on-abort rule the adapter will enforce by outcome.
+6. `/odf-spike-status` ran with no model turn at all (no
+   `before_agent_start`, no settle): `ctx.ui.notify` is the UI-mode
+   channel, `console.log` from the handler is the working print-mode
+   text path. `sendMessage(..., { deliverAs: "nextTurn" })` confirmed in
+   the installed `types.d.ts` as the init/update handoff path (to be
+   live-proven in slice 5).
+7. Package loading works in a disposable home: local package with a
+   `pi.extensions` manifest installs via `pi install`, shows in
+   `pi list`, and its factory loads on plain startup without `-e`.
+
+Sanitized observations (event/tool/keys/cwd/session only) live in the
+scratch dir `/tmp/opencode/odf-pi-spike/` (never committed). Product
+implementation may begin at slice 1.

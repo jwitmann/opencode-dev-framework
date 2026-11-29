@@ -1,0 +1,407 @@
+/**
+ * Pi adapter (plan 29 slice 1: lifecycle, constitution, duties).
+ *
+ * One logic, three wirings: every verdict, reason string, and gate
+ * evaluation comes from core. This module is only wiring: Pi event
+ * registration, `ctx.exec` transport, and structured-prompt section
+ * injection. It must not import OpenCode or DSH adapter code.
+ *
+ * Seams touched: events (`session_start`, `session_shutdown`,
+ * `before_agent_start`).
+ *
+ * Directory: `ctx.cwd` of the starting session. An empty `cwd` stays
+ * dormant (fail closed): enforcing under an unknown project directory
+ * is worse than standing down. The resolved directory is the config
+ * source and the `cwd` for every subprocess.
+ *
+ * State is memory-only: Pi exposes no storage seam, so per-session
+ * scopes live in a map pruned on `session_shutdown` and block /
+ * no-progress stores reset on directory rebuild (documented reset,
+ * matching the plan's temporary-memory acceptance).
+ *
+ * Logging: Pi exposes no extension logger, so the adapter writes
+ * structured `[odf]` lines to stderr (never stdout, so print-mode
+ * results stay clean) and additionally surfaces warn/error through
+ * `ctx.ui.notify` when a UI exists.
+ */
+
+import { createBlockStore, createStuckSnapshotStore } from "../../core/block-store.js";
+import { loadConfig } from "../../core/config.js";
+import { createChangedFileTracker } from "../../core/gate.js";
+import { createPassCache } from "../../core/harness.js";
+import { createLintLimiter } from "../../core/lint.js";
+import { renderDutyRoster } from "../../core/roster.js";
+import { loadConstitution } from "../../core/rules.js";
+import {
+  type HookState,
+  reloadConfigIfChanged,
+  safeLog,
+  setActiveState,
+  setFallbackLog,
+} from "../../core/run-hooks.js";
+import type { ResolvedConfig } from "../../core/types.js";
+import { checkTemplateUpdates, driftMentionLine } from "../../core/update.js";
+import { snapshotEnforceable } from "../../core/weakening.js";
+import { buildPiSections, sessionIdOf } from "./extract.js";
+
+// ---------------------------------------------------------------------------
+// Minimal structural Pi types (no Pi host imports — the adapter stays
+// dependency-free; shapes verified against the installed Pi 1.7.0
+// `dist/core/extensions/types.d.ts` during the slice-0 spike).
+// ---------------------------------------------------------------------------
+
+/** Print/interactive mode. Informational and reserved: later slices
+ * branch print-vs-interactive display (status text, handoff) on it. */
+export type PiMode = "tui" | "rpc" | "json" | "print";
+
+export interface PiExecResult {
+  stdout: string;
+  stderr: string;
+  /** Exit code, or 128 + signal number when a signal ended the command. */
+  code: number;
+  /** Terminated by Pi: timeout, abort, or output over `maxBuffer`. */
+  killed: boolean;
+}
+
+export interface PiExtensionContext {
+  readonly cwd: string;
+  readonly mode: PiMode;
+  readonly hasUI: boolean;
+  readonly sessionManager: {
+    getSessionId(): string;
+  };
+  readonly ui: {
+    notify(message: string, type?: "info" | "warning" | "error"): void;
+  };
+  exec(
+    command: string,
+    args: string[],
+    options?: { cwd?: string; timeout?: number; signal?: AbortSignal },
+  ): Promise<PiExecResult>;
+}
+
+export interface PiSessionStartEvent {
+  readonly type: "session_start";
+  readonly reason: "startup" | "reload" | "new" | "resume" | "fork";
+  readonly previousSessionFile?: string;
+}
+
+export interface PiSessionShutdownEvent {
+  readonly type: "session_shutdown";
+  readonly reason: "quit" | "reload" | "new" | "resume" | "fork";
+  readonly targetSessionFile?: string;
+}
+
+export interface PiBeforeAgentStartEvent {
+  readonly type: "before_agent_start";
+  readonly messageType: "user" | "custom";
+  readonly systemPrompt: string;
+  /** Mutable by design: section writes are how Pi composes the prompt. */
+  readonly systemPromptOptions: {
+    sections: Record<string, string>;
+  };
+}
+
+/** What a `before_agent_start` handler may return; undefined keeps input. */
+export type PiBeforeAgentStartResult = {
+  message?: unknown;
+  systemPrompt?: string;
+};
+
+export interface PiApi {
+  on(
+    event: "session_start",
+    handler: (event: PiSessionStartEvent, ctx: PiExtensionContext) => Promise<void> | void,
+  ): () => void;
+  on(
+    event: "session_shutdown",
+    handler: (event: PiSessionShutdownEvent, ctx: PiExtensionContext) => Promise<void> | void,
+  ): () => void;
+  on(
+    event: "before_agent_start",
+    handler: (
+      event: PiBeforeAgentStartEvent,
+      ctx: PiExtensionContext,
+    ) => Promise<PiBeforeAgentStartResult | undefined> | PiBeforeAgentStartResult | undefined,
+  ): () => void;
+}
+
+/** Per-session injection scope: what this session already received. */
+interface PiSessionScope {
+  /** Section name → exact content last written for this session. */
+  injected: Map<string, string>;
+  /** Startup drift mention attempted (best-effort, once per session). */
+  driftDone: boolean;
+  /** Drift line computed on the first run, re-desired on later runs. */
+  driftLine: string | null;
+}
+
+function freshScope(): PiSessionScope {
+  return { injected: new Map(), driftDone: false, driftLine: null };
+}
+
+/**
+ * Register the ODF gates on a Pi extension host. Synchronous like every
+ * Pi extension factory: no background process, watcher, socket, or timer
+ * starts here. A project with a broken config gets no enforcement at
+ * all — error-logged, never throwing: failing the whole host mount for
+ * one project's broken yml would brick unrelated sessions (mirror of
+ * the other adapters' setup behavior).
+ */
+export default function (pi: PiApi): void {
+  let directory = "";
+  let hook: HookState | null = null;
+  const sessions = new Map<string, PiSessionScope>();
+
+  /** Best-effort extra rendering: never throws into the log path. */
+  function formatExtra(extra: Record<string, unknown> | undefined): string {
+    if (extra === undefined) {
+      return "";
+    }
+    try {
+      return ` ${JSON.stringify(extra)}`;
+    } catch {
+      return " [unserializable extra]";
+    }
+  }
+
+  /** Adapter log: stderr always, UI notify for warn/error when UI exists. */
+  function makeLog(ctx?: PiExtensionContext) {
+    return async (
+      level: "debug" | "info" | "warn" | "error",
+      message: string,
+      extra?: Record<string, unknown>,
+    ): Promise<void> => {
+      const line = `[odf] ${level} ${message}${formatExtra(extra)}`;
+      if (level === "error") {
+        console.error(line);
+      } else {
+        console.warn(line);
+      }
+      try {
+        if (ctx?.hasUI === true && (level === "warn" || level === "error")) {
+          ctx.ui.notify(`[odf] ${message}`, level === "warn" ? "warning" : level);
+        }
+      } catch {
+        // Notification is best-effort; stderr already carries the line.
+      }
+    };
+  }
+
+  setFallbackLog(makeLog());
+
+  /**
+   * `RunCommand` over `ctx.exec`: the `(string[], {cwd, timeout})`
+   * shape core expects. Pi's `killed` covers timeout, abort, and
+   * output-cap truncation; it maps to `timedOut` as the closest core
+   * signal (documented approximation — the gate treats it as a retry,
+   * never as a pass).
+   */
+  function runOverExec(ctx: PiExtensionContext) {
+    return async (command: string[], options: { cwd?: string; timeout?: number } = {}) => {
+      const [head, ...rest] = command;
+      if (head === undefined) {
+        return { stdout: "", stderr: "empty command", exitCode: 127, timedOut: false };
+      }
+      try {
+        const result = await ctx.exec(head, rest, {
+          cwd: options.cwd ?? directory,
+          timeout: (options.timeout ?? 60) * 1000,
+        });
+        return {
+          stdout: result.stdout,
+          stderr: result.stderr,
+          exitCode: result.code,
+          timedOut: result.killed,
+        };
+      } catch (error) {
+        return {
+          stdout: "",
+          stderr: String((error as Error)?.message ?? error),
+          exitCode: 127,
+          timedOut: false,
+        };
+      }
+    };
+  }
+
+  function scopeFor(sessionId: string): PiSessionScope {
+    let scope = sessions.get(sessionId);
+    if (scope === undefined) {
+      scope = freshScope();
+      sessions.set(sessionId, scope);
+    }
+    return scope;
+  }
+
+  pi.on("session_start", async (event, ctx) => {
+    const rawCwd: unknown = ctx.cwd;
+    const dir = typeof rawCwd === "string" && rawCwd !== "" ? rawCwd : "";
+    if (dir === "") {
+      // Fail closed: no project directory, no enforcement.
+      await makeLog(ctx)("error", "session_start without a working directory — ODF gates disabled");
+      hook = null;
+      directory = "";
+      setActiveState(null);
+      return;
+    }
+    const sessionId = sessionIdOf(ctx);
+    // A new runtime or project replacement rebuilds from scratch: never
+    // let an earlier in-memory PASS bless the current tree. Rebuilds are
+    // host-forced: the Pi factory receives no ctx, so the project
+    // directory is only known per session_start event.
+    if (hook === null || directory !== dir) {
+      let config: ResolvedConfig;
+      try {
+        config = loadConfig(dir);
+      } catch (error) {
+        // Honestly dormant, not stale: a failed rebuild must not leave
+        // the previous directory's hook live for this directory.
+        await makeLog(ctx)(
+          "error",
+          `loadConfig(${dir}) failed: ${(error as Error)?.message ?? error} — ODF gates disabled`,
+        );
+        hook = null;
+        directory = dir;
+        sessions.clear();
+        setActiveState(null);
+        return;
+      }
+      const log = makeLog(ctx);
+      const blockCounts = new Map<string, number>();
+      hook = {
+        directory: dir,
+        config,
+        initialEnforceable: snapshotEnforceable(config),
+        log,
+        run: runOverExec(ctx),
+        tracker: createChangedFileTracker(),
+        constitution: null,
+        blockCounts,
+        blocks: createBlockStore(undefined, blockCounts),
+        stuckSnapshots: createStuckSnapshotStore(undefined),
+        lintLimiter: createLintLimiter(),
+        passCache: createPassCache(),
+        sessionIgnores: [],
+        lastConfigCheck: 0,
+        lastIdleHandled: new Map<string, number>(),
+      };
+      directory = dir;
+      sessions.clear();
+      setActiveState(hook);
+    } else {
+      // Same directory, later session: rebind the host-bound seams so
+      // notifications and subprocesses attribute to this session's ctx,
+      // not the first session's.
+      hook.log = makeLog(ctx);
+      hook.run = runOverExec(ctx);
+    }
+    // Every start reason (startup, reload, new, resume, fork) gets a
+    // fresh injection scope and a cleared pass cache: a resumed or
+    // forked session re-verifies from scratch, never reusing a PASS
+    // another session earned.
+    sessions.set(sessionId, freshScope());
+    if (
+      hook !== null &&
+      (event.reason === "new" || event.reason === "resume" || event.reason === "fork")
+    ) {
+      hook.passCache.key = null;
+      hook.passCache.summary = null;
+    }
+    await safeLog(hook, "debug", `session started (${event.reason})`, { sessionID: sessionId });
+  });
+
+  pi.on("session_shutdown", async (event, ctx) => {
+    const sessionId = sessionIdOf(ctx);
+    if (sessionId !== "unknown") {
+      sessions.delete(sessionId);
+    }
+    await safeLog(hook, "debug", `session ended (${event.reason})`, {
+      sessionID: sessionId,
+    });
+  });
+
+  pi.on("before_agent_start", async (event, ctx) => {
+    const current = hook;
+    // Dormant before any successful session_start (broken config): never
+    // let a missing mount break run assembly.
+    if (current === null) {
+      return undefined;
+    }
+    try {
+      await reloadConfigIfChanged(current);
+      // No `off` early-return: an off profile yields an empty `desired`
+      // below, so the removal path strips sections a previous profile
+      // injected instead of leaving them stale.
+      const sessionId = sessionIdOf(ctx);
+      // Degraded identity ("unknown") never enters the dedup map: always
+      // write, so a broken session manager can only cause prompt-cache
+      // churn, never a missing constitution.
+      const scope = sessionId === "unknown" ? freshScope() : scopeFor(sessionId);
+      // The constitution lives in core-owned `current.constitution`:
+      // `reloadConfigIfChanged` above already refreshed it (with the
+      // config) when the config file moved, so only a first sighting
+      // needs an explicit load — the DSH `agent/pre-step` shape.
+      if (current.constitution === null) {
+        const loaded = await loadConstitution(current.config, current.directory);
+        current.constitution = loaded.constitution;
+        if (loaded.warning !== undefined) {
+          await safeLog(current, "warn", loaded.warning);
+        }
+      }
+      let driftLine: string | null = scope.driftLine;
+      if (!scope.driftDone) {
+        scope.driftDone = true;
+        try {
+          // No skill-mirror root: Pi defines no `.dsh/skills`-style
+          // mirror yet, so the drift line covers templates only.
+          driftLine = driftMentionLine(await checkTemplateUpdates(current.directory));
+          scope.driftLine = driftLine;
+        } catch (error) {
+          await safeLog(current, "debug", "startup drift check failed silently", {
+            error: String(error),
+          });
+        }
+      }
+      const desired = buildPiSections({
+        constitution: current.constitution,
+        roster: renderDutyRoster(current.config),
+        driftLine,
+      });
+      // Change-only writes keyed by stable ODF section names: repeated
+      // runs neither duplicate content nor churn the prompt cache.
+      // Removal closes the other direction: sections written before but
+      // no longer desired (profile switched off, drift resolved) leave.
+      let changed = false;
+      for (const name of [...scope.injected.keys()]) {
+        if (!(name in desired)) {
+          delete event.systemPromptOptions.sections[name];
+          scope.injected.delete(name);
+          changed = true;
+        }
+      }
+      for (const [name, content] of Object.entries(desired)) {
+        if (scope.injected.get(name) !== content) {
+          event.systemPromptOptions.sections[name] = content;
+          scope.injected.set(name, content);
+          changed = true;
+        }
+      }
+      if (changed) {
+        await safeLog(current, "info", "constitution injected at session start", {
+          sessionID: sessionId,
+        });
+      }
+      return undefined;
+    } catch (error) {
+      // Injection is advisory by nature (the gates still enforce): never
+      // let a load failure break run assembly.
+      await safeLog(
+        current,
+        "warn",
+        `before_agent_start inject error (fail-open): ${(error as Error)?.message ?? error}`,
+      );
+      return undefined;
+    }
+  });
+}
