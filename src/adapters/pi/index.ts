@@ -5,7 +5,7 @@
  *
  * One logic, three wirings: every verdict, reason string, and gate
  * evaluation comes from core. This module is only wiring: Pi event
- * registration, `ctx.exec` transport, and structured-prompt section
+ * registration, subprocess transport, and structured-prompt section
  * injection. It must not import OpenCode or DSH adapter code.
  *
  * Seams touched: events (`session_start`, `session_shutdown`,
@@ -53,6 +53,7 @@ import {
   isReviewArtifact,
   preflightBlockReason,
 } from "../../core/harness.js";
+import { runCommand } from "../../core/host.js";
 import { runInitCommand, runInitScaffold, scaffoldReportLines } from "../../core/init.js";
 import { TEMPLATES_DIR } from "../../core/installer.js";
 import {
@@ -143,7 +144,12 @@ export interface PiExtensionContext {
   };
   /** Current abort signal, or undefined when the agent is not streaming. */
   readonly signal?: AbortSignal;
-  exec(
+  /**
+   * Command execution. Optional: Pi ≥1.7 exposes `exec` on the
+   * ExtensionAPI (`pi`) object instead of the per-event context, so
+   * callers must fall back (see `runOverExec`).
+   */
+  exec?(
     command: string,
     args: string[],
     options?: { cwd?: string; timeout?: number; signal?: AbortSignal },
@@ -323,6 +329,17 @@ export interface PiApi {
     message: PiCustomMessage,
     options?: { deliverAs?: "steer" | "followUp" | "nextTurn"; triggerTurn?: boolean },
   ): void;
+  /**
+   * Execute a shell command. Pi ≥1.7 exposes `exec` here on the
+   * ExtensionAPI rather than on the per-event context; older hosts put
+   * it on the context. `runOverExec` consults both and falls back to
+   * the core child_process transport when neither exists.
+   */
+  exec?(
+    command: string,
+    args: string[],
+    options?: { cwd?: string; timeout?: number; signal?: AbortSignal },
+  ): Promise<PiExecResult>;
 }
 
 /** Agent-invokable tool definition, mirroring the host's compiled shape
@@ -631,20 +648,40 @@ export default function (pi: PiApi): void {
   setFallbackLog(makeLog());
 
   /**
-   * `RunCommand` over `ctx.exec`: the `(string[], {cwd, timeout})`
-   * shape core expects. Pi's `killed` covers timeout, abort, and
-   * output-cap truncation; it maps to `timedOut` as the closest core
-   * signal (documented approximation — the gate treats it as a retry,
-   * never as a pass).
+   * `RunCommand` over the resolved host executor (see `resolveExec`):
+   * the `(string[], {cwd, timeout})` shape core expects. Pi's `killed`
+   * covers timeout, abort, and output-cap truncation; it maps to
+   * `timedOut` as the closest core signal (documented approximation —
+   * the gate treats it as a retry, never as a pass).
    */
+  /**
+   * Resolve the host's command executor: the per-event context's exec
+   * (older hosts) first, then the ExtensionAPI's exec (Pi ≥1.7 moved it
+   * there), else undefined — callers fall back to the core
+   * child_process transport so checks still really run.
+   */
+  function resolveExec(ctx: PiExtensionContext) {
+    if (typeof ctx.exec === "function") {
+      return ctx.exec.bind(ctx);
+    }
+    if (typeof pi.exec === "function") {
+      return pi.exec.bind(pi);
+    }
+    return undefined;
+  }
+
   function runOverExec(ctx: PiExtensionContext, dir: string) {
     return async (command: string[], options: { cwd?: string; timeout?: number } = {}) => {
       const [head, ...rest] = command;
       if (head === undefined) {
         return { stdout: "", stderr: "empty command", exitCode: 127, timedOut: false };
       }
+      const exec = resolveExec(ctx);
+      if (exec === undefined) {
+        return runCommand(command, { cwd: options.cwd ?? dir, timeout: options.timeout ?? 60 });
+      }
       try {
-        const result = await ctx.exec(head, rest, {
+        const result = await exec(head, rest, {
           cwd: options.cwd ?? dir,
           timeout: (options.timeout ?? 60) * 1000,
         });
@@ -655,6 +692,11 @@ export default function (pi: PiApi): void {
           timedOut: result.killed,
         };
       } catch (error) {
+        // A throwing host transport reads as 127 (command-not-found),
+        // matching DSH's spawn-failure mapping and core's "unknown is
+        // untrusted" convention. Deliberately no runCommand fallback
+        // here: the host may have partially run the command, and a
+        // retry would double-execute it.
         return {
           stdout: "",
           stderr: String((error as Error)?.message ?? error),
@@ -1211,12 +1253,25 @@ export default function (pi: PiApi): void {
           directory: current.directory,
           signal: ctx.signal ?? undefined,
           scope,
-          exec: (command, args, signal) =>
-            ctx.exec(command, args, {
+          exec: (command, args, signal) => {
+            const hostExec = resolveExec(ctx);
+            if (hostExec === undefined) {
+              return runCommand([command, ...args], {
+                cwd: current.directory,
+                timeout: SPECIALIST_TIMEOUT_MS / 1000,
+              }).then((result) => ({
+                stdout: result.stdout,
+                stderr: result.stderr,
+                code: result.exitCode,
+                killed: result.timedOut,
+              }));
+            }
+            return hostExec(command, args, {
               cwd: current.directory,
               timeout: SPECIALIST_TIMEOUT_MS,
               signal,
-            }),
+            });
+          },
         });
       } catch (error) {
         await safeLog(
@@ -1667,17 +1722,18 @@ export default function (pi: PiApi): void {
    */
   function resolveToolCtx(outer: unknown[]): PiExtensionContext {
     for (const candidate of outer) {
+      // `cwd` is the shape anchor; `exec` is optional (Pi ≥1.7 moved it
+      // to the ExtensionAPI), so it cannot be part of the match.
       if (
         typeof candidate === "object" &&
         candidate !== null &&
-        typeof (candidate as PiExtensionContext).exec === "function" &&
         typeof (candidate as PiExtensionContext).cwd === "string"
       ) {
         return candidate as PiExtensionContext;
       }
     }
     throw new Error(
-      "Pi tool host arity mismatch: no ExtensionContext argument (with .exec/.cwd) found; refusing to run with a misrouted context.",
+      "Pi tool host arity mismatch: no ExtensionContext argument (with .cwd) found; refusing to run with a misrouted context.",
     );
   }
 
@@ -1828,7 +1884,10 @@ export default function (pi: PiApi): void {
             ? { holder: current, config: current.config }
             : { holder: null as HookState | null, config: loadConfig(ctx.cwd) };
         const result = await verifyGate(
-          holder?.run ?? runOverExec(ctx, ctx.cwd),
+          // Fresh executor from the live call's context, not the
+          // session-start binding: a tool context that newly offers
+          // host exec should be honored immediately.
+          runOverExec(ctx, ctx.cwd),
           ctx.cwd,
           config,
           holder?.tracker.getChangedFiles() ?? [],
@@ -1972,7 +2031,7 @@ export default function (pi: PiApi): void {
         config = loadConfig(targetDir);
       }
       const { summary } = await verifyGate(
-        holder?.run ?? runOverExec(ctx, targetDir),
+        runOverExec(ctx, targetDir),
         targetDir,
         config,
         holder?.tracker.getChangedFiles() ?? [],

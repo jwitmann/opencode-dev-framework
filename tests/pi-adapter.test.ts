@@ -105,19 +105,28 @@ interface Notified {
   type?: string;
 }
 
-function stubApi(): {
+function stubApi(
+  opts: {
+    piExec?: (
+      command: string,
+      args: string[],
+    ) => Promise<{ stdout: string; stderr: string; code: number; killed: boolean }>;
+  } = {},
+): {
   pi: PiApi;
   handlers: PiHandlers;
   notified: Notified[];
   commands: PiRecordedCommand[];
   tools: PiRecordedTool[];
   sent: PiSentMessage[];
+  piCalls: Array<{ command: string; args: string[] }>;
 } {
   const handlers: PiHandlers = {};
   const notified: Notified[] = [];
   const commands: PiRecordedCommand[] = [];
   const tools: PiRecordedTool[] = [];
   const sent: PiSentMessage[] = [];
+  const piCalls: Array<{ command: string; args: string[] }> = [];
   const pi: PiApi = {
     on: (event, handler) => {
       if (event === "session_start") {
@@ -172,8 +181,20 @@ function stubApi(): {
     sendMessage: (message, options) => {
       sent.push({ message, options });
     },
+    ...(opts.piExec === undefined
+      ? {}
+      : {
+          exec: (command: string, args: string[]) => {
+            piCalls.push({ command, args });
+            const run = opts.piExec;
+            if (run === undefined) {
+              throw new Error("unreachable: piExec guarded above");
+            }
+            return run(command, args);
+          },
+        }),
   };
-  return { pi, handlers, notified, commands, tools, sent };
+  return { pi, handlers, notified, commands, tools, sent, piCalls };
 }
 
 type ExecImpl = (
@@ -2242,6 +2263,9 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
         `^${PI_CHILD_SESSION_PREFIX}(pattern-guardian|style-enforcer|code-reviewer)-`,
       );
       expect(String(call.args[idIndex + 1])).toMatch(idPattern);
+      // Wall-clock budget and abort signal travel with every spawn.
+      expect(call.options?.timeout).toBe(120000);
+      expect(call.options?.signal).toBeUndefined();
       const task = String(call.args[call.args.length - 1] ?? "");
       expect(task.startsWith("Task: ")).toBe(true);
       expect(task.toLowerCase()).toContain("do not edit");
@@ -2376,9 +2400,17 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
 
   it("loads briefs from override, bundled package, then fallback", async () => {
     const dir = isolatedDir("profile: standard\n");
+    mkdirSync(join(dir, ".dev-framework", "agents"), { recursive: true });
+    writeFileSync(
+      join(dir, ".dev-framework", "agents", "pattern-guardian.md"),
+      "NEUTRAL\n",
+      "utf8",
+    );
     mkdirSync(join(dir, ".opencode", "agents"), { recursive: true });
     writeFileSync(join(dir, ".opencode", "agents", "pattern-guardian.md"), "OVERRIDE\n", "utf8");
-    expect(await loadSpecialistBrief("pattern-guardian", dir)).toContain("OVERRIDE");
+    // Neutral override wins over the shipped OpenCode home.
+    expect(await loadSpecialistBrief("pattern-guardian", dir)).toContain("NEUTRAL");
+    expect(await loadSpecialistBrief("pattern-guardian", dir)).not.toContain("OVERRIDE");
     expect(await loadSpecialistBrief("style-enforcer", dir)).toContain("style-enforcer");
     expect(await loadSpecialistBrief("no-such-kind", dir)).toContain("read-only reviewer");
   });
@@ -2436,6 +2468,23 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
     mkdirSync(join(dir, ".opencode", "agents"), { recursive: true });
     writeFileSync(join(dir, ".opencode", "agents", "pattern-guardian.md"), "OVERRIDE\n", "utf8");
     expect(await loadSpecialistBrief("pattern-guardian", dir)).toContain("NEUTRAL");
+  });
+
+  it("passes the abort signal through to reviewer children", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const controller = new AbortController();
+    const harness = await mountSlice6(dir, "s-1", {
+      model: { provider: "kimi-coding", id: "kimi-for-coding" },
+      signal: controller.signal,
+    });
+    trackFile("a.ts", dir);
+    const result = await harness.settle(settleEvent());
+    expect(result?.continue).toBe(true);
+    const piCalls = harness.spawned.filter((call) => call.args.includes("--mode"));
+    expect(piCalls).toHaveLength(3);
+    for (const call of piCalls) {
+      expect(call.options?.signal).toBe(controller.signal);
+    }
   });
 
   it("does not dispatch on gate failures (review blocks only)", async () => {
@@ -2529,5 +2578,113 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
     } finally {
       rmSync(markerDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("pi adapter: exec transport (Pi 1.7 layout)", () => {
+  let extraDirs: string[];
+
+  beforeEach(() => {
+    clearConfigCache();
+    extraDirs = [];
+  });
+
+  afterEach(() => {
+    for (const dir of extraDirs) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    extraDirs = [];
+    clearConfigCache();
+    setActiveState(null);
+  });
+
+  function piCtxWithoutExec(
+    dir: string,
+    sessionId: string,
+    notified: Notified[],
+  ): PiExtensionContext {
+    const { exec: _dropped, ...rest } = stubCtx(dir, sessionId, notified);
+    void _dropped;
+    return rest;
+  }
+
+  it("runs gate commands through pi.exec when ctx.exec is absent", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "odf-pi-"));
+    extraDirs.push(dir);
+    writeConfig(
+      dir,
+      [
+        "profile: standard",
+        "gate:",
+        "  require_review: false",
+        "commands:",
+        '  test: "pass-stub"',
+      ].join("\n"),
+    );
+    writeFileSync(join(dir, "a.ts"), "x\n", "utf8");
+    const { pi, handlers, notified, piCalls } = stubApi({
+      piExec: async () => ({ stdout: "ok", stderr: "", code: 0, killed: false }),
+    });
+    piFactory(pi);
+    const ctx = piCtxWithoutExec(dir, "s-exec", notified);
+    await handlers.session_start?.(startEvent(), ctx);
+    getActiveState()?.tracker.add("a.ts", dir);
+    const result = await handlers.agent_before_settle?.(
+      { type: "agent_before_settle", entries: [], continue: false, outcome: "completed" },
+      ctx,
+    );
+    expect(result).toBeUndefined();
+    // Empty stdout would also pass; the point is the command really ran
+    // through pi.exec instead of failing closed with exit 127.
+    expect(piCalls.map((call) => call.command)).toContain("pass-stub");
+  });
+
+  it("falls back to real execution when neither exec exists", async () => {
+    // Deliberate exception to the no-real-subprocess test rule: the
+    // fallback's entire purpose is real execution, which no stub can
+    // prove. Uses only the `true` binary (exit 0, no output, no side
+    // effects) so the test stays deterministic and fast.
+    const dir = mkdtempSync(join(tmpdir(), "odf-pi-"));
+    extraDirs.push(dir);
+    writeConfig(
+      dir,
+      ["profile: standard", "gate:", "  require_review: false", "commands:", '  test: "true"'].join(
+        "\n",
+      ),
+    );
+    writeFileSync(join(dir, "a.ts"), "x\n", "utf8");
+    const { pi, handlers, notified } = stubApi();
+    piFactory(pi);
+    const ctx = piCtxWithoutExec(dir, "s-fallback", notified);
+    expect("exec" in ctx).toBe(false);
+    await handlers.session_start?.(startEvent(), ctx);
+    getActiveState()?.tracker.add("a.ts", dir);
+    // Old code returned exit 127 here (blocked); with the fallback the
+    // real `true` runs and the clean tree passes.
+    const result = await handlers.agent_before_settle?.(
+      { type: "agent_before_settle", entries: [], continue: false, outcome: "completed" },
+      ctx,
+    );
+    expect(result).toBeUndefined();
+  });
+
+  it("resolves tool context by shape, not position", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "odf-pi-"));
+    extraDirs.push(dir);
+    writeConfig(dir, "profile: standard\n");
+    const { pi, handlers, notified, tools } = stubApi();
+    piFactory(pi);
+    const ctx = stubCtx(dir, "s-shape", notified);
+    await handlers.session_start?.(startEvent(), ctx);
+    const verify = tools.find((tool) => tool.name === "dev_framework_verify");
+    expect(verify).toBeDefined();
+    // Four-arg host call (no onUpdate slot): the context is found by
+    // shape, not position.
+    const ctxLike = { ...ctx };
+    delete (ctxLike as { exec?: unknown }).exec;
+    const result = (await verify?.execute("t0", {}, undefined, ctxLike)) as {
+      content: Array<{ text?: string }>;
+    };
+    expect(result.content[0]?.text ?? "").toContain("DEV_FRAMEWORK_VERDICT");
   });
 });
