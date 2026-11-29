@@ -582,7 +582,7 @@ throw.
 - [x] Pi manual and all current project documentation updated.
 - [x] Full live matrix recorded on the final tree.
 - [x] Full project matrix and peer review green on the final tree.
-- [ ] Local commits completed; nothing pushed or released without the user.
+- [x] Local commits completed; nothing pushed or released without the user.
 
 Recommended prompt for the fresh session on an existing ODF host:
 
