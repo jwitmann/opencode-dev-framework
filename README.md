@@ -290,6 +290,7 @@ Full story: [`docs/user/opencode.md`](docs/user/opencode.md)
 
 ## Troubleshooting
 
+Upgrade, disable, or remove: [`docs/user/lifecycle.md`](docs/user/lifecycle.md).
 Shared gate and review diagnostics: [`docs/user/troubleshooting.md`](docs/user/troubleshooting.md).
 Host-specific failures: [`OpenCode`](docs/user/opencode.md#troubleshooting) ·
 [`DSH`](docs/user/dsh.md#troubleshooting).

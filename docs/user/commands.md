@@ -47,7 +47,8 @@ current and empty trees stay silent.
 
 The `dev_framework_init` agent tool accepts `wizard: true` to append the setup
 brief when scaffolding changed anything. `dev_framework_update` returns the
-drift brief for agent-led review.
+drift brief for agent-led review. For the complete package-upgrade and runtime
+restart sequence, see [Upgrade, disable, and remove](lifecycle.md).
 
 ## Ignore scratch files
 

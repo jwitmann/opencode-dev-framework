@@ -90,6 +90,39 @@ process working directory — run `dsh` from the project (or export
 `ODF_WORKDIR`). A missing or broken config error-logs and registers
 nothing; it never throws at mount.
 
+## Upgrade and removal
+
+Follow the shared [lifecycle checklist](lifecycle.md) for project template
+updates and post-upgrade verification.
+
+Upgrade the package in each DSH profile, then re-detect that profile's optional
+services:
+
+```bash
+dsh plugin --profile <name> add opencode-dev-framework@latest
+df install-dsh --profile <name>
+```
+
+Start a new DSH process afterward. The installer is idempotent and preserves all
+user content outside its managed markers.
+
+To remove the package from a profile:
+
+```bash
+dsh plugin --profile <name> remove opencode-dev-framework
+```
+
+In that profile's `cordis.patch.yml` (normally
+`~/.dsh/profiles/<name>/cordis.patch.yml`, or under `$DSH_HOME`), also remove
+the block between `# BEGIN odf-gates` and `# END odf-gates` if present. Preserve
+everything outside those markers. Remove a hand-maintained `odf-gates` entry
+explicitly rather than replacing the whole patch file. Start a new DSH process
+afterward.
+
+Project configuration and scaffolding are preserved; see
+[Remove the plugin](lifecycle.md#remove-the-plugin) before deleting project
+files.
+
 ## Contracts
 
 | Mechanism | DSH hook | Strength |

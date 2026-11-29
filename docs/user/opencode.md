@@ -19,6 +19,34 @@ companion through `package.json` `exports`. For a checkout, see
 The server adapter registers the agent-facing `dev_framework_*` tools described
 in the shared [command reference](commands.md#agent-tools).
 
+## Upgrade and removal
+
+Follow the shared [lifecycle checklist](lifecycle.md) for project template
+updates and post-upgrade verification.
+
+To check and update a registry installation:
+
+```bash
+opencode plugin check opencode-dev-framework
+opencode plugin update opencode-dev-framework
+```
+
+Restart the `opencode serve` backend afterward; restarting only the terminal or
+TUI can leave the old adapter loaded. For a source checkout, update and rebuild
+the checkout, then follow [Stale version after switching sources](#stale-version-after-switching-sources)
+if a registry build was previously installed.
+
+To remove a plugin installed through the OpenCode plugin manager:
+
+```bash
+opencode plugin remove opencode-dev-framework
+```
+
+If you declared the plugin manually in `opencode.json`, remove its `plugins`
+entry instead. Restart the serve backend. Project configuration and scaffolding
+are preserved; see [Remove the plugin](lifecycle.md#remove-the-plugin) before
+deleting any project files.
+
 ## Contracts
 
 How the plugin enforces on OpenCode `v2` (idle hook landed via

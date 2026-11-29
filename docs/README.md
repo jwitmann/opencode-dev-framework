@@ -6,7 +6,8 @@ Three doors, pick yours:
   [`user/opencode.md`](user/opencode.md) or [`user/dsh.md`](user/dsh.md).
   Both share the same [configuration](user/configuration.md),
   [command contracts](user/commands.md),
-  [enforcement contract](user/enforcement.md), and
+  [enforcement contract](user/enforcement.md),
+  [upgrade/removal lifecycle](user/lifecycle.md), and
   [gate troubleshooting](user/troubleshooting.md). Start with the adapter's
   installation section in the [README](../README.md#install), then its manual.
 - **Hack on the plugin** — build it, understand the architecture, run the
@@ -28,8 +29,8 @@ Three doors, pick yours:
   registration, enforcement mechanics, limitations, and host-specific
   troubleshooting.
 - `user/configuration.md`, `user/commands.md`, `user/enforcement.md`,
-  `user/troubleshooting.md` — shared user contracts; adapter-specific behavior
-  belongs in the manuals above.
+  `user/lifecycle.md`, `user/troubleshooting.md` — shared user contracts;
+  adapter-specific behavior belongs in the manuals above.
 - `user/hardening.md`, `user/verified-goals.md` — focused shared workflows and
   worked examples.
 - `dev/` — contributor docs (architecture overview, contributing, releasing).
