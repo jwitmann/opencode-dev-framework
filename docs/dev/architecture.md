@@ -70,14 +70,18 @@ This page is an orientation map, not a spec. Authority lives in:
   OpenCode idle-hook cutover and the event-net fallback.
 - [`../plans/25-dsh-adapter.md`](../plans/25-dsh-adapter.md) — DSH adapter
   design and extraction of the harness-agnostic shared core.
+- [`../plans/29-pi-adapter.md`](../plans/29-pi-adapter.md) — active Pi evidence
+  spike and implementation contract; not supported until its acceptance matrix
+  passes.
 
 ## Deferred and declined options
 
-- **Additional host adapters.** ODF expansion is limited to in-process extension
-  models and is not scheduled without actual maintainer usage or a concrete
-  supported-user request. Command-hook hosts route to
-  `anticomputer/dev-framework`; valuable ODF features should be ported there
-  rather than duplicated in a second ODF engine. The dated
+- **Additional host adapters.** Pi is the active in-process candidate, with
+  [`plan 29`](../plans/29-pi-adapter.md) ready for an evidence spike; it is not
+  supported until that plan's acceptance matrix passes. Any other in-process
+  expansion still needs maintainer adoption or a concrete supported-user request.
+  Command-hook hosts route to `anticomputer/dev-framework`; valuable ODF features
+  should be ported there rather than duplicated in a second ODF engine. The dated
   [host-expansion survey](../plans/28-host-expansion-survey.md) records the
   verified surfaces for Pi, Gemini CLI, Kimi Code, Antigravity, Goose, Copilot
   CLI, Claude Code, Codex CLI, and Cursor, plus the durable-state cost of

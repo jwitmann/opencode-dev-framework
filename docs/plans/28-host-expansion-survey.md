@@ -1,8 +1,10 @@
 # Host-expansion survey — research only
 
-**Status 2026-11-29:** no additional host adapter is scheduled. OpenCode and
-DSH remain the supported product. This document records technical feasibility,
-not a roadmap or a commitment.
+**Status 2026-11-29:** Pi is the sanctioned next adapter candidate; the detailed
+evidence-spike and implementation plan is [`29-pi-adapter.md`](29-pi-adapter.md).
+Pi is not supported until that plan's live acceptance matrix passes. OpenCode and
+DSH remain the supported product. No other host adapter or BAS feature port is
+scheduled.
 
 ## Decision rule
 
@@ -14,7 +16,7 @@ Supporting every harness would create maintenance and verification cost without
 user value.
 
 Command-hook hosts should instead extend the existing
-`anticomputer/dev-framework` engine. It already owns external hook execution,
+`anticomputer/dev-framework` engine (BAS). It already owns external hook execution,
 JSON dialects, packaging, trust/install flows, specialist agents, and minimal
 per-session state. If an ODF feature would be valuable on those hosts, prefer
 porting it into that engine rather than creating a second external-process
@@ -52,7 +54,7 @@ promised, post-edit feedback, and a bounded completion-continuation mechanism.
 
 | Host | Verified extension surface | Assessment |
 | ---- | -------------------------- | ---------- |
-| **Pi** | In-process TypeScript extensions; `tool_call` can block or mutate input, `tool_result` can modify results, commands/tools are registerable, and settlement/turn events support continuation | Best architectural fit after OpenCode/DSH. No current usage, so no adapter is scheduled. |
+| **Pi** | In-process TypeScript extensions; `tool_call` can block or mutate input, `tool_result` can modify results, commands/tools are registerable, and settlement/turn events support continuation | Best architectural fit after OpenCode/DSH. Pi 1.7.0 is installed and model discovery works; plan 29 is ready for a fresh-session evidence spike. No adapter is implemented or supported yet. |
 | **Gemini CLI** | Synchronous command hooks: `SessionStart`/`BeforeAgent`, denying `BeforeTool`, contextual `AfterTool`, and `AfterAgent` response rejection with retry | Strongest command-hook fit. Spikes would still be needed for packaging, real envelopes, retry bounds, reviewers, and durable session state. |
 | **Kimi Code** | Installable plugins bundle command hooks, agents, skills, prompts, MCP, and slash commands. `PreToolUse` and `Stop` can block; Stop starts a continuation turn. Post-tool events are observation-only | Technically credible command-hook adapter. Hook errors fail open, plugins are per-user rather than project-scoped, and remote sessions run hooks only on the local carrier. Stop-loop bounds and reviewer packaging need spikes. |
 | **Antigravity** | Plugins package synchronous command hooks; workspace-level configuration is also supported. `PreToolUse` supports deny/ask and argument overwrite; invocation hooks inject context; Stop supports `decision: continue`. Post-tool output is observation-only | Strong on paper, with native completion continuation and workspace packaging. App/CLI/IDE parity, hook failure semantics, retry caps, and the observation-only post-edit path need explicit scoping and spikes. |

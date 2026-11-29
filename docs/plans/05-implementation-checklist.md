@@ -1027,6 +1027,26 @@ Procedure per phase:
 6. Re-run the full validation suite, then commit with the verdict in the
   message. A phase is done only when skill = no Blocking AND suite = green.
 
+## Phase 45 — Pi adapter (PLANNED 2026-11-29, not started)
+
+The detailed, self-contained execution contract is
+[`29-pi-adapter.md`](29-pi-adapter.md). Pi 1.7.0 is installed and model discovery
+works; no Pi product code exists. Do not implement before the Slice-0 evidence
+spike proves tool interception and settlement continuation.
+
+- [ ] 45.0 Baseline matrix + disposable Pi evidence spike; record stop/continue
+  decision and sanitized envelopes.
+- [ ] 45.1 Adapter lifecycle, constitution, duties, and state reset tests.
+- [ ] 45.2 Pre-flight and protected-path/dangerous-command guardrails.
+- [ ] 45.3 Changed-file tracking and post-edit format/lint with result preservation.
+- [ ] 45.4 `agent_before_settle` completion gate and honest Pi runtime/status.
+- [ ] 45.5 Native Pi tools and commands; `df-goal` remains unsupported without a
+  native goal contract.
+- [ ] 45.6 Optional specialist subprocess dispatch, or document inline fallback
+  without claiming automatic dispatch.
+- [ ] 45.7 Package lifecycle, Pi manual, current docs, live matrix, peer review,
+  and full verification. Local commits only; no push/release without the user.
+
 ## Notes for the implementer
 
 - Do all tests first; use the stub host.
