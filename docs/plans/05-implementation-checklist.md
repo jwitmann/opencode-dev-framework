@@ -1046,7 +1046,13 @@ spike proves tool interception and settlement continuation.
   and `extract.ts` (`sessionIdOf`, `buildPiSections`); 11 tests green
   (fail-before proven), full matrix green; peer-review pass + commit
   pending reviewer findings.
-- [ ] 45.2 Pre-flight and protected-path/dangerous-command guardrails.
+- [x] 45.2 Pre-flight and protected-path/dangerous-command guardrails.
+  DONE 2026-11-29: `tool_call` handler (child-artifact via nested-call
+  parentage, pre-flight, `protect_off` kill-switch, shell + POSIX and
+  PowerShell-cmdlet file guards, profile-dependent fail-closed errors)
+  and `extractPiPaths`/`extractPiCommand`/`extractPiShellTargets`/
+  `hasParentToolCall`; 20 tests green (fail-before proven on blocking
+  behaviors), full matrix green, peer review clean.
 - [ ] 45.3 Changed-file tracking and post-edit format/lint with result preservation.
 - [ ] 45.4 `agent_before_settle` completion gate and honest Pi runtime/status.
 - [ ] 45.5 Native Pi tools and commands; `df-goal` remains unsupported without a

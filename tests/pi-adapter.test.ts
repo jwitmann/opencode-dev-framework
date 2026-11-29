@@ -1,9 +1,14 @@
-import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   buildPiSections,
+  extractPiCommand,
+  extractPiPaths,
+  extractPiShellTargets,
+  extractPowerShellTargets,
+  hasParentToolCall,
   PI_CONSTITUTION_SECTION,
   PI_DRIFT_SECTION,
   PI_ROSTER_SECTION,
@@ -15,9 +20,11 @@ import piFactory, {
   type PiExtensionContext,
   type PiSessionShutdownEvent,
   type PiSessionStartEvent,
+  type PiToolCallEvent,
+  type PiToolCallResult,
 } from "../src/adapters/pi/index";
 import { clearConfigCache } from "../src/core/config";
-import { getActiveState } from "../src/core/run-hooks";
+import { getActiveState, setActiveState } from "../src/core/run-hooks";
 
 function writeConfig(directory: string, body: string): void {
   writeFileSync(join(directory, ".dev-framework.yml"), body);
@@ -36,10 +43,16 @@ type BeforeAgentStartHandler = (
   ctx: PiExtensionContext,
 ) => Promise<undefined> | undefined;
 
+type ToolCallHandler = (
+  event: PiToolCallEvent,
+  ctx: PiExtensionContext,
+) => Promise<PiToolCallResult> | PiToolCallResult;
+
 interface PiHandlers {
   session_start?: SessionStartHandler;
   session_shutdown?: SessionShutdownHandler;
   before_agent_start?: BeforeAgentStartHandler;
+  tool_call?: ToolCallHandler;
 }
 
 interface Notified {
@@ -56,6 +69,8 @@ function stubApi(): { pi: PiApi; handlers: PiHandlers; notified: Notified[] } {
         handlers.session_start = handler as SessionStartHandler;
       } else if (event === "session_shutdown") {
         handlers.session_shutdown = handler as SessionShutdownHandler;
+      } else if (event === "tool_call") {
+        handlers.tool_call = handler as ToolCallHandler;
       } else {
         handlers.before_agent_start = handler as BeforeAgentStartHandler;
       }
@@ -64,6 +79,8 @@ function stubApi(): { pi: PiApi; handlers: PiHandlers; notified: Notified[] } {
           delete handlers.session_start;
         } else if (event === "session_shutdown") {
           delete handlers.session_shutdown;
+        } else if (event === "tool_call") {
+          delete handlers.tool_call;
         } else {
           delete handlers.before_agent_start;
         }
@@ -108,15 +125,23 @@ function agentEvent(sections: Record<string, string> = {}): PiBeforeAgentStartEv
 
 describe("pi adapter slice 1: lifecycle, constitution, duties", () => {
   let directory: string;
+  let extraDirs: string[];
 
   beforeEach(() => {
     clearConfigCache();
     directory = mkdtempSync(join(tmpdir(), "odf-pi-"));
+    extraDirs = [];
   });
 
   afterEach(() => {
-    rmSync(directory, { recursive: true, force: true });
+    for (const dir of [directory, ...extraDirs]) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    extraDirs = [];
     clearConfigCache();
+    // Keep the suite order-independent: no slice-2 test reads the module
+    // global, but none may inherit a hook pointing at a deleted temp dir.
+    setActiveState(null);
     vi.useRealTimers();
   });
 
@@ -382,6 +407,313 @@ describe("pi adapter slice 1: lifecycle, constitution, duties", () => {
   });
 });
 
+describe("pi adapter slice 2: pre-flight and guardrails", () => {
+  let extraDirs: string[];
+
+  beforeEach(() => {
+    clearConfigCache();
+    extraDirs = [];
+  });
+
+  afterEach(() => {
+    for (const dir of extraDirs) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    extraDirs = [];
+    clearConfigCache();
+    setActiveState(null);
+  });
+
+  /** Isolated directory with its own config (avoids the per-dir config cache). */
+  function isolatedDir(body: string): string {
+    const dir = mkdtempSync(join(tmpdir(), "odf-pi-"));
+    extraDirs.push(dir);
+    writeConfig(dir, body);
+    return dir;
+  }
+
+  function toolCallEvent(
+    toolName: string,
+    input: unknown,
+    parentToolCallId?: string,
+  ): PiToolCallEvent {
+    return {
+      type: "tool_call",
+      toolCallId: "tool_test1",
+      ...(parentToolCallId === undefined ? {} : { parentToolCallId }),
+      toolName,
+      input,
+    };
+  }
+
+  async function guard(
+    dir: string,
+    sessionId: string,
+    event: PiToolCallEvent,
+  ): Promise<PiToolCallResult> {
+    const { pi, handlers, notified } = stubApi();
+    piFactory(pi);
+    const ctx = stubCtx(dir, sessionId, notified);
+    await handlers.session_start?.(startEvent(), ctx);
+    return handlers.tool_call?.(event, ctx);
+  }
+
+  it("allows an edit to an unprotected file", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const result = await guard(
+      dir,
+      "s-1",
+      toolCallEvent("write", { path: "src/app.ts", content: "x" }),
+    );
+    expect(result).toBeUndefined();
+  });
+
+  it("denies protected relative and absolute paths", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const relative = await guard(dir, "s-1", toolCallEvent("edit", { path: ".env", edits: [] }));
+    expect(relative?.block).toBe(true);
+    expect(relative?.reason ?? "").toContain(".env");
+    const absolute = await guard(
+      dir,
+      "s-1",
+      toolCallEvent("write", { path: join(dir, ".env"), content: "x" }),
+    );
+    expect(absolute?.block).toBe(true);
+  });
+
+  it("denies dangerous shell commands on bash and powershell", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const bash = await guard(dir, "s-1", toolCallEvent("bash", { command: "rm -rf /tmp/x" }));
+    expect(bash?.block).toBe(true);
+    const powershell = await guard(
+      dir,
+      "s-1",
+      toolCallEvent("powershell", { command: "git push origin main" }),
+    );
+    expect(powershell?.block).toBe(true);
+    expect(powershell?.reason ?? "").toContain("git push");
+  });
+
+  it("warns and allows under advisory, abstains when off", async () => {
+    const advDir = isolatedDir("profile: advisory\n");
+    const warned = await guard(advDir, "s-1", toolCallEvent("edit", { path: ".env", edits: [] }));
+    expect(warned).toBeUndefined();
+    const offDir = isolatedDir("profile: off\n");
+    const untouched = await guard(
+      offDir,
+      "s-1",
+      toolCallEvent("edit", { path: ".env", edits: [] }),
+    );
+    expect(untouched).toBeUndefined();
+  });
+
+  it("stands down guardrails under protect_off but keeps pre-flight", async () => {
+    const dir = isolatedDir(
+      "profile: standard\nprotect_off: true\npreflight:\n  - Read the README first\n",
+    );
+    // Dangerous shell passes: guardrails are off.
+    const shell = await guard(dir, "s-1", toolCallEvent("bash", { command: "rm -rf /tmp/x" }));
+    expect(shell).toBeUndefined();
+    // Pre-flight still gates file edits.
+    const edit = await guard(
+      dir,
+      "s-1",
+      toolCallEvent("write", { path: "src/a.ts", content: "x" }),
+    );
+    expect(edit?.block).toBe(true);
+    expect(edit?.reason ?? "").toContain("pre-flight");
+  });
+
+  it("orders pre-flight before guardrails and exempts the artifact itself", async () => {
+    const dir = isolatedDir("profile: standard\npreflight:\n  - Read the README first\n");
+    const { pi, handlers, notified } = stubApi();
+    piFactory(pi);
+    const ctx = stubCtx(dir, "s-1", notified);
+    await handlers.session_start?.(startEvent(), ctx);
+    // Pre-flight fires before the (unprotected) path is even evaluated.
+    const blocked = await handlers.tool_call?.(
+      toolCallEvent("write", { path: "src/a.ts", content: "x" }),
+      ctx,
+    );
+    expect(blocked?.block).toBe(true);
+    expect(blocked?.reason ?? "").toContain("pre-flight");
+    // The artifact itself stays writable so the agent can comply.
+    const artifact = await handlers.tool_call?.(
+      toolCallEvent("write", { path: ".dev-framework/preflight.md", content: "findings" }),
+      ctx,
+    );
+    expect(artifact).toBeUndefined();
+    // Absolute and legacy spellings are the same artifact, not a bypass.
+    const absolute = await handlers.tool_call?.(
+      toolCallEvent("write", {
+        path: join(dir, ".dev-framework", "preflight.md"),
+        content: "findings",
+      }),
+      ctx,
+    );
+    expect(absolute).toBeUndefined();
+    const legacy = await handlers.tool_call?.(
+      toolCallEvent("write", {
+        path: ".opencode/opencode-dev-framework/preflight.md",
+        content: "findings",
+      }),
+      ctx,
+    );
+    expect(legacy).toBeUndefined();
+    // Once the artifact exists, the block lifts for unprotected paths.
+    mkdirSync(join(dir, ".dev-framework"), { recursive: true });
+    writeFileSync(join(dir, ".dev-framework", "preflight.md"), "findings\n", "utf8");
+    const released = await handlers.tool_call?.(
+      toolCallEvent("write", { path: "src/a.ts", content: "x" }),
+      ctx,
+    );
+    expect(released).toBeUndefined();
+  });
+
+  it("ignores malformed and unknown envelopes without throwing", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    for (const input of [null, "path-string", {}, { path: 42 }, { command: ["x"] }]) {
+      expect(await guard(dir, "s-1", toolCallEvent("write", input))).toBeUndefined();
+      expect(await guard(dir, "s-1", toolCallEvent("bash", input))).toBeUndefined();
+    }
+    expect(await guard(dir, "s-1", toolCallEvent("frobnicate", { path: ".env" }))).toBeUndefined();
+    expect(await guard(dir, "s-1", toolCallEvent("read", { path: ".env" }))).toBeUndefined();
+  });
+
+  it("guards shell redirect targets", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const blocked = await guard(dir, "s-1", toolCallEvent("bash", { command: "echo hi > .env" }));
+    expect(blocked?.block).toBe(true);
+    const allowed = await guard(
+      dir,
+      "s-1",
+      toolCallEvent("bash", { command: "echo hi > notes.txt" }),
+    );
+    expect(allowed).toBeUndefined();
+  });
+
+  it("guards PowerShell cmdlet writes, not just redirections", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    // `>` redirection in PowerShell still goes through the shared parser.
+    const redirected = await guard(
+      dir,
+      "s-1",
+      toolCallEvent("powershell", { command: "echo hi > .env" }),
+    );
+    expect(redirected?.block).toBe(true);
+    // Cmdlet writes carry no redirect operator: positional and named.
+    for (const command of [
+      "Set-Content .env 'x'",
+      'Set-Content -Path .env -Value "x"',
+      "Out-File -FilePath .env -InputObject x",
+      '"x" | Out-File .env',
+      "Copy-Item notes.txt .env",
+    ]) {
+      const blocked = await guard(dir, "s-1", toolCallEvent("powershell", { command }));
+      expect(blocked?.block).toBe(true);
+    }
+    // Unprotected cmdlet targets pass, as does a copy whose destination
+    // is unprotected (the source read is not a write).
+    const allowed = await guard(
+      dir,
+      "s-1",
+      toolCallEvent("powershell", { command: "Set-Content notes.txt 'x'" }),
+    );
+    expect(allowed).toBeUndefined();
+    const copyOut = await guard(
+      dir,
+      "s-1",
+      toolCallEvent("powershell", { command: "Copy-Item .env notes.txt" }),
+    );
+    expect(copyOut).toBeUndefined();
+  });
+
+  it("denies nested review-artifact writes with explicit parent evidence", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const nested = await guard(
+      dir,
+      "s-1",
+      toolCallEvent("write", { path: ".dev-framework/review.md", content: "x" }, "tool_1/1"),
+    );
+    expect(nested?.block).toBe(true);
+    expect(nested?.reason ?? "").toContain("review");
+    // Absolute spellings deny the same way.
+    const absolute = await guard(
+      dir,
+      "s-1",
+      toolCallEvent(
+        "write",
+        { path: join(dir, ".dev-framework", "review.md"), content: "x" },
+        "tool_1/2",
+      ),
+    );
+    expect(absolute?.block).toBe(true);
+    // Denials never terminate the run: exact result shape, no `terminate`.
+    expect(nested).toEqual({ block: true, reason: expect.any(String) });
+    // Top-level sessions keep the duty: no parent evidence, no block.
+    const topLevel = await guard(
+      dir,
+      "s-1",
+      toolCallEvent("write", { path: ".dev-framework/review.md", content: "x" }),
+    );
+    expect(topLevel).toBeUndefined();
+  });
+
+  it("warns nested artifact writes under advisory", async () => {
+    const dir = isolatedDir("profile: advisory\n");
+    const warned = await guard(
+      dir,
+      "s-1",
+      toolCallEvent("write", { path: ".dev-framework/review.md", content: "x" }, "tool_1/1"),
+    );
+    expect(warned).toBeUndefined();
+  });
+
+  it("treats shell redirect writes to the review artifact the same way", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    // Top-level redirect to the artifact: allowed (the duty is theirs).
+    const topLevel = await guard(
+      dir,
+      "s-1",
+      toolCallEvent("bash", { command: "echo findings > .dev-framework/review.md" }),
+    );
+    expect(topLevel).toBeUndefined();
+    // Nested redirect to the artifact: denied like a nested file write.
+    const nested = await guard(
+      dir,
+      "s-1",
+      toolCallEvent("bash", { command: "echo findings > .dev-framework/review.md" }, "tool_1/1"),
+    );
+    expect(nested?.block).toBe(true);
+  });
+
+  it("allows when dormant before any session_start", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const { pi, handlers, notified } = stubApi();
+    piFactory(pi);
+    const result = await handlers.tool_call?.(
+      toolCallEvent("edit", { path: ".env", edits: [] }),
+      stubCtx(dir, "s-1", notified),
+    );
+    expect(result).toBeUndefined();
+  });
+
+  it("fails closed on guard evaluation errors under standard/strict", async () => {
+    const throwing = {
+      get path(): string {
+        throw new Error("probe boom");
+      },
+    };
+    const dir = isolatedDir("profile: standard\n");
+    const blocked = await guard(dir, "s-1", toolCallEvent("write", throwing));
+    expect(blocked?.block).toBe(true);
+    expect(blocked?.reason ?? "").toContain("tool_call guard error");
+    const advDir = isolatedDir("profile: advisory\n");
+    const warned = await guard(advDir, "s-1", toolCallEvent("write", throwing));
+    expect(warned).toBeUndefined();
+  });
+});
+
 describe("pi extract helpers", () => {
   it("reads session identity best-effort, never throws", () => {
     expect(sessionIdOf({ sessionManager: { getSessionId: () => "abc" } })).toBe("abc");
@@ -405,6 +737,48 @@ describe("pi extract helpers", () => {
       [PI_ROSTER_SECTION]: "r",
       [PI_DRIFT_SECTION]: "d",
     });
+  });
+
+  it("extracts Pi tool-call paths and commands, never crashing", () => {
+    expect(extractPiPaths("write", { path: "a.ts" })).toEqual(["a.ts"]);
+    expect(extractPiPaths("edit", { path: "a.ts" })).toEqual(["a.ts"]);
+    expect(extractPiPaths("bash", { command: "ls" })).toEqual([]);
+    expect(extractPiPaths("write", null)).toEqual([]);
+    expect(extractPiPaths("write", { path: "" })).toEqual([]);
+    expect(extractPiPaths("frobnicate", { path: ".env" })).toEqual([]);
+    expect(extractPiCommand("bash", { command: "ls" })).toBe("ls");
+    expect(extractPiCommand("powershell", { command: "ls" })).toBe("ls");
+    expect(extractPiCommand("write", { path: "a.ts" })).toBeUndefined();
+    expect(extractPiCommand("bash", null)).toBeUndefined();
+    expect(extractPiCommand("bash", { command: "" })).toBeUndefined();
+  });
+
+  it("reads nested-call parentage best-effort", () => {
+    expect(hasParentToolCall({ parentToolCallId: "tool_1/1" })).toBe(true);
+    expect(hasParentToolCall({})).toBe(false);
+    expect(hasParentToolCall({ parentToolCallId: null })).toBe(false);
+    expect(hasParentToolCall({ parentToolCallId: "" })).toBe(false);
+    expect(hasParentToolCall({ parentToolCallId: 42 })).toBe(false);
+  });
+
+  it("extracts PowerShell cmdlet targets and shell-target unions", () => {
+    expect(extractPowerShellTargets("Set-Content .env 'x'")).toEqual([".env"]);
+    expect(extractPowerShellTargets('Set-Content -Path .env -Value "x"')).toEqual([".env"]);
+    expect(extractPowerShellTargets("Out-File -FilePath out.txt -InputObject x")).toEqual([
+      "out.txt",
+    ]);
+    expect(extractPowerShellTargets('"x" | Out-File .env')).toEqual([".env"]);
+    expect(extractPowerShellTargets("Copy-Item a.txt b.txt")).toEqual(["b.txt"]);
+    expect(extractPowerShellTargets("Copy-Item -Destination b.txt -Path a.txt")).toEqual(["b.txt"]);
+    // Quoted cmdlet names are prose, not commands; switches take values.
+    expect(extractPowerShellTargets('echo "Set-Content .env"')).toEqual([]);
+    expect(extractPowerShellTargets("Set-Content -Value x")).toEqual([]);
+    // The union keeps POSIX redirection for both shells and adds cmdlet
+    // operands for PowerShell only.
+    expect(extractPiShellTargets("bash", "echo hi > .env")).toEqual([".env"]);
+    expect(extractPiShellTargets("powershell", "echo hi > .env")).toEqual([".env"]);
+    expect(extractPiShellTargets("powershell", "Set-Content .env 'x'")).toEqual([".env"]);
+    expect(extractPiShellTargets("bash", "Set-Content .env 'x'")).toEqual([]);
   });
 
   it("imports no OpenCode or DSH adapter code", () => {

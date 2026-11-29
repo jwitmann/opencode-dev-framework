@@ -1,11 +1,15 @@
 /**
  * Pi envelope extraction (pure, host-agnostic).
  *
- * Slice 1 owns session identity and the structured-prompt section
- * assembly the constitution flow drives. Shapes are structural (no Pi
- * host imports): the adapter stays dependency-free and core stays
- * host-agnostic.
+ * Pi tool names and arg shapes differ from OpenCode's (`path` for
+ * read/write, `edits` for edit, `command` for bash/powershell), so this
+ * module normalizes a Pi tool call into the plain strings core guards
+ * consume. Verdicts and reason text always come from core — never built
+ * here. Shapes are structural (no Pi host imports): the adapter stays
+ * dependency-free and core stays host-agnostic.
  */
+
+import { extractCommand, extractFilePath, extractRedirectTargets } from "../../core/protect.js";
 
 /** Minimal Pi-context face carrying session identity. */
 export interface PiSessionHandle {
@@ -56,4 +60,156 @@ export function buildPiSections(input: {
     sections[PI_DRIFT_SECTION] = input.driftLine;
   }
   return sections;
+}
+
+/**
+ * File paths a Pi tool call intends to mutate.
+ *
+ * - `write`/`edit`: `input.path` (Pi uses `path`, not snake_case).
+ * - `bash`/`powershell`: `[]` here; their write targets come from
+ *   `extractRedirectTargets` on the command string (core), wired by the
+ *   adapter's `tool_call` union.
+ * - Unknown/custom/malformed input: safe no-match (`[]`), never a
+ *   property-access crash — callers treat absence as nothing to guard.
+ */
+export function extractPiPaths(toolName: string, input: unknown): string[] {
+  if (toolName !== "write" && toolName !== "edit") {
+    return [];
+  }
+  const filePath = extractFilePath(input);
+  return filePath === undefined ? [] : [filePath];
+}
+
+/**
+ * Shell command string for `bash`/`powershell` tools, if present.
+ * Pi's PowerShell input shares the bash `{ command }` shape.
+ */
+export function extractPiCommand(toolName: string, input: unknown): string | undefined {
+  if (toolName !== "bash" && toolName !== "powershell") {
+    return undefined;
+  }
+  return extractCommand(input);
+}
+
+/** PowerShell cmdlets that write files, matched case-insensitively. */
+const PS_WRITE_CMDLETS = new Set([
+  "out-file",
+  "set-content",
+  "add-content",
+  "clear-content",
+  "new-item",
+  "copy-item",
+  "move-item",
+]);
+
+/** Path-naming parameters whose value is a write target. */
+const PS_PATH_PARAMS = new Set(["-path", "-literalpath", "-filepath", "-destination"]);
+
+/**
+ * File-write targets of PowerShell cmdlet calls. The shared
+ * `extractRedirectTargets` only understands POSIX redirection (`>`,
+ * `tee`), which PowerShell also supports — but cmdlet writes such as
+ * `Set-Content .env "x"` or `Out-File -FilePath out.txt` carry no
+ * redirect operator, so without this Pi-local pass a `powershell`
+ * write to a protected path would bypass every file guard. Named path
+ * parameters win; otherwise the first positional operand (the
+ * destination for copy/move) is the target. Quote-aware: quoted spans
+ * are operands, never cmdlet names. Over-collects toward writes, never
+ * reads.
+ */
+export function extractPowerShellTargets(command: string): string[] {
+  const tokens: Array<{ text: string; quoted: boolean }> = [];
+  const tokenRe = /"([^"]*)"|'([^']*)'|[^\s|;]+/g;
+  for (let m = tokenRe.exec(command); m !== null; m = tokenRe.exec(command)) {
+    const quoted = m[1] !== undefined || m[2] !== undefined;
+    tokens.push({ text: quoted ? (m[1] ?? m[2] ?? "") : m[0], quoted });
+  }
+  const targets: string[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token === undefined || token.quoted || token.text === "") {
+      continue;
+    }
+    if (!PS_WRITE_CMDLETS.has(token.text.toLowerCase())) {
+      continue;
+    }
+    // Operand window: until a pipe/semicolon or the next cmdlet.
+    const window: Array<{ text: string; quoted: boolean }> = [];
+    for (let j = i + 1; j < tokens.length; j++) {
+      const next = tokens[j];
+      if (next === undefined) {
+        break;
+      }
+      if (!next.quoted && (next.text === "|" || next.text === ";")) {
+        break;
+      }
+      if (!next.quoted && PS_WRITE_CMDLETS.has(next.text.toLowerCase())) {
+        break;
+      }
+      window.push(next);
+    }
+    // Named path parameter wins.
+    let named: string | undefined;
+    for (let j = 0; j < window.length; j++) {
+      const key = window[j];
+      if (key !== undefined && !key.quoted && PS_PATH_PARAMS.has(key.text.toLowerCase())) {
+        const value = window[j + 1];
+        if (value !== undefined && value.text !== "") {
+          named = value.text;
+        }
+        break;
+      }
+    }
+    if (named !== undefined) {
+      targets.push(named);
+      continue;
+    }
+    // Positional fallback: skip switches and their values. Copy/move
+    // take source first, so their target is the second positional.
+    const positional: string[] = [];
+    for (let j = 0; j < window.length && positional.length < 2; j++) {
+      const operand = window[j];
+      if (operand === undefined || operand.text === "") {
+        continue;
+      }
+      if (!operand.quoted && operand.text.startsWith("-")) {
+        j++;
+        continue;
+      }
+      positional.push(operand.text);
+    }
+    const isMove =
+      token.text.toLowerCase() === "copy-item" || token.text.toLowerCase() === "move-item";
+    const picked = isMove ? (positional[1] ?? null) : (positional[0] ?? null);
+    if (picked !== null) {
+      targets.push(picked);
+    }
+  }
+  return targets;
+}
+
+/**
+ * Write targets of a shell-tool command: POSIX redirection via the
+ * shared core parser, plus PowerShell cmdlet operands for `powershell`
+ * (which carry no redirect operator). Pure union — verdicts stay in the
+ * adapter's guard tiers.
+ */
+export function extractPiShellTargets(toolName: string, command: string): string[] {
+  if (toolName !== "powershell") {
+    return extractRedirectTargets(command);
+  }
+  return [...extractRedirectTargets(command), ...extractPowerShellTargets(command)];
+}
+
+/**
+ * Pi's only in-process parentage signal: a tool call made by another
+ * tool carries `parentToolCallId` (`<calling id>/<n>`). Named `has*`
+ * (not `isChild*` like DSH's `isChildAgent`) because it reports the
+ * presence of a parent id, not child status — out-of-process Pi
+ * subagents share no session with the parent (slice 6 adds explicit
+ * role propagation); until then this nested-call signal is the parent
+ * evidence the review-artifact guard acts on.
+ */
+export function hasParentToolCall(event: { parentToolCallId?: unknown }): boolean {
+  return typeof event.parentToolCallId === "string" && event.parentToolCallId !== "";
 }

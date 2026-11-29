@@ -1,5 +1,6 @@
 /**
- * Pi adapter (plan 29 slice 1: lifecycle, constitution, duties).
+ * Pi adapter (plan 29 slices 1–2: lifecycle, constitution, duties,
+ * pre-flight, guardrails).
  *
  * One logic, three wirings: every verdict, reason string, and gate
  * evaluation comes from core. This module is only wiring: Pi event
@@ -7,7 +8,8 @@
  * injection. It must not import OpenCode or DSH adapter code.
  *
  * Seams touched: events (`session_start`, `session_shutdown`,
- * `before_agent_start`).
+ * `before_agent_start`, `tool_call`). Later slices add `tool_result`,
+ * `agent_before_settle`, tools, and commands.
  *
  * Directory: `ctx.cwd` of the starting session. An empty `cwd` stays
  * dormant (fail closed): enforcing under an unknown project directory
@@ -28,8 +30,16 @@
 import { createBlockStore, createStuckSnapshotStore } from "../../core/block-store.js";
 import { loadConfig } from "../../core/config.js";
 import { createChangedFileTracker } from "../../core/gate.js";
-import { createPassCache } from "../../core/harness.js";
+import {
+  artifactStateFirst,
+  childArtifactDenial,
+  createPassCache,
+  isReviewArtifact,
+  preflightBlockReason,
+} from "../../core/harness.js";
 import { createLintLimiter } from "../../core/lint.js";
+import { PREFLIGHT_RELS } from "../../core/paths.js";
+import { decideFileGuard, decideShellGuard, type GuardResult } from "../../core/protect.js";
 import { renderDutyRoster } from "../../core/roster.js";
 import { loadConstitution } from "../../core/rules.js";
 import {
@@ -39,10 +49,17 @@ import {
   setActiveState,
   setFallbackLog,
 } from "../../core/run-hooks.js";
-import type { ResolvedConfig } from "../../core/types.js";
+import type { Profile, ResolvedConfig } from "../../core/types.js";
 import { checkTemplateUpdates, driftMentionLine } from "../../core/update.js";
 import { snapshotEnforceable } from "../../core/weakening.js";
-import { buildPiSections, sessionIdOf } from "./extract.js";
+import {
+  buildPiSections,
+  extractPiCommand,
+  extractPiPaths,
+  extractPiShellTargets,
+  hasParentToolCall,
+  sessionIdOf,
+} from "./extract.js";
 
 // ---------------------------------------------------------------------------
 // Minimal structural Pi types (no Pi host imports — the adapter stays
@@ -108,6 +125,27 @@ export type PiBeforeAgentStartResult = {
   systemPrompt?: string;
 };
 
+/** A tool call awaiting the preflight decision. `input` is the raw JSON args. */
+export interface PiToolCallEvent {
+  type: "tool_call";
+  /** The call's id; `<parent id>/<n>` for calls another tool made. */
+  toolCallId: string;
+  /** Set when another tool issued this call (nested execution). */
+  parentToolCallId?: string | null;
+  toolName: string;
+  input: unknown;
+}
+
+/**
+ * What a `tool_call` handler may return. `block` denies execution;
+ * `terminate` is never set by this adapter: a denied edit must not kill
+ * the whole run. The `{ block: true, reason }` denial shape is proven
+ * honored by Pi 1.7.0 — the slice-0 spike returned it for a sentinel
+ * path and the host skipped execution (no `tool_result`, file absent).
+ * Undefined allows.
+ */
+export type PiToolCallResult = { block?: boolean; reason?: string } | undefined;
+
 export interface PiApi {
   on(
     event: "session_start",
@@ -124,6 +162,13 @@ export interface PiApi {
       ctx: PiExtensionContext,
     ) => Promise<PiBeforeAgentStartResult | undefined> | PiBeforeAgentStartResult | undefined,
   ): () => void;
+  on(
+    event: "tool_call",
+    handler: (
+      event: PiToolCallEvent,
+      ctx: PiExtensionContext,
+    ) => Promise<PiToolCallResult> | PiToolCallResult,
+  ): () => void;
 }
 
 /** Per-session injection scope: what this session already received. */
@@ -138,6 +183,30 @@ interface PiSessionScope {
 
 function freshScope(): PiSessionScope {
   return { injected: new Map(), driftDone: false, driftLine: null };
+}
+
+/**
+ * What a guard *evaluation failure* (not a verdict — an exception) does.
+ * Profile-dependent like every other enforcement decision: advisory and
+ * off report and allow; standard/strict fail closed (unknown =
+ * untrusted). Pure for testability. Twin of the DSH adapter's helper —
+ * kept local (not core) so neither adapter imports the other.
+ */
+export function guardErrorDecision(profile: Profile): "allow" | "deny" {
+  return profile === "advisory" || profile === "off" ? "allow" : "deny";
+}
+
+/**
+ * Map a non-allow guard verdict to a Pi preflight decision. A `deny`
+ * blocks; a `warn` allows (the warn was already logged) — advisory
+ * warns and allows, exactly like the sibling adapters. Never sets
+ * `terminate`: a denied edit must not kill the whole run.
+ */
+function toPiBlock(verdict: GuardResult): PiToolCallResult {
+  if (verdict.decision !== "deny") {
+    return undefined;
+  }
+  return { block: true, reason: verdict.reason ?? "blocked by guardrails" };
 }
 
 /**
@@ -401,6 +470,134 @@ export default function (pi: PiApi): void {
         "warn",
         `before_agent_start inject error (fail-open): ${(error as Error)?.message ?? error}`,
       );
+      return undefined;
+    }
+  });
+
+  pi.on("tool_call", async (event, _ctx) => {
+    const current = hook;
+    // Dormant before any successful session_start: allow, never break
+    // tool execution for a mount that never happened.
+    if (current === null) {
+      return undefined;
+    }
+    try {
+      await reloadConfigIfChanged(current);
+      // Fully off means no gates of any kind. `protect_off` only stands
+      // down the *guardrails* — pre-flight below still fires under it,
+      // mirroring the sibling adapters (bail on profile-off only).
+      if (current.config.profile === "off") {
+        return undefined;
+      }
+      const paths = extractPiPaths(event.toolName, event.input);
+      const command = extractPiCommand(event.toolName, event.input);
+      // Children never write the parent's review artifact. Not a
+      // guardrail — it fires under `protect_off` too — so it sits above
+      // both pre-flight and the guard tiers, where the specific duty
+      // message wins. A nested call (parentToolCallId set) is the only
+      // in-process parentage Pi exposes; top-level sessions pass through:
+      // the duty is theirs. Out-of-process subagents get explicit role
+      // propagation in slice 6.
+      {
+        const candidates =
+          command === undefined
+            ? paths
+            : [...paths, ...extractPiShellTargets(event.toolName, command)];
+        if (candidates.some((p) => isReviewArtifact(p, current.directory))) {
+          if (hasParentToolCall(event)) {
+            const reason = childArtifactDenial();
+            if (current.config.profile === "advisory") {
+              await safeLog(current, "warn", reason, { tool: event.toolName });
+            } else {
+              await safeLog(current, "error", reason, { tool: event.toolName });
+              return { block: true, reason };
+            }
+          }
+        }
+      }
+      // Pre-flight harness (mirror of the sibling order: pre-flight
+      // before guardrails, advisory warns and continues). Only file-tool
+      // paths are gated — shell tools fall through to the guard tiers
+      // below, exactly like `preflightBlockReason` returning null for
+      // non-file tools on the other adapters.
+      if (current.config.preflight.length > 0) {
+        const artifact = await artifactStateFirst(current.directory, PREFLIGHT_RELS);
+        for (const filePath of paths) {
+          const reason = preflightBlockReason(
+            current.config,
+            event.toolName,
+            filePath,
+            artifact,
+            current.directory,
+          );
+          if (reason !== null) {
+            if (current.config.profile === "advisory") {
+              await safeLog(current, "warn", reason, { tool: event.toolName, filePath });
+            } else {
+              await safeLog(current, "error", reason, { tool: event.toolName, filePath });
+              return { block: true, reason };
+            }
+          }
+        }
+      }
+      // `protect_off` stands down the guardrails only — pre-flight above
+      // already fired. (Profile-off bailed at the top: no gates at all.)
+      if (current.config.protect_off === true) {
+        return undefined;
+      }
+      if (command !== undefined) {
+        const verdict = decideShellGuard(current.config, command, undefined, event.toolName);
+        if (verdict.decision !== "allow") {
+          await safeLog(current, "warn", verdict.reason ?? "shell call blocked", {
+            tool: event.toolName,
+          });
+          return toPiBlock(verdict);
+        }
+        for (const target of extractPiShellTargets(event.toolName, command)) {
+          const fileVerdict = decideFileGuard(
+            current.config,
+            target,
+            current.directory,
+            undefined,
+            event.toolName,
+          );
+          if (fileVerdict.decision !== "allow") {
+            await safeLog(current, "warn", fileVerdict.reason ?? "redirect target blocked", {
+              tool: event.toolName,
+              target,
+            });
+            return toPiBlock(fileVerdict);
+          }
+        }
+      }
+      for (const filePath of paths) {
+        const verdict = decideFileGuard(
+          current.config,
+          filePath,
+          current.directory,
+          undefined,
+          event.toolName,
+        );
+        if (verdict.decision !== "allow") {
+          await safeLog(current, "warn", verdict.reason ?? "file call blocked", {
+            tool: event.toolName,
+            filePath,
+          });
+          return toPiBlock(verdict);
+        }
+      }
+      return undefined;
+    } catch (error) {
+      // Evaluation failure (not a verdict): profile-dependent, like every
+      // other enforcement decision. Advisory reports and allows;
+      // standard/strict fail closed — a guard that cannot evaluate must
+      // not silently permit.
+      const message = `tool_call guard error: ${(error as Error)?.message ?? error}`;
+      if (guardErrorDecision(current.config.profile) === "deny") {
+        await safeLog(current, "error", message);
+        return { block: true, reason: message };
+      }
+      await safeLog(current, "warn", message);
       return undefined;
     }
   });
