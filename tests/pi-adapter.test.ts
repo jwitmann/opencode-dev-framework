@@ -22,6 +22,8 @@ import piFactory, {
   type PiSessionStartEvent,
   type PiToolCallEvent,
   type PiToolCallResult,
+  type PiToolResultEvent,
+  type PiToolResultPatch,
 } from "../src/adapters/pi/index";
 import { clearConfigCache } from "../src/core/config";
 import { getActiveState, setActiveState } from "../src/core/run-hooks";
@@ -48,11 +50,17 @@ type ToolCallHandler = (
   ctx: PiExtensionContext,
 ) => Promise<PiToolCallResult> | PiToolCallResult;
 
+type ToolResultHandler = (
+  event: PiToolResultEvent,
+  ctx: PiExtensionContext,
+) => Promise<PiToolResultPatch | undefined> | PiToolResultPatch | undefined;
+
 interface PiHandlers {
   session_start?: SessionStartHandler;
   session_shutdown?: SessionShutdownHandler;
   before_agent_start?: BeforeAgentStartHandler;
   tool_call?: ToolCallHandler;
+  tool_result?: ToolResultHandler;
 }
 
 interface Notified {
@@ -71,8 +79,14 @@ function stubApi(): { pi: PiApi; handlers: PiHandlers; notified: Notified[] } {
         handlers.session_shutdown = handler as SessionShutdownHandler;
       } else if (event === "tool_call") {
         handlers.tool_call = handler as ToolCallHandler;
-      } else {
+      } else if (event === "tool_result") {
+        handlers.tool_result = handler as ToolResultHandler;
+      } else if (event === "before_agent_start") {
         handlers.before_agent_start = handler as BeforeAgentStartHandler;
+      } else {
+        // Fail-fast: a silent fallthrough here once routed `tool_result`
+        // into `before_agent_start`, blanking every injection test.
+        throw new Error(`unexpected Pi event in test stub: ${event satisfies never}`);
       }
       return () => {
         if (event === "session_start") {
@@ -81,6 +95,8 @@ function stubApi(): { pi: PiApi; handlers: PiHandlers; notified: Notified[] } {
           delete handlers.session_shutdown;
         } else if (event === "tool_call") {
           delete handlers.tool_call;
+        } else if (event === "tool_result") {
+          delete handlers.tool_result;
         } else {
           delete handlers.before_agent_start;
         }
@@ -90,11 +106,18 @@ function stubApi(): { pi: PiApi; handlers: PiHandlers; notified: Notified[] } {
   return { pi, handlers, notified };
 }
 
+type ExecImpl = (
+  command: string,
+  args: string[],
+  options?: { cwd?: string; timeout?: number; signal?: AbortSignal },
+) => Promise<{ stdout: string; stderr: string; code: number; killed: boolean }>;
+
 function stubCtx(
   directory: string,
   sessionId: string,
   notified: Notified[],
   hasUI = false,
+  execImpl: ExecImpl = async () => ({ stdout: "", stderr: "", code: 0, killed: false }),
 ): PiExtensionContext {
   return {
     cwd: directory,
@@ -106,7 +129,7 @@ function stubCtx(
         notified.push({ message, type });
       },
     },
-    exec: async () => ({ stdout: "", stderr: "", code: 0, killed: false }),
+    exec: execImpl,
   };
 }
 
@@ -787,5 +810,287 @@ describe("pi extract helpers", () => {
       expect(source).not.toMatch(/adapters\/(opencode|dsh)/);
       expect(source).not.toMatch(/from ["']@opencode\//);
     }
+  });
+});
+
+describe("pi adapter slice 3: tracking and post-edit format/lint", () => {
+  let extraDirs: string[];
+
+  beforeEach(() => {
+    clearConfigCache();
+    extraDirs = [];
+  });
+
+  afterEach(() => {
+    for (const dir of extraDirs) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    extraDirs = [];
+    clearConfigCache();
+    setActiveState(null);
+  });
+
+  /** Isolated directory with its own config (avoids the per-dir config cache). */
+  function isolatedDir(body: string): string {
+    const dir = mkdtempSync(join(tmpdir(), "odf-pi-"));
+    extraDirs.push(dir);
+    writeConfig(dir, body);
+    return dir;
+  }
+
+  function resultEvent(
+    toolName: string,
+    input: unknown,
+    opts: {
+      isError?: boolean;
+      content?: Array<{ type: string; text?: string }>;
+      structuredContent?: unknown;
+    } = {},
+  ): PiToolResultEvent {
+    return {
+      type: "tool_result",
+      toolCallId: "tool_test1",
+      toolName,
+      input,
+      content: opts.content ?? [{ type: "text", text: "ok" }],
+      ...(opts.structuredContent === undefined
+        ? {}
+        : { structuredContent: opts.structuredContent }),
+      isError: opts.isError ?? false,
+    };
+  }
+
+  async function mountWithExec(
+    dir: string,
+    sessionId: string,
+    spawned: string[][],
+    behavior: Record<
+      string,
+      { stdout?: string; stderr?: string; code?: number; killed?: boolean }
+    > = {},
+  ): Promise<{ handlers: PiHandlers; ctx: PiExtensionContext }> {
+    const { pi, handlers, notified } = stubApi();
+    piFactory(pi);
+    const ctx = stubCtx(dir, sessionId, notified, false, async (command, args) => {
+      spawned.push([command, ...args]);
+      const found = behavior[command];
+      return {
+        stdout: found?.stdout ?? "",
+        stderr: found?.stderr ?? "",
+        code: found?.code ?? 0,
+        killed: found?.killed ?? false,
+      };
+    });
+    await handlers.session_start?.(startEvent(), ctx);
+    return { handlers, ctx };
+  }
+
+  const FORMAT_LINT_CONFIG = [
+    "profile: standard",
+    "commands:",
+    '  format: "format-stub {file}"',
+    '  lint: "lint-stub {file}"',
+  ].join("\n");
+
+  function writeProjectFile(dir: string, name: string): void {
+    writeFileSync(join(dir, name), "content\n", "utf8");
+  }
+
+  it("tracks edits and appends feedback while preserving result fields", async () => {
+    const dir = isolatedDir(`${FORMAT_LINT_CONFIG}\n`);
+    writeProjectFile(dir, "a.ts");
+    const spawned: string[][] = [];
+    const { handlers, ctx } = await mountWithExec(dir, "s-1", spawned);
+    const structured = { findings: [] as string[] };
+    const patch = await handlers.tool_result?.(
+      resultEvent("write", { path: "a.ts", content: "x" }, { structuredContent: structured }),
+      ctx,
+    );
+    expect(patch).toBeDefined();
+    expect(patch?.content?.length).toBe(2);
+    expect(patch?.content?.[0]).toEqual({ type: "text", text: "ok" });
+    expect(patch?.content?.[1]?.text ?? "").toContain("[odf post-edit]");
+    // Unrelated result fields ride along: structured content is preserved,
+    // and details/usage/isError are never set by the feedback path.
+    expect(patch?.structuredContent).toBe(structured);
+    expect(patch === undefined || "details" in patch).toBe(false);
+    expect(patch?.isError).toBeUndefined();
+    // The edit is tracked for the gate.
+    expect(getActiveState()?.tracker.getChangedFiles()).toContain("a.ts");
+    // Format ran before lint through the configured commands.
+    expect(spawned.map((argv) => argv[0])).toEqual(["format-stub", "lint-stub"]);
+  });
+
+  it("tracks failed calls without formatting or linting", async () => {
+    const dir = isolatedDir(`${FORMAT_LINT_CONFIG}\n`);
+    writeProjectFile(dir, "a.ts");
+    const spawned: string[][] = [];
+    const { handlers, ctx } = await mountWithExec(dir, "s-1", spawned);
+    const patch = await handlers.tool_result?.(
+      resultEvent("write", { path: "a.ts", content: "x" }, { isError: true }),
+      ctx,
+    );
+    expect(patch).toBeUndefined();
+    expect(getActiveState()?.tracker.getChangedFiles()).toContain("a.ts");
+    expect(spawned).toEqual([]);
+  });
+
+  it("ignores tools with no paths", async () => {
+    const dir = isolatedDir(`${FORMAT_LINT_CONFIG}\n`);
+    const spawned: string[][] = [];
+    const { handlers, ctx } = await mountWithExec(dir, "s-1", spawned);
+    expect(await handlers.tool_result?.(resultEvent("bash", {}), ctx)).toBeUndefined();
+    expect(
+      await handlers.tool_result?.(resultEvent("read", { path: "a.ts" }), ctx),
+    ).toBeUndefined();
+    expect(spawned).toEqual([]);
+    expect(getActiveState()?.tracker.getChangedFiles()).toEqual([]);
+  });
+
+  it("dedupes duplicate paths within one result", async () => {
+    const dir = isolatedDir(`${FORMAT_LINT_CONFIG}\n`);
+    writeProjectFile(dir, "a.ts");
+    const spawned: string[][] = [];
+    const { handlers, ctx } = await mountWithExec(dir, "s-1", spawned);
+    await handlers.tool_result?.(resultEvent("bash", { command: "echo x > a.ts >> a.ts" }), ctx);
+    const formats = spawned.filter((argv) => argv[0] === "format-stub");
+    const lints = spawned.filter((argv) => argv[0] === "lint-stub");
+    expect(formats.length).toBe(1);
+    expect(lints.length).toBe(1);
+  });
+
+  it("turns model-fault lint into a same-turn error", async () => {
+    const dir = isolatedDir(`${FORMAT_LINT_CONFIG}\n`);
+    writeProjectFile(dir, "a.ts");
+    const spawned: string[][] = [];
+    const { handlers, ctx } = await mountWithExec(dir, "s-1", spawned, {
+      "lint-stub": { stdout: "finding: bad indent", code: 1 },
+    });
+    const patch = await handlers.tool_result?.(
+      resultEvent("write", { path: "a.ts", content: "x" }, { structuredContent: { n: 1 } }),
+      ctx,
+    );
+    expect(patch?.isError).toBe(true);
+    expect(patch?.content?.at(-1)?.text ?? "").toContain("fix them and retry");
+    expect(patch?.content?.at(-1)?.text ?? "").toContain("finding: bad indent");
+    expect(patch?.structuredContent).toEqual({ n: 1 });
+  });
+
+  it("treats infra-looking lint as accept with gate tracking", async () => {
+    const cases: Array<{
+      name: string;
+      behavior: { stdout?: string; stderr?: string; code?: number; killed?: boolean };
+    }> = [
+      { name: "timeout", behavior: { killed: true } },
+      { name: "missing binary", behavior: { code: 127 } },
+      { name: "silent nonzero", behavior: { code: 1 } },
+    ];
+    for (const { name, behavior } of cases) {
+      const dir = isolatedDir(`${FORMAT_LINT_CONFIG}\n`);
+      writeProjectFile(dir, "a.ts");
+      const spawned: string[][] = [];
+      const { handlers, ctx } = await mountWithExec(dir, "s-1", spawned, { "lint-stub": behavior });
+      const patch = await handlers.tool_result?.(
+        resultEvent("write", { path: "a.ts", content: "x" }),
+        ctx,
+      );
+      expect(patch?.isError, name).toBeUndefined();
+      expect(getActiveState()?.tracker.getChangedFiles(), name).toContain("a.ts");
+    }
+  });
+
+  it("reports without blocking under advisory and skips when off", async () => {
+    const advDir = isolatedDir(
+      ["profile: advisory", "commands:", '  lint: "lint-stub {file}"'].join("\n"),
+    );
+    writeProjectFile(advDir, "a.ts");
+    const advSpawned: string[][] = [];
+    const adv = await mountWithExec(advDir, "s-1", advSpawned, {
+      "lint-stub": { stdout: "finding: bad", code: 1 },
+    });
+    const warned = await adv.handlers.tool_result?.(
+      resultEvent("write", { path: "a.ts", content: "x" }),
+      adv.ctx,
+    );
+    expect(warned?.isError).toBeUndefined();
+
+    const offDir = isolatedDir("profile: off\n");
+    const offSpawned: string[][] = [];
+    const off = await mountWithExec(offDir, "s-1", offSpawned);
+    expect(
+      await off.handlers.tool_result?.(
+        resultEvent("write", { path: "a.ts", content: "x" }),
+        off.ctx,
+      ),
+    ).toBeUndefined();
+    expect(offSpawned).toEqual([]);
+  });
+
+  it("handles concurrent results without losing or duplicating work", async () => {
+    const dir = isolatedDir(`${FORMAT_LINT_CONFIG}\n`);
+    writeProjectFile(dir, "a.ts");
+    writeProjectFile(dir, "b.ts");
+    const spawned: string[][] = [];
+    const { handlers, ctx } = await mountWithExec(dir, "s-1", spawned);
+    const [first, second] = await Promise.all([
+      handlers.tool_result?.(resultEvent("write", { path: "a.ts", content: "x" }), ctx),
+      handlers.tool_result?.(resultEvent("edit", { path: "b.ts", edits: [] }), ctx),
+    ]);
+    expect(first).toBeDefined();
+    expect(second).toBeDefined();
+    expect(getActiveState()?.tracker.getChangedFiles()?.sort()).toEqual(["a.ts", "b.ts"]);
+    const lints = spawned.filter((argv) => argv[0] === "lint-stub").map((argv) => argv.at(-1));
+    expect(lints.sort()).toEqual(["a.ts", "b.ts"]);
+  });
+
+  it("never blocks on formatter failures", async () => {
+    const dir = isolatedDir(`${FORMAT_LINT_CONFIG}\n`);
+    writeProjectFile(dir, "a.ts");
+    const spawned: string[][] = [];
+    const { handlers, ctx } = await mountWithExec(dir, "s-1", spawned, {
+      "format-stub": { stdout: "formatter blew up", code: 1 },
+    });
+    const patch = await handlers.tool_result?.(
+      resultEvent("write", { path: "a.ts", content: "x" }),
+      ctx,
+    );
+    expect(patch?.isError).toBeUndefined();
+    expect(patch?.content?.at(-1)?.text ?? "").toContain("[odf post-edit]");
+  });
+
+  it("imports no OpenCode or DSH adapter code", () => {
+    for (const file of ["index.ts", "extract.ts"]) {
+      const source = readFileSync(join("src", "adapters", "pi", file), "utf8");
+      expect(source).not.toMatch(/adapters\/(opencode|dsh)/);
+      expect(source).not.toMatch(/from ["']@opencode\//);
+    }
+  });
+
+  it("classifies lint outcomes for same-turn blocking", async () => {
+    const { piLintBlockLines } = await import("../src/adapters/pi/index");
+    const outcome = (
+      filePath: string,
+      result: { stdout: string; stderr: string; exitCode: number; timedOut: boolean },
+    ): LintOutcome => ({ skipped: false, filePath, result });
+    expect(piLintBlockLines([{ skipped: true, filePath: "a.ts", reason: "x" }])).toEqual([]);
+    expect(
+      piLintBlockLines([outcome("a.ts", { stdout: "", stderr: "", exitCode: 0, timedOut: false })]),
+    ).toEqual([]);
+    expect(
+      piLintBlockLines([outcome("a.ts", { stdout: "f", stderr: "", exitCode: 1, timedOut: true })]),
+    ).toEqual([]);
+    expect(
+      piLintBlockLines([
+        outcome("a.ts", { stdout: "f", stderr: "", exitCode: 127, timedOut: false }),
+      ]),
+    ).toEqual([]);
+    expect(
+      piLintBlockLines([outcome("a.ts", { stdout: "", stderr: "", exitCode: 1, timedOut: false })]),
+    ).toEqual([]);
+    const lines = piLintBlockLines([
+      outcome("a.ts", { stdout: "bad", stderr: "", exitCode: 1, timedOut: false }),
+    ]);
+    expect(lines.length).toBe(1);
+    expect(lines[0]).toContain("lint failed for a.ts (exit 1)");
   });
 });

@@ -37,7 +37,17 @@ import {
   isReviewArtifact,
   preflightBlockReason,
 } from "../../core/harness.js";
-import { createLintLimiter } from "../../core/lint.js";
+import {
+  createLintLimiter,
+  detectPreCommitAvailability,
+  formatFile,
+  isFormatFailure,
+  isLintFailure,
+  type LintOutcome,
+  lintFile,
+  summarizeFormat,
+  summarizeLint,
+} from "../../core/lint.js";
 import { PREFLIGHT_RELS } from "../../core/paths.js";
 import { decideFileGuard, decideShellGuard, type GuardResult } from "../../core/protect.js";
 import { renderDutyRoster } from "../../core/roster.js";
@@ -146,6 +156,46 @@ export interface PiToolCallEvent {
  */
 export type PiToolCallResult = { block?: boolean; reason?: string } | undefined;
 
+/** A tool-call result awaiting the feedback decision. */
+export interface PiToolResultEvent {
+  type: "tool_result";
+  /** The call's id; `<parent id>/<n>` for nested calls. */
+  toolCallId: string;
+  /** Set when another tool issued this call (nested execution). */
+  parentToolCallId?: string | null;
+  toolName: string;
+  input: unknown;
+  content: PiResultBlock[];
+  /**
+   * Machine-readable result. A patch that replaces `content` must return
+   * this unchanged alongside it, or the host drops it as stale.
+   */
+  structuredContent?: unknown;
+  details?: unknown;
+  isError: boolean;
+  usage?: unknown;
+}
+
+/** A single content block in a Pi tool result (text or image). */
+export interface PiResultBlock {
+  type: string;
+  text?: string;
+  [key: string]: unknown;
+}
+
+/**
+ * Changes a `tool_result` handler makes. Omitted fields stay as they are,
+ * except that replacing `content` without returning `structuredContent`
+ * drops the structured content — so every patch below carries it forward.
+ */
+export interface PiToolResultPatch {
+  content?: PiResultBlock[];
+  details?: unknown;
+  structuredContent?: unknown;
+  isError?: boolean;
+  usage?: unknown;
+}
+
 export interface PiApi {
   on(
     event: "session_start",
@@ -168,6 +218,13 @@ export interface PiApi {
       event: PiToolCallEvent,
       ctx: PiExtensionContext,
     ) => Promise<PiToolCallResult> | PiToolCallResult,
+  ): () => void;
+  on(
+    event: "tool_result",
+    handler: (
+      event: PiToolResultEvent,
+      ctx: PiExtensionContext,
+    ) => Promise<PiToolResultPatch | undefined> | PiToolResultPatch | undefined,
   ): () => void;
 }
 
@@ -209,6 +266,67 @@ function toPiBlock(verdict: GuardResult): PiToolCallResult {
   return { block: true, reason: verdict.reason ?? "blocked by guardrails" };
 }
 
+/** Cap for the linter-output body in one feedback line. */
+const MAX_LINT_FEEDBACK_CHARS = 4000;
+
+/** Maximum fault lines in one block decision; the tail names the rest. */
+const MAX_LINT_BLOCK_LINES = 5;
+
+/** Suffix marking truncated feedback; the char cap is exact by construction. */
+const TRUNCATED_SUFFIX = "… (truncated)";
+
+/**
+ * Model-fault lint failures for a same-turn `tool_result` decision. A
+ * finding blames the edit, so the model sees it as a failed tool call
+ * and fixes it in the same turn — stronger than the OpenCode
+ * `execute.after`, which can only log after the edit lands. A finding
+ * means: nonzero exit, no timeout, not the 127 command-not-found
+ * convention, and the linter actually printed something. Everything else
+ * (timeouts, spawn failures, missing binaries, silent crashes and silent
+ * nonzero exits) is infra the model cannot fix by editing: log it and
+ * keep gate tracking, never wedge the edit. Pure for testability. Twin
+ * of the DSH adapter's classifier — kept local (not core) so neither
+ * adapter imports the other.
+ */
+export function piLintBlockLines(outcomes: LintOutcome[]): string[] {
+  const faults: Array<{ filePath: string; line: string }> = [];
+  for (const outcome of outcomes) {
+    if (outcome.skipped || outcome.result === undefined) {
+      continue;
+    }
+    if (outcome.result.timedOut || outcome.result.exitCode === 0) {
+      continue;
+    }
+    if (outcome.result.exitCode === 127) {
+      continue;
+    }
+    const output = [outcome.result.stdout, outcome.result.stderr]
+      .map((part) => part.trim())
+      .filter((part) => part !== "")
+      .join("\n");
+    if (output === "") {
+      continue;
+    }
+    const capped =
+      output.length > MAX_LINT_FEEDBACK_CHARS
+        ? `${output.slice(0, MAX_LINT_FEEDBACK_CHARS - TRUNCATED_SUFFIX.length)}${TRUNCATED_SUFFIX}`
+        : output;
+    faults.push({
+      filePath: outcome.filePath,
+      line: `lint failed for ${outcome.filePath} (exit ${outcome.result.exitCode}):\n${capped}`,
+    });
+  }
+  if (faults.length <= MAX_LINT_BLOCK_LINES) {
+    return faults.map((fault) => fault.line);
+  }
+  const shown = faults.slice(0, MAX_LINT_BLOCK_LINES);
+  const omitted = faults.slice(MAX_LINT_BLOCK_LINES).map((fault) => fault.filePath);
+  return [
+    ...shown.map((fault) => fault.line),
+    `(findings omitted for ${omitted.length} more files: ${omitted.join(", ")})`,
+  ];
+}
+
 /**
  * Register the ODF gates on a Pi extension host. Synchronous like every
  * Pi extension factory: no background process, watcher, socket, or timer
@@ -221,6 +339,12 @@ export default function (pi: PiApi): void {
   let directory = "";
   let hook: HookState | null = null;
   const sessions = new Map<string, PiSessionScope>();
+
+  // Re-entrancy guard: format-then-lint runs through the shared limiter,
+  // and this set keeps two interleaved `tool_result` handlers (Pi runs
+  // sibling tools concurrently) from formatting/linting the same file
+  // twice. Lives here, never in core.
+  const inflight = new Set<string>();
 
   /** Best-effort extra rendering: never throws into the log path. */
   function formatExtra(extra: Record<string, unknown> | undefined): string {
@@ -598,6 +722,149 @@ export default function (pi: PiApi): void {
         return { block: true, reason: message };
       }
       await safeLog(current, "warn", message);
+      return undefined;
+    }
+  });
+
+  pi.on("tool_result", async (event, _ctx) => {
+    const current = hook;
+    // Dormant before any successful session_start: nothing tracked, no
+    // feedback — never break result delivery for a mount that never
+    // happened.
+    if (current === null) {
+      return undefined;
+    }
+    try {
+      await reloadConfigIfChanged(current);
+      // Only a fully-off profile skips tracking and lint: `protect_off`
+      // stands down guardrails, not the per-edit evidence the gate reads.
+      if (current.config.profile === "off") {
+        return undefined;
+      }
+      const command = extractPiCommand(event.toolName, event.input);
+      const shellTargets =
+        command === undefined ? [] : extractPiShellTargets(event.toolName, command);
+      const paths = [...new Set([...extractPiPaths(event.toolName, event.input), ...shellTargets])];
+      if (paths.length === 0) {
+        return undefined;
+      }
+      // Track first: a failed tool call may still have partially applied
+      // its write, and the gate must see it. Only format/lint are skipped
+      // on error.
+      for (const filePath of paths) {
+        current.tracker.add(filePath, current.directory);
+      }
+      if (event.isError) {
+        return undefined;
+      }
+      if (current.config.precommit === "auto" && current.precommitAvailable === undefined) {
+        current.precommitAvailable = await detectPreCommitAvailability(
+          current.run,
+          current.directory,
+        );
+      }
+      const timeout = current.config.gate?.timeout;
+      const reports: string[] = [];
+      const lintOutcomes: LintOutcome[] = [];
+      for (const filePath of paths) {
+        if (inflight.has(filePath)) {
+          continue;
+        }
+        inflight.add(filePath);
+        try {
+          await current.lintLimiter.run(async () => {
+            // Format-then-lint: a formatter that rewrites must run before
+            // the linter reads, so the linter never flags what the
+            // formatter fixes. Skips stay at debug — only real outcomes
+            // reach `reports` and the model context.
+            if (current.config.on_edit.format === true) {
+              const formatted = await formatFile(current.run, current.config, filePath, {
+                cwd: current.directory,
+                timeout,
+              });
+              if (formatted.skipped) {
+                await safeLog(current, "debug", summarizeFormat(formatted), { filePath });
+              } else {
+                reports.push(summarizeFormat(formatted));
+              }
+              if (isFormatFailure(formatted)) {
+                await safeLog(current, "error", summarizeFormat(formatted), {
+                  filePath,
+                  command: formatted.command?.join(" "),
+                  stdout: formatted.result?.stdout,
+                  stderr: formatted.result?.stderr,
+                });
+              }
+            }
+            if (current.config.on_edit.lint === true) {
+              const linted = await lintFile(current.run, current.config, filePath, {
+                cwd: current.directory,
+                timeout,
+                precommitAvailable: current.precommitAvailable,
+              });
+              if (linted.skipped) {
+                await safeLog(current, "debug", summarizeLint(linted), { filePath });
+              } else {
+                reports.push(summarizeLint(linted));
+                lintOutcomes.push(linted);
+              }
+              if (!linted.skipped) {
+                await safeLog(
+                  current,
+                  isLintFailure(linted) ? "error" : "info",
+                  summarizeLint(linted),
+                  { filePath },
+                );
+              }
+            }
+          });
+        } finally {
+          inflight.delete(filePath);
+        }
+      }
+      // Model-fault lint findings fail the tool call itself (`isError`
+      // turns the result into a model-facing error): the agent fixes its
+      // edit in the same turn instead of sailing on to be caught at the
+      // gate. Advisory never blocks; format outcomes never block (the
+      // formatter is fix-up, and its nonzero exits are ambiguous infra);
+      // infra-looking lint outcomes stay accepted with the file tracked
+      // for the gate. Unrelated result fields are preserved: `details`,
+      // `usage`, and `structuredContent` ride along untouched.
+      const faults = piLintBlockLines(lintOutcomes);
+      const carryStructured =
+        event.structuredContent !== undefined ? { structuredContent: event.structuredContent } : {};
+      if (faults.length > 0 && current.config.profile !== "advisory") {
+        await safeLog(current, "error", `post-edit lint blocks ${paths.join(", ")}`, {
+          faults: faults.length,
+        });
+        return {
+          isError: true,
+          content: [
+            ...event.content,
+            {
+              type: "text",
+              text: `[odf post-edit] your edit introduced lint findings; fix them and retry:\n${faults.join("\n")}`,
+            },
+          ],
+          ...carryStructured,
+        };
+      }
+      if (reports.length > 0) {
+        return {
+          content: [
+            ...event.content,
+            { type: "text", text: `[odf post-edit]\n${reports.join("\n")}` },
+          ],
+          ...carryStructured,
+        };
+      }
+      return undefined;
+    } catch (error) {
+      await safeLog(
+        current,
+        "warn",
+        `tool_result feedback error (fail-open): ${(error as Error)?.message ?? error}`,
+      );
       return undefined;
     }
   });
