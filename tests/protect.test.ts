@@ -32,6 +32,21 @@ describe("checkToolCall: file tools", () => {
     expect(result.matchedPattern).toBe(".env*");
   });
 
+  it("warn reason states the write was allowed, never that it was blocked", () => {
+    const config = resolve({ profile: "advisory", protect: PROTECT });
+    const result = checkToolCall(config, "edit", { filePath: ".env.production" }, "/project");
+    expect(result.decision).toBe("warn");
+    expect(result.reason ?? "").not.toContain("is blocked");
+    expect(result.reason ?? "").toContain("allowed with a warning");
+  });
+
+  it("deny reason keeps the exact blocked wording", () => {
+    const config = resolve({ profile: "strict", protect: PROTECT });
+    const result = checkToolCall(config, "edit", { filePath: ".env" }, "/project");
+    expect(result.decision).toBe("deny");
+    expect(result.reason).toBe('edit on protected path ".env" is blocked (matched ".env*")');
+  });
+
   it("allows an edit to a non-protected file", () => {
     const config = resolve({ profile: "strict", protect: PROTECT });
     const result = checkToolCall(config, "edit", { filePath: "src/main.go" }, "/project");
@@ -81,6 +96,16 @@ describe("checkToolCall: shell tools", () => {
     const config = resolve({ profile: "advisory", protect: PROTECT });
     const result = checkToolCall(config, "bash", { command: "git push" }, "/project");
     expect(result.decision).toBe("warn");
+    expect(result.reason ?? "").not.toContain("is blocked");
+    expect(result.reason ?? "").toContain("allowed with a warning");
+  });
+
+  it("deny reason names the command once as blocked", () => {
+    const config = resolve({ profile: "standard", protect: PROTECT });
+    const result = checkToolCall(config, "bash", { command: "git push origin main" }, "/project");
+    expect(result.decision).toBe("deny");
+    expect(result.reason ?? "").toContain("is blocked");
+    expect(result.reason ?? "").toContain("pushing is a deliberate user action");
   });
 
   it("allows safe commands", () => {

@@ -29,23 +29,28 @@ const COMMAND_ARG_KEYS = ["command", "cmd", "script"] as const;
 
 export interface DangerousCommand {
   pattern: RegExp;
-  reason: string;
+  /** Short name of the flagged command, e.g. "git push". No verdict claim. */
+  what: string;
+  /** Why it is flagged, e.g. "pushing is a deliberate user action". */
+  why?: string;
 }
 
-/** Dangerous shell commands that guardrails flag. */
+/** Dangerous shell commands that guardrails flag. Reasons carry no verdict;
+ * `enforce` adds "blocked" or "allowed with a warning" per protect_mode. */
 export const DANGEROUS_COMMANDS: DangerousCommand[] = [
-  { pattern: /\bgit\s+push\b/, reason: "git push is blocked: pushing is a deliberate user action" },
+  { pattern: /\bgit\s+push\b/, what: "git push", why: "pushing is a deliberate user action" },
   {
     pattern: /\brm\s+(-\w*r\w*f\w*|-\w*f\w*r\w*)\b/,
-    reason: "recursive force delete (rm -rf) is blocked",
+    what: "recursive force delete (rm -rf)",
   },
-  { pattern: /\bgit\s+reset\s+--hard\b/, reason: "git reset --hard is blocked: it discards work" },
+  { pattern: /\bgit\s+reset\s+--hard\b/, what: "git reset --hard", why: "it discards work" },
   {
     pattern: /\bgit\s+clean\s+-\w*f\w*/,
-    reason: "git clean -f is blocked: it deletes untracked files",
+    what: "git clean -f",
+    why: "it deletes untracked files",
   },
-  { pattern: /\bmkfs\b/, reason: "mkfs is blocked: it formats filesystems" },
-  { pattern: /\bdd\s[^|]*\bof=/, reason: "dd with of= is blocked: it can overwrite devices/files" },
+  { pattern: /\bmkfs\b/, what: "mkfs", why: "it formats filesystems" },
+  { pattern: /\bdd\s[^|]*\bof=/, what: "dd with of=", why: "it can overwrite devices/files" },
 ];
 
 /** Extract the target file path from tool args, if present. */
@@ -272,11 +277,22 @@ function hostDenies(tool: string, hostPermissions: OpenCodePermission | undefine
   return hostPermissions[key] === "deny";
 }
 
-function enforce(config: ResolvedConfig, reason: string, matchedPattern: string): GuardResult {
+function enforce(
+  config: ResolvedConfig,
+  what: string,
+  matchedPattern: string,
+  why?: string,
+): GuardResult {
+  const where = `(matched "${matchedPattern}")`;
+  const detail = why !== undefined ? `: ${why}` : "";
   if (config.protect_mode === "deny") {
-    return { decision: "deny", reason, matchedPattern };
+    return { decision: "deny", reason: `${what} is blocked ${where}${detail}`, matchedPattern };
   }
-  return { decision: "warn", reason, matchedPattern };
+  return {
+    decision: "warn",
+    reason: `${what} ${where} — allowed with a warning (warn mode)${detail}`,
+    matchedPattern,
+  };
 }
 
 /**
@@ -301,11 +317,7 @@ export function decideFileGuard(
   }
   const pattern = matchProtectedPath(config, filePath, directory);
   if (pattern !== undefined) {
-    return enforce(
-      config,
-      `${tool} on protected path "${filePath}" is blocked (matched "${pattern}")`,
-      pattern,
-    );
+    return enforce(config, `${tool} on protected path "${filePath}"`, pattern);
   }
   return { decision: "allow" };
 }
@@ -330,8 +342,9 @@ export function decideShellGuard(
   if (dangerous !== undefined) {
     return enforce(
       config,
-      `${tool} command blocked: ${dangerous.reason}`,
+      `${tool} command (${dangerous.what})`,
       dangerous.pattern.source,
+      dangerous.why,
     );
   }
   return { decision: "allow" };

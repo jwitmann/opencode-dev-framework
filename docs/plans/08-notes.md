@@ -40,13 +40,13 @@ Use this file to capture anything that comes up during implementation that futur
   "fix" this in the Pi adapter alone — a fix belongs in core with the
   full suite, and it changes OpenCode/DSH behavior, so it needs its
   own plan slice.
-- **Warn-mode log wording says "blocked" for allowed writes.**
-  Guard warn verdicts (`protect.ts` reason strings) log `"<tool> on
-  protected path ... is blocked"` even when advisory `warn` allows the write
-  (live-proven: `.env` append landed under `profile: advisory`). Behavior is
-  correct (warn-and-allow); only the wording misleads. Same shared
-  wording on all hosts — a core fix needs its own slice, not a Pi
-  one-off.
+- **Warn-mode log wording said "blocked" for allowed writes — FIXED.**
+  Guard warn verdicts now read `"<tool> on protected path ... (matched ...)"
+  — allowed with a warning (warn mode)`. File-path deny text is byte-identical
+  to before; shell deny text was restructured once (names the command, adds
+  the matched pattern) with no dependents on the old strings. Shared core fix
+  (`protect.ts` `enforce`), so all hosts get it; fail-before proven in
+  `tests/protect.test.ts`.
 
 ## DSH community docs observations (2026-11-18)
 
