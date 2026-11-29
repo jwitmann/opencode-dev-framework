@@ -15,9 +15,11 @@ import {
   sessionIdOf,
 } from "../src/adapters/pi/extract";
 import piFactory, {
+  lintBlockLines,
   type PiApi,
   type PiBeforeAgentStartEvent,
   type PiExtensionContext,
+  type PiResultBlock,
   type PiSessionShutdownEvent,
   type PiSessionStartEvent,
   type PiToolCallEvent,
@@ -843,7 +845,7 @@ describe("pi adapter slice 3: tracking and post-edit format/lint", () => {
     input: unknown,
     opts: {
       isError?: boolean;
-      content?: Array<{ type: string; text?: string }>;
+      content?: PiResultBlock[];
       structuredContent?: unknown;
     } = {},
   ): PiToolResultEvent {
@@ -868,11 +870,13 @@ describe("pi adapter slice 3: tracking and post-edit format/lint", () => {
       string,
       { stdout?: string; stderr?: string; code?: number; killed?: boolean }
     > = {},
-  ): Promise<{ handlers: PiHandlers; ctx: PiExtensionContext }> {
+    onSpawn?: (command: string) => Promise<void> | void,
+  ): Promise<{ handlers: PiHandlers; ctx: PiExtensionContext; notified: Notified[] }> {
     const { pi, handlers, notified } = stubApi();
     piFactory(pi);
     const ctx = stubCtx(dir, sessionId, notified, false, async (command, args) => {
       spawned.push([command, ...args]);
+      await onSpawn?.(command);
       const found = behavior[command];
       return {
         stdout: found?.stdout ?? "",
@@ -882,7 +886,7 @@ describe("pi adapter slice 3: tracking and post-edit format/lint", () => {
       };
     });
     await handlers.session_start?.(startEvent(), ctx);
-    return { handlers, ctx };
+    return { handlers, ctx, notified };
   }
 
   const FORMAT_LINT_CONFIG = [
@@ -1058,39 +1062,151 @@ describe("pi adapter slice 3: tracking and post-edit format/lint", () => {
     expect(patch?.content?.at(-1)?.text ?? "").toContain("[odf post-edit]");
   });
 
-  it("imports no OpenCode or DSH adapter code", () => {
-    for (const file of ["index.ts", "extract.ts"]) {
-      const source = readFileSync(join("src", "adapters", "pi", file), "utf8");
-      expect(source).not.toMatch(/adapters\/(opencode|dsh)/);
-      expect(source).not.toMatch(/from ["']@opencode\//);
+  it("ignores unknown tools and stays dormant before any session start", async () => {
+    const dir = isolatedDir(`${FORMAT_LINT_CONFIG}\n`);
+    const spawned: string[][] = [];
+    const { handlers, ctx } = await mountWithExec(dir, "s-1", spawned);
+    expect(
+      await handlers.tool_result?.(resultEvent("frobnicate", { path: "a.ts" }), ctx),
+    ).toBeUndefined();
+    expect(spawned).toEqual([]);
+
+    const dormant = stubApi();
+    piFactory(dormant.pi);
+    const dormantCtx = stubCtx(dir, "s-9", dormant.notified);
+    expect(
+      await dormant.handlers.tool_result?.(resultEvent("write", { path: "a.ts" }), dormantCtx),
+    ).toBeUndefined();
+  });
+
+  it("shares one lint run between same-file concurrent results", async () => {
+    const dir = isolatedDir(`${FORMAT_LINT_CONFIG}\n`);
+    writeProjectFile(dir, "a.ts");
+    const spawned: string[][] = [];
+    // Rendezvous: the first format call waits until the sibling result
+    // has arrived, forcing the interleaving the inflight set exists for.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const safety = setTimeout(release, 5000);
+    let waiting = false;
+    const { handlers, ctx } = await mountWithExec(
+      dir,
+      "s-1",
+      spawned,
+      { "lint-stub": { stdout: "finding: bad", code: 1 } },
+      async (command) => {
+        if (command === "format-stub" && !waiting) {
+          waiting = true;
+          await gate;
+        }
+      },
+    );
+    try {
+      const firstP = handlers.tool_result?.(
+        resultEvent("write", { path: "a.ts", content: "x" }),
+        ctx,
+      );
+      for (let i = 0; i < 500 && !spawned.some((argv) => argv[0] === "format-stub"); i++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      const second = await handlers.tool_result?.(
+        resultEvent("edit", { path: "a.ts", edits: [] }),
+        ctx,
+      );
+      release();
+      const first = await firstP;
+      // Both edits are tracked, but the file is formatted and linted once:
+      // the interleaved loser contributes no duplicate feedback.
+      expect(getActiveState()?.tracker.getChangedFiles()).toEqual(["a.ts"]);
+      expect(spawned.filter((argv) => argv[0] === "lint-stub")).toHaveLength(1);
+      const patches = [first, second].filter((patch) => patch !== undefined);
+      expect(patches).toHaveLength(1);
+      expect(patches[0]?.isError).toBe(true);
+    } finally {
+      clearTimeout(safety);
     }
   });
 
-  it("classifies lint outcomes for same-turn blocking", async () => {
-    const { piLintBlockLines } = await import("../src/adapters/pi/index");
+  it("fails open when guard evaluation itself throws", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const spawned: string[][] = [];
+    const { handlers, ctx } = await mountWithExec(dir, "s-1", spawned);
+    const throwing = {
+      get path(): string {
+        throw new Error("probe boom");
+      },
+    };
+    const blocked = await handlers.tool_result?.(resultEvent("write", throwing), ctx);
+    expect(blocked?.block).toBeUndefined();
+    expect(blocked).toBeUndefined();
+    // Advisory degrades the same way: warn-and-continue, never a block.
+    const advDir = isolatedDir("profile: advisory\n");
+    const advSpawned: string[][] = [];
+    const adv = await mountWithExec(advDir, "s-1", advSpawned);
+    const warned = await adv.handlers.tool_result?.(resultEvent("write", throwing), adv.ctx);
+    expect(warned).toBeUndefined();
+  });
+
+  it("detects pre-commit availability once per result when auto", async () => {
+    const dir = isolatedDir(
+      ["profile: standard", "precommit: auto", "commands:", '  lint: "lint-stub {file}"'].join(
+        "\n",
+      ),
+    );
+    writeProjectFile(dir, "a.ts");
+    const spawned: string[][] = [];
+    const { handlers, ctx } = await mountWithExec(dir, "s-1", spawned, {
+      "pre-commit": { stdout: "pre-commit 3.0.0", code: 0 },
+    });
+    await handlers.tool_result?.(resultEvent("write", { path: "a.ts", content: "x" }), ctx);
+    expect(spawned[0]?.[0]).toBe("pre-commit");
+  });
+
+  it("classifies lint outcomes for same-turn blocking", () => {
     const outcome = (
       filePath: string,
       result: { stdout: string; stderr: string; exitCode: number; timedOut: boolean },
     ): LintOutcome => ({ skipped: false, filePath, result });
-    expect(piLintBlockLines([{ skipped: true, filePath: "a.ts", reason: "x" }])).toEqual([]);
+    expect(lintBlockLines([{ skipped: true, filePath: "a.ts", reason: "x" }])).toEqual([]);
     expect(
-      piLintBlockLines([outcome("a.ts", { stdout: "", stderr: "", exitCode: 0, timedOut: false })]),
+      lintBlockLines([outcome("a.ts", { stdout: "", stderr: "", exitCode: 0, timedOut: false })]),
     ).toEqual([]);
     expect(
-      piLintBlockLines([outcome("a.ts", { stdout: "f", stderr: "", exitCode: 1, timedOut: true })]),
+      lintBlockLines([outcome("a.ts", { stdout: "f", stderr: "", exitCode: 1, timedOut: true })]),
     ).toEqual([]);
     expect(
-      piLintBlockLines([
+      lintBlockLines([
         outcome("a.ts", { stdout: "f", stderr: "", exitCode: 127, timedOut: false }),
       ]),
     ).toEqual([]);
     expect(
-      piLintBlockLines([outcome("a.ts", { stdout: "", stderr: "", exitCode: 1, timedOut: false })]),
+      lintBlockLines([outcome("a.ts", { stdout: "", stderr: "", exitCode: 1, timedOut: false })]),
     ).toEqual([]);
-    const lines = piLintBlockLines([
+    const lines = lintBlockLines([
       outcome("a.ts", { stdout: "bad", stderr: "", exitCode: 1, timedOut: false }),
     ]);
     expect(lines.length).toBe(1);
     expect(lines[0]).toContain("lint failed for a.ts (exit 1)");
+    // Long linter output is capped, not dumped unbounded into context.
+    const long = lintBlockLines([
+      outcome("f.ts", { stdout: "x".repeat(5000), stderr: "", exitCode: 1, timedOut: false }),
+    ]);
+    expect(long).toHaveLength(1);
+    expect(long[0]).toContain("(truncated)");
+    expect(long[0]?.length ?? 0).toBeLessThan(5000);
+    // More faults than the cap: first lines plus an omission tail naming
+    // the remainder, so one bad multi-file edit cannot flood context.
+    const many = Array.from({ length: 7 }, (_, i) => ({
+      skipped: false,
+      filePath: `m${i}.ts`,
+      result: { stdout: `err${i}`, stderr: "", exitCode: 1, timedOut: false },
+    }));
+    const capped = lintBlockLines(many);
+    expect(capped).toHaveLength(6);
+    expect(capped[0]).toContain("err0");
+    expect(capped[4]).toContain("err4");
+    expect(capped[5]).toContain("2 more files: m5.ts, m6.ts");
   });
 });

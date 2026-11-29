@@ -1,6 +1,6 @@
 /**
- * Pi adapter (plan 29 slices 1–2: lifecycle, constitution, duties,
- * pre-flight, guardrails).
+ * Pi adapter (plan 29 slices 1–3: lifecycle, constitution, duties,
+ * pre-flight, guardrails, post-edit feedback).
  *
  * One logic, three wirings: every verdict, reason string, and gate
  * evaluation comes from core. This module is only wiring: Pi event
@@ -8,7 +8,7 @@
  * injection. It must not import OpenCode or DSH adapter code.
  *
  * Seams touched: events (`session_start`, `session_shutdown`,
- * `before_agent_start`, `tool_call`). Later slices add `tool_result`,
+ * `before_agent_start`, `tool_call`, `tool_result`). Later slices add
  * `agent_before_settle`, tools, and commands.
  *
  * Directory: `ctx.cwd` of the starting session. An empty `cwd` stays
@@ -234,7 +234,7 @@ interface PiSessionScope {
   injected: Map<string, string>;
   /** Startup drift mention attempted (best-effort, once per session). */
   driftDone: boolean;
-  /** Drift line computed on the first run, re-desired on later runs. */
+  /** Drift line computed on the first run, reused on later runs. */
   driftLine: string | null;
 }
 
@@ -285,10 +285,11 @@ const TRUNCATED_SUFFIX = "… (truncated)";
  * (timeouts, spawn failures, missing binaries, silent crashes and silent
  * nonzero exits) is infra the model cannot fix by editing: log it and
  * keep gate tracking, never wedge the edit. Pure for testability. Twin
- * of the DSH adapter's classifier — kept local (not core) so neither
- * adapter imports the other.
+ * of the DSH adapter's `lintBlockLines` — kept local (not core) so
+ * neither adapter imports the other, and deliberately unprefixed like
+ * its `guardErrorDecision` twin: the module path already namespaces.
  */
-export function piLintBlockLines(outcomes: LintOutcome[]): string[] {
+export function lintBlockLines(outcomes: LintOutcome[]): string[] {
   const faults: Array<{ filePath: string; line: string }> = [];
   for (const outcome of outcomes) {
     if (outcome.skipped || outcome.result === undefined) {
@@ -830,7 +831,7 @@ export default function (pi: PiApi): void {
       // infra-looking lint outcomes stay accepted with the file tracked
       // for the gate. Unrelated result fields are preserved: `details`,
       // `usage`, and `structuredContent` ride along untouched.
-      const faults = piLintBlockLines(lintOutcomes);
+      const faults = lintBlockLines(lintOutcomes);
       const carryStructured =
         event.structuredContent !== undefined ? { structuredContent: event.structuredContent } : {};
       if (faults.length > 0 && current.config.profile !== "advisory") {
