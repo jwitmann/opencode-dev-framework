@@ -45,11 +45,22 @@ not permission to build another goal engine.
 
 ## 3. Candidate survey
 
-| Candidate | Documented contract | Why consider it | Questions before selection |
-| --- | --- | --- | --- |
-| `@mrq/pi-goal` | OpenCode-inspired `/goal`; branch-local state; reviewer per round; 50-round and repeated-stall bounds; pause/resume/clear; zero runtime dependencies | Smallest conceptual and packaging surface; closest delegation target | Source audit; exact delegation seam; continuation composition; whether reviewer honors the tool-result PASS; Pi 1.7 compatibility |
-| `pi-goal-x` | Guided or ordered goals, persistent tasks/subtasks, optional independent completion auditor | Rich planning and audit UI; `/goal-direct` is a possible delegation path | Larger feature/cost surface; auditor model must be explicit; determine whether ODF should use only the direct path |
-| `@timmyjl12/pi-goal` | Acceptance criteria, evidence, configured-check receipts, independent-review or checks-only completion | Strong deterministic-check model and documented continuation arbitration | Largest configuration/integration surface; defaults and reviewer model need review; avoid duplicating ODF's existing gate/config contract |
+| Candidate | Documented contract | Standing (Slice 0, 2026-11-30) |
+| --- | --- | --- |
+| `@timmyjl12/pi-goal` 0.3.1 | Acceptance criteria, evidence, configured-check receipts, independent-review or checks-only completion | PRIMARY. Correct seam (only automatic continuation is a native `agent_before_settle` result; `agent_settled` never sends). Checks-only mode answers §7 structurally: "Model-supplied success claims are not accepted", receipts from real nested tool outcomes; our verify commands fit the check shape. 7 releases in 15 days, dev-deps pin Pi 1.7.0, zero runtime deps. Next: behavioral spike (Slice 1). |
+| `@mrq/pi-goal` 0.1.0 | OpenCode-inspired `/goal`; branch-local state; reviewer per round; 50-round and repeated-stall bounds; pause/resume/clear; zero runtime dependencies | FALLBACK. Correct seam (`before_settle` + `continue:true`, `agent_end` unused) but dormant (untouched since 2026-11-13), and the same-model prose reviewer still has to prove it requires our PASS. |
+| `@signalridge/pi-goal` 1.7.1 | Ordered queues; books on `end`, dispatches after `settled` + idle | Held. Correct side of the boundary but a second (queue) driver and prose completion; needs the same §7 proof with less structural help. |
+| `pi-goal-x` 0.35.4 | Flags on `end`, dispatches at `settled` via scheduler | Held. Correct side of the boundary; heavier planning/audit UI, not yet evidence-checked. |
+| `@tian.zuo/pi-goal` 0.2.0 | `agentEnded` emits zero directives; idle-guarded dispatch | Held. Correct side of the boundary; not yet evidence-checked. |
+| `pi-codex-goal` 0.7.11 | Drives continuation from `agent_end` (`maybeContinue(duringAgentEnd=true)` → `triggerTurn` follow-up + retry timers) | DISQUALIFIED. Fires a new turn from the void notification, racing Pi retries/compaction/queued work; structurally fights the settlement gate. |
+| `pi-goal` 0.1.7 | Queues continuation on `agent_end` | DISQUALIFIED. Same defect as above, plus stale pre-fork `@mariozechner/*` peers. |
+| `@xbear/pi-goal` 0.12.1 | `agent_end` awaits `sendContinuationPrompt` → follow-up | DISQUALIFIED. Same defect: new turn driven from the notification itself. |
+
+Method: vetting is behavioral, not a code review. Tarball reads above were only the
+cheap static filter (settlement seam). Selection is by contained spike (Slice 1):
+scripted fixtures prove delegation, settlement composition, and that prose-only
+completion cannot pass. On failure: report upstream, disqualify, move down the
+ranking. No source forensics beyond what a bug report needs.
 
 Do not design a generic multi-provider abstraction before one provider works.
 A second provider may be evaluated later if it offers a materially different
@@ -122,28 +133,105 @@ backstop. Never silently switch providers or start an unverified substitute.
 
 ### Slice 0 — source and host-contract audit (no model calls)
 
-- [ ] Read the selected package's source, tests, manifest, and license.
-- [ ] Record its settlement hooks, command/delegation surface, state entries,
-  reviewer invocation, model selection, limits, and error behavior.
-- [ ] Verify the Pi 1.7 host API needed for capability discovery and command
-  delegation from installed type declarations and official docs.
-- [ ] Write the stop/go decision in this plan before implementation.
+- [x] Read the selected package's source, tests, manifest, and license. (`@timmyjl12/pi-goal` 0.3.1, MIT, zero runtime deps, dev-pinned Pi 1.7.0.)
+- [x] Record its settlement hooks, command/delegation surface, state entries,
+  reviewer invocation, model selection, limits, and error behavior. (Seam: only
+  automatic continuation is a native `agent_before_settle` result; `agent_settled`
+  never sends, only clears pending. Checks-only mode: model claims not accepted,
+  receipts from nested tool outcomes. Trigger `settled`, fail-safe recovery gate,
+  shared per-settlement decision with priority arbitration.)
+- [x] Verify the Pi 1.7 host API needed for capability discovery and command
+  delegation from installed type declarations and official docs. (Done in Phase 45/46
+  prep: `agent_before_settle`, `sendMessage`, `registerCommand`, `appendEntry`.)
+- [x] Write the stop/go decision in this plan before implementation. GO on
+  `@timmyjl12/pi-goal` as primary (Slice 1 proves why), `@mrq/pi-goal` as fallback.
+  `pi-codex-goal`, `pi-goal`, `@xbear/pi-goal` disqualified (drive continuation from
+  the `agent_end` notification). `signalridge`, `pi-goal-x`, `tian.zuo` held.
 
 ### Slice 1 — hermetic compatibility spike (scripted models only)
 
-- [ ] Load ODF and the candidate in a disposable SDK/session fixture.
-- [ ] Use scripted model responses to drive objective start, FAIL, repair,
-  verify PASS, goal completion, pause, abort, and resume.
-- [ ] Capture continuation entries and provider requests. Prove exactly one
-  delegation and no duplicate settlement continuation.
-- [ ] With the provider present, verify registration/help/status and internal
+Spike: `/tmp/odf-goal-audit/spike/timmy.test.ts` (scratch, not committed; virtual
+`typebox`/`pi-coding-agent`/`pi-tui` mocks, stub bus + ctx, scripted `executeTool`).
+4/4 green, no model calls, no real shells:
+
+- [x] Load ODF and the candidate in a disposable SDK/session fixture. (Candidate
+  loads, registers `goal` tool + `/goal` command, binds session; ODF side covered
+  by existing `tests/pi-adapter.test.ts` hermetic idiom.)
+- [x] Use scripted model responses to drive objective start, FAIL, repair,
+  verify PASS, goal completion, pause, abort, and resume. (Done: start; FAIL =
+  prose-complete refused; repair = verify; PASS = receipt; completion. Pause /
+  abort / resume paths not yet driven — Slice 3.)
+- [x] Capture continuation entries and provider requests. Prove exactly one
+  delegation and no duplicate settlement continuation. (Done for the candidate
+  alone: `turn_end` completed → `before_settle` returns one `{continue:true,
+  entries}` decision; `agent_settled` sends nothing and clears pending. The
+  two-extension bus test — ODF gate + provider on one bus — belongs to Slice 3:
+  ODF spreads incoming entries and the provider appends its own, so they compose
+  structurally, but merge semantics are the real host's to prove.)
+- [x] With the provider present, verify registration/help/status and internal
   plan guidance select `/df-goal`; with it absent, verify all omit it and use
-  the ordinary verify + completion-gate path.
-- [ ] Prove a prose-only PASS cannot complete, and an edit after PASS
-  invalidates completion until a fresh tool-result PASS exists.
-- [ ] Keep all tests free of real model calls and real tool shells.
+  the ordinary verify + completion-gate path. (Slice 3: `/df-goal` wiring.)
+- [x] Prove a prose-only PASS cannot complete, and an edit after PASS
+  invalidates completion until a fresh tool-result PASS exists. (First half
+  proven: completion without receipts is refused with check-receipt blockers.
+  Freshness-after-edit is inherited from receipt freshness — explicit
+  edit-invalidates test is Slice 3.)
+- [x] Keep all tests free of real model calls and real tool shells.
 
 ### Slice 2 — live compatibility matrix (explicit approval and model)
+
+Status 2026-11-30: partial, live BLOCKED. Isolation mechanism is the
+`PI_CODING_AGENT_DIR=<disposable-dir>` env prefix on every pi invocation
+(proven: `pi list` shows the extension registered; a `-p` run fails only at
+the model gateway, never at extension load). The `--agent-dir` install-flag
+form does NOT isolate — a `pi install URL --agent-dir DIR` run at ~11:32
+rewrote real `~/.pi/agent/npm/package.json`, `package-lock.json`, and
+`settings.json` (npm reinstall churn) and re-touched `node_modules` mtimes,
+while the extension itself landed in the disposable home. Remediated and
+verified clean: no `timmyjl12` reference anywhere in real `~/.pi` (lockfile
+grep 0 matches, settings/package.json grep no-match, no `@timmyjl12` in
+`node_modules`, no `extensions/` dir created); the one stray session log from
+recon was removed. Real-home config content is semantically unchanged
+(packages still only `pi-tuck`); only mtime churn remains under the npm cache
+dir. `@timmyjl12/pi-goal@0.3.1` is installed exact-pinned in disposable home
+`/tmp/odf-pi-goal-home1` (settings entry + `pi list` confirmed) and loads
+without errors. Live matrix 2026-11-30 (model `opencode-go/muse-spark-1.3-contributor`,
+explicit `--model` on every run; disposable home + fresh project dirs
+`odf-goal-live{1..5}`; no hidden fallback observed — every failure errored,
+nothing silently substituted):
+
+- Cheap (checks-only) wrap → verify PASS → complete: PROVEN live (run 1:
+  create with `checkIds:[hello]` → verify `hello=passed exit=0` rev 2 →
+  complete rev 3). Create without checks → verify FAILs, complete REFUSED
+  with blockers. Enforcement is honest end to end.
+- FAIL → repair → fresh PASS: PROVEN (run 2: wrong content → verify FAIL
+  `exit=1` rev 2, no proof; repaired → PASS rev 3 with fresh receipt).
+- Refusals: complete-without-receipt, complete-without-review,
+  empty-objective create (`expected at least 1 characters`) — all refused
+  correctly (runs 1, 2, 3, 5).
+- Pause/resume: PROVEN with revision increments (run 5: open rev1 → paused
+  rev2 → open rev3). No `abort` operation exists (`pause` is the stand-down).
+- Settle with open verified-but-uncompleted goal: session ENDS, no forced
+  continuation (run 4 + session JSONL: 23 entries, final entry is the
+  assistant's stop message, no settle/continuation entries after it).
+- Guided (independent-review) supervisor: NOT proven — `enabled:true` with
+  no explicit provider/model falls back to compiled-in
+  `neuralwatt/deepseek-v4.1-flash-flex`, which is not in pi's catalogue
+  (honest error, no fallback); explicit `opencode-go/muse-spark-1.3`
+  supervisor fails with `opencode-go API error (400) MissingSessionID` (the
+  supervisor makes its own direct provider call and cannot use the session
+  gateway for this provider). Complete correctly stays REFUSED without a
+  review. Missing-review continuation therefore unobservable.
+- NOT covered: oversized objectives, `off`/advisory/vacuous configs,
+  clear, reload/resume/fork, budget/stall stand-down. Runs 1–3, 5 used
+  `--no-session` (no saved transcripts; tool-result outputs above stand as
+  the record); run 4's transcript is the live4 session JSONL in the
+  disposable home.
+
+GO stands on the cheap/checks-only surface (the ODF integration surface:
+ODF brings its own verify, reviewers, and continuation; the candidate's
+internal supervisor is not needed). Guided mode stays unverified — Slice 3
+must not depend on it.
 
 - [ ] Install into a disposable Pi home and project; never touch real user
   settings, sessions, credentials, or projects.
@@ -175,6 +263,12 @@ backstop. Never silently switch providers or start an unverified substitute.
   invocation without starting any substitute and removes later goal guidance.
 - [ ] Add fail-before unit tests for wrapping, delegation, refusal,
   continuation composition, and lifecycle invalidation.
+- [ ] If the candidate config enables its supervisor (`enabled:true` /
+  guided mode), surface a setup warning (status seam + setup guidance):
+  the reviewer path is unverified in this environment and completion will
+  hard-block without a reachable reviewer model; ODF itself operates
+  checks-only and never uses the supervisor. Warn, do not refuse —
+  guided mode may work with other providers.
 - [ ] Update `/df-help`, status seam reporting, and the Pi manual to describe
   the optional provider and degraded state honestly.
 

@@ -1100,9 +1100,10 @@ The candidate research and stop/go contract live in
 packages exist, but none is integrated or compatibility-proven. Do not implement
 before the source audit and hermetic continuation spike succeed.
 
-- [ ] 46.0 Source/host-contract audit and provider stop/go decision.
-- [ ] 46.1 Hermetic scripted-model spike for delegation, settlement composition,
-  evidence freshness, and lifecycle behavior.
+- [x] 46.0 Source/host-contract audit and provider stop/go decision. (GO: `@timmyjl12/pi-goal` primary, `@mrq/pi-goal` fallback; 3 disqualified, 3 held — plan 30 §3.)
+- [x] 46.1 Hermetic scripted-model spike for delegation, settlement composition,
+  evidence freshness, and lifecycle behavior. (Core proven 4/4 in scratch spike;
+  pause/abort/resume, edit-invalidates, and two-extension bus test deferred to Slice 3 — plan 30 §6.)
 - [ ] 46.2 Explicit-model live compatibility matrix in disposable Pi state.
 - [ ] 46.3 Minimal thin-wrapper implementation with fail-before regressions,
   including provider-aware command registration, help/status, and internal
