@@ -22,6 +22,11 @@ fi
 
 cd "$(dirname "$0")/.."
 
+if [ -n "$(git status --porcelain)" ]; then
+  echo "Working tree dirty — commit or stash unrelated changes, then re-run." >&2
+  exit 1
+fi
+
 echo "==> Running validation..."
 npm run check
 npm run lint:md
