@@ -1104,14 +1104,19 @@ before the source audit and hermetic continuation spike succeed.
 - [x] 46.1 Hermetic scripted-model spike for delegation, settlement composition,
   evidence freshness, and lifecycle behavior. (Core proven 4/4 in scratch spike;
   pause/resume proven live, two-extension bus proven live in Slice 3;
-  edit-invalidates and abort/clear remain deferred — plan 30 §6.)
+  edit-invalidates proven live (Slice 2b `live6`: PASS → edit → complete
+  REFUSED, re-verify honestly FAILS, complete REFUSED again); clear/abort
+  resolved structurally + live (clear = deselect-only, no abort op) — plan 30 §6.)
 - [x] 46.2 Explicit-model live compatibility matrix in disposable Pi state.
   (5 runs on `opencode-go/muse-spark-1.3-contributor`: cheap wrap → verify
   PASS → complete; FAIL → repair → fresh PASS; all refusal paths; pause/
   resume; settle-with-open-goal ends the session; registration + text
-  dispatch + checks-attached composition on a two-extension bus. Deferred:
-  guided/supervisor (unreachable reviewer plumbing), oversized/off/
-  advisory/clear/reload/fork/budget — plan 30 §6.)
+  dispatch + checks-attached composition on a two-extension bus. Slice 2b
+  closed the leftovers: oversized refused live (>8,000), off/advisory/
+  vacuous unit-proven (no live turn can add evidence), clear/reload/fork
+  live (deselect-only, records persist, selection session-only),
+  budget/stall structurally absent (dispatch TTL only, gate.max_blocks
+  backstop). Guided/supervisor stays intentionally unused — plan 30 §6.)
 - [x] 46.3 Minimal thin-wrapper implementation with fail-before regressions,
   including provider-aware command registration, help/status, and internal
   delegation/setup guidance. (Core `unavailableHint`; Pi `df-goal` with

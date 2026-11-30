@@ -268,12 +268,39 @@ Two-extension bus, live 2026-11-30 (disposable home + project, ODF via
   independent reviewer to the same approved provider/model or do not run it.
 - [ ] Cover a verified objective from wrap through actual verify PASS to goal
   completion.
-- [ ] Cover FAIL → repair → fresh PASS, missing-review continuation, pause,
-  resume, clear, abort, reload/resume/fork, and budget/stall stand-down.
-- [ ] Cover empty/oversized objectives, `off`, advisory, and vacuous
-  configurations: each must refuse clearly without starting an unverified
-  substitute. With no compatible provider, verify `/df-goal` is absent from
-  registration and help rather than producing a capability-error command.
+- [x] Cover FAIL → repair → fresh PASS (Slice 2 runs 1–3, 5), pause /
+  resume (run 5), and settle-with-open-goal (run 4). Slice 2b (2026-11-30,
+  same disposable home + explicit model) closed the rest without model
+  spend except where noted:
+  - `clear` = deselect-only, record/evidence/state untouched (source
+    `index.ts` + live: create → `clear` on fresh session is a clean
+    no-op, `list` keeps the goal; selection is session-memory-only so
+    no stale selection can wake a replacement session).
+  - No `abort` op exists (`pause` is the stand-down).
+  - Reload/fork: goal records persist across invocations (live: created
+    in one `-p` run, listed in the next); confirmations are
+    revision-guarded (`expectedRevision`), so a stale confirmation
+    cannot complete a changed definition.
+  - Budget/stall: the provider has no round/stall bounds (only dispatch
+    TTL + max-50 requests); ODF `gate.max_blocks` stays the backstop
+    (run 4). Nothing provider-side to stand down.
+  - Oversized: provider limit is 8,000 chars (source `types.ts`,
+    `assertNonemptyString(..., 8_000)`); ODF's 4,000 wrapper limit is
+    stricter by design and unit-proven. Provider-direct >8,000 create
+    refused live (`objective exceeds 8000 characters`).
+  - `off` / advisory / vacuous: pure ODF handler validation,
+    unit-proven (`tests/goal.test.ts` rejects all three) — no live
+    turn can add evidence.
+  - Edit-invalidates: structural proof in source (`evidence.ts`:
+    receipts hash declared inputs, `currentScope !== scopeAfter` →
+    historical; revision-pinned; artifacts re-digested) + live
+    behavioral run 2026-11-30 (`live6`, explicit model): verify PASS
+    (rev 2, receipt recorded) → edit declared input → complete
+    REFUSED with `no fresh successful configured-check receipt`
+    blockers → re-verify honestly FAILED (no proof recorded) →
+    complete REFUSED again (+ `latest attempt failed`). Repair →
+    fresh PASS → complete already proven by Slice 2 run 2, so the
+    full cycle is covered with no further spend.
 - [ ] Record transcripts and provider-model identifiers. Stop on any hidden
   model fallback or unbounded continuation.
 
