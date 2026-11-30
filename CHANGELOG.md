@@ -6,6 +6,61 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [v1.14.0] - 2026-11-30
+
+### Features
+
+- Pi adapter slice 0 spike and slice 1 lifecycle/constitution ([`d979072`](https://github.com/jwitmann/opencode-dev-framework/commit/d979072f2ab352199cc64d2e0a40bf856015edde))
+- Pi adapter slice 2 pre-flight and guardrails ([`6f68e2c`](https://github.com/jwitmann/opencode-dev-framework/commit/6f68e2cb075dc8ec89b0c45dfac21c34ffa62bab))
+- Pi adapter slice 3 tracking and post-edit format/lint ([`9f6ae1f`](https://github.com/jwitmann/opencode-dev-framework/commit/9f6ae1ff05db0e04666e5eff0205f8ab23543986))
+- Pi adapter slice 3 tracking and post-edit format/lint ([`1fdfc56`](https://github.com/jwitmann/opencode-dev-framework/commit/1fdfc5664a373cd063dcb19a6ab1355abd43e357))
+- Pi adapter slice 4 settlement gate ([`513abf6`](https://github.com/jwitmann/opencode-dev-framework/commit/513abf6a7a2ed1bef9335b322dae3ed9ae87d8b4))
+- Pi adapter slice 4 settlement gate ([`f0691f3`](https://github.com/jwitmann/opencode-dev-framework/commit/f0691f385305eafa7519da2c0c2b6c172f952304))
+- Pi adapter slice 5 tools and commands ([`9963e6c`](https://github.com/jwitmann/opencode-dev-framework/commit/9963e6c6e0d79d7eec2ba6a5c8c5ceea9b2a82a1))
+- Pi adapter slice 5 tools and commands ([`d46cb78`](https://github.com/jwitmann/opencode-dev-framework/commit/d46cb788c1a0b0cf5f264e74b6e9971ad2e69552))
+- Pi adapter slice 6 specialist subprocess dispatch ([`04a8b2a`](https://github.com/jwitmann/opencode-dev-framework/commit/04a8b2aeb710a282ad38f4f9b016fd6e457e5a56))
+- Pi adapter slice 6 specialist dispatch + exec transport fix ([`71fe1de`](https://github.com/jwitmann/opencode-dev-framework/commit/71fe1de22026ffaf348d221f9983506f3353bfc7))
+- settle-time pre-flight backstop closes shell-write bypass ([`2d48702`](https://github.com/jwitmann/opencode-dev-framework/commit/2d48702c73d35e7a7ddeb53e63d94b734af6e185))
+
+### Fixes
+
+- harden Pi session state and completion races ([`da95676`](https://github.com/jwitmann/opencode-dev-framework/commit/da9567664bb255c52f2406275c07b78b1918a302))
+- verdict-aware guardrail reasons; warn logs stop claiming blocks ([`77418f4`](https://github.com/jwitmann/opencode-dev-framework/commit/77418f48a753e339891bd7e897e7ba0fb43df506))
+
+### Documentation
+
+- record v1.13.2 npm publication ([`93e5f14`](https://github.com/jwitmann/opencode-dev-framework/commit/93e5f145ae426af9a0f6111c2d942c23222cf571))
+- record host expansion survey ([`2cade01`](https://github.com/jwitmann/opencode-dev-framework/commit/2cade01ac369fc28e9877d556ccd4312a8fcffa7))
+- separate shared and adapter guides ([`2566afb`](https://github.com/jwitmann/opencode-dev-framework/commit/2566afb0a1495947e9a37b53a71230bd0b5dd973))
+- clarify contributor and adapter guidance ([`0afc18c`](https://github.com/jwitmann/opencode-dev-framework/commit/0afc18c986b7bb24ab7d7cdf21b6a37008db6234))
+- add upgrade and removal lifecycle ([`44d7c32`](https://github.com/jwitmann/opencode-dev-framework/commit/44d7c3259965711287b08ceeb92b1fe2db7f233e))
+- add team setup guidelines ([`d4a58a5`](https://github.com/jwitmann/opencode-dev-framework/commit/d4a58a597e11419e664fe6fb62aa3f4531482c1f))
+- add GitHub contribution templates ([`ac76401`](https://github.com/jwitmann/opencode-dev-framework/commit/ac764016b28cf3764cb203e3de9df857dc899b7a))
+- survey Kimi Code and Antigravity ([`82bc3e4`](https://github.com/jwitmann/opencode-dev-framework/commit/82bc3e43310d330c091d51ebb3289d0a0133ff07))
+- define host-support ownership boundary ([`48ed454`](https://github.com/jwitmann/opencode-dev-framework/commit/48ed4543c5418c91dfbec3e6b498a018f7136f67))
+- record BAS feature-transfer candidates ([`d493b3f`](https://github.com/jwitmann/opencode-dev-framework/commit/d493b3f6eb26a931065edfd65f5123601e17aa82))
+- plan Pi adapter implementation ([`4b6ae17`](https://github.com/jwitmann/opencode-dev-framework/commit/4b6ae178da87a9d5e6280173e77045cbdac393e6))
+- mark Pi slice 3 done with final evidence ([`bfef7e9`](https://github.com/jwitmann/opencode-dev-framework/commit/bfef7e9d75c377a90dc2c01c6513c57c8cb72dd0))
+- correct slice-3 test count to 14 ([`f3fea7c`](https://github.com/jwitmann/opencode-dev-framework/commit/f3fea7c641a501238952890ecf739b0dcf30e654))
+- Pi adapter manual, live matrix receipt, and support updates ([`8d105eb`](https://github.com/jwitmann/opencode-dev-framework/commit/8d105eb719dceb0648b362e518f185e46bf3b7fc))
+- tick Plan 29 completion checkbox ([`ff84e00`](https://github.com/jwitmann/opencode-dev-framework/commit/ff84e003698a9f897fcebd4385b40b33452aa2e7))
+- record dev_framework_verify PASS in Plan 29 receipt ([`e765f40`](https://github.com/jwitmann/opencode-dev-framework/commit/e765f40b287d4d8d5f5f3c240d640f88a4cc4067))
+- plan optional Pi goal integration ([`e6ce00c`](https://github.com/jwitmann/opencode-dev-framework/commit/e6ce00c0180a4feb0e9a4ae27590907842675fda))
+- absence-claim rule and review battery ledger ([`c6ea7c7`](https://github.com/jwitmann/opencode-dev-framework/commit/c6ea7c7a50e8c26cbc5bca8f5e884e3766b05c4e))
+- close 46.4 with Pi provider install guide ([`6daf3d0`](https://github.com/jwitmann/opencode-dev-framework/commit/6daf3d00e61abc58b71a7b2d01872936ce5d1f30))
+- mark Pi df-goal shipped — fix stale deferred/not-registered lines ([`0c161c5`](https://github.com/jwitmann/opencode-dev-framework/commit/0c161c57e081c6844e90c7f27a1e0bca2a10dcc2))
+
+### Other
+
+- separate install from quickstart ([`1763ccb`](https://github.com/jwitmann/opencode-dev-framework/commit/1763ccb21a7847e91e07b477e70b1de98f7cd99b))
+- record Pi goal vetting — timmy GO via checks-only, live matrix, isolation rule ([`98e29b1`](https://github.com/jwitmann/opencode-dev-framework/commit/98e29b1b3cc0cfec9f6228e25cc09c2c6b06309a))
+- biome format harness files (pre-existing check failure) ([`8c1e22a`](https://github.com/jwitmann/opencode-dev-framework/commit/8c1e22a9fa1067f71b9994a7c350879b97f70877))
+- conditional /df-goal via timmyjl12/pi-goal with checks-only delegation ([`3de0696`](https://github.com/jwitmann/opencode-dev-framework/commit/3de0696fc178c08887c26aa5162fbdaf8f2135f4))
+- close 46.4 — Pi goal integration complete ([`7e7a298`](https://github.com/jwitmann/opencode-dev-framework/commit/7e7a298d511463143c386b635271d083d3ece599))
+- frame supervisor as intentionally unused, checks-only intended mode ([`7fde537`](https://github.com/jwitmann/opencode-dev-framework/commit/7fde537a2ecb4632f3617a4ba957c15b865066d0))
+- close Slice 2b deferred gaps — edit-invalidates proven live, rest triaged ([`39691f8`](https://github.com/jwitmann/opencode-dev-framework/commit/39691f87417797a23c94537feead857e681b8d64))
+- mark Phase 46 complete — fix stale proposed/deferred status lines ([`37f07c8`](https://github.com/jwitmann/opencode-dev-framework/commit/37f07c8b7567f4fced46658a5f7495f95b29d91e))
+
 ## [v1.13.2] - 2026-11-27
 
 ### Fixes
