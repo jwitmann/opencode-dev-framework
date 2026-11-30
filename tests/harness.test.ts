@@ -385,10 +385,7 @@ describe("evaluateCompletion", () => {
     });
 
     it("catches edits the hook never saw (git-detected, shell-made) once the artifact exists it passes", async () => {
-      await writeArtifact(
-        REVIEW_ARTIFACT_REL,
-        REVIEW_BODY.replace("src/a.ts", "src/via-shell.ts"),
-      );
+      await writeArtifact(REVIEW_ARTIFACT_REL, REVIEW_BODY.replace("src/a.ts", "src/via-shell.ts"));
       await writeArtifact(PREFLIGHT_ARTIFACT_REL, PREFLIGHT_BODY);
       const { deps } = makeDeps(
         {
@@ -398,8 +395,7 @@ describe("evaluateCompletion", () => {
         },
         {
           trackerFiles: [],
-          resultFor: (cmd) =>
-            cmd[0] === "git" ? { stdout: " M src/via-shell.ts\n" } : {},
+          resultFor: (cmd) => (cmd[0] === "git" ? { stdout: " M src/via-shell.ts\n" } : {}),
         },
       );
       const verdict = await evaluateCompletion(deps);
@@ -407,10 +403,7 @@ describe("evaluateCompletion", () => {
     });
 
     it("blocks git-detected shell edits when the artifact is missing", async () => {
-      await writeArtifact(
-        REVIEW_ARTIFACT_REL,
-        REVIEW_BODY.replace("src/a.ts", "src/via-shell.ts"),
-      );
+      await writeArtifact(REVIEW_ARTIFACT_REL, REVIEW_BODY.replace("src/a.ts", "src/via-shell.ts"));
       const { deps } = makeDeps(
         {
           profile: "standard",
@@ -419,8 +412,7 @@ describe("evaluateCompletion", () => {
         },
         {
           trackerFiles: [],
-          resultFor: (cmd) =>
-            cmd[0] === "git" ? { stdout: " M src/via-shell.ts\n" } : {},
+          resultFor: (cmd) => (cmd[0] === "git" ? { stdout: " M src/via-shell.ts\n" } : {}),
         },
       );
       const verdict = await evaluateCompletion(deps);

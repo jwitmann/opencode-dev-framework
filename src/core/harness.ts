@@ -908,20 +908,20 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
       : preflightOpen
         ? preflightOpenMessage(currentFiles, config.preflight)
         : reviewState === "thin"
-        ? thinReviewMessage(currentFiles)
-        : reviewState === "template"
-          ? templateReviewMessage(currentFiles, reviewAssessment)
-          : reviewState === "stale"
-            ? staleReviewMessage(
-                currentFiles,
-                reviewAssessment.uncovered,
-                reviewAssessment.predatesChanges,
-              )
-            : reviewMissing
-              ? reviewMissingMessage(currentFiles)
-              : effectiveReport.ran
-                ? `completion gate passed\n${summarizeGate(effectiveReport)}`
-                : `completion gate passed (${effectiveReport.reason ?? "nothing to run"})`;
+          ? thinReviewMessage(currentFiles)
+          : reviewState === "template"
+            ? templateReviewMessage(currentFiles, reviewAssessment)
+            : reviewState === "stale"
+              ? staleReviewMessage(
+                  currentFiles,
+                  reviewAssessment.uncovered,
+                  reviewAssessment.predatesChanges,
+                )
+              : reviewMissing
+                ? reviewMissingMessage(currentFiles)
+                : effectiveReport.ran
+                  ? `completion gate passed\n${summarizeGate(effectiveReport)}`
+                  : `completion gate passed (${effectiveReport.reason ?? "nothing to run"})`;
   const summary = weakened ? `${weakeningSection(weakenings)}\n\n${baseSummary}` : baseSummary;
   if (deps.passCache !== undefined) {
     if (ok && effectiveReport.ran && fingerprint !== null) {
