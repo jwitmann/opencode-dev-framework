@@ -9,14 +9,17 @@ import {
   type DshPostDecision,
   type DshPreDecision,
   extractStructuredFindings,
-  guardErrorDecision,
   isChildAgent,
-  lintBlockLines,
   SPECIALIST_FINDINGS_SCHEMA,
 } from "../src/adapters/dsh/index";
 import { clearConfigCache, loadConfig } from "../src/core/config";
-import type { LintOutcome } from "../src/core/lint";
-import { checkToolCall, decideFileGuard, decideShellGuard } from "../src/core/protect";
+import { type LintOutcome, lintBlockLines } from "../src/core/lint";
+import {
+  checkToolCall,
+  decideFileGuard,
+  decideShellGuard,
+  guardErrorDecision,
+} from "../src/core/protect";
 
 function writeConfig(directory: string, body: string): void {
   writeFileSync(join(directory, ".opencode-dev-framework.yml"), body);
@@ -351,6 +354,7 @@ describe("DSH adapter (plan 25 slice 4)", () => {
 
   it("guardErrorDecision fails closed except in advisory", () => {
     expect(guardErrorDecision("advisory")).toBe("allow");
+    expect(guardErrorDecision("off")).toBe("allow");
     expect(guardErrorDecision("standard")).toBe("deny");
     expect(guardErrorDecision("strict")).toBe("deny");
   });

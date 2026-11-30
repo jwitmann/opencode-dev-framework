@@ -1,13 +1,14 @@
 /**
  * Guardrail logic: match tool calls against protected paths and dangerous
  * shell commands. Pure functions — the OpenCode hook wiring lives in
- * src/adapters/opencode/index.ts, the DSH wiring in src/adapters/dsh/.
+ * src/adapters/opencode/index.ts, the DSH wiring in src/adapters/dsh/,
+ * and the Pi wiring in src/adapters/pi/.
  */
 
 import { basename, isAbsolute, relative } from "node:path";
 import { compileGlobMatchers } from "./command-utils.js";
 import type { OpenCodePermission } from "./registry.js";
-import type { ResolvedConfig } from "./types.js";
+import type { Profile, ResolvedConfig } from "./types.js";
 
 export type GuardDecision = "allow" | "warn" | "deny";
 
@@ -423,4 +424,17 @@ export function toPermissionGuard(
     return result.decision === "allow" ? null : result;
   }
   return null;
+}
+
+/**
+ * What a guard *evaluation failure* (not a verdict — an exception) does.
+ * Profile-dependent like every other enforcement decision: advisory and
+ * off report and allow; standard/strict fail closed (unknown =
+ * untrusted). Pure for testability. (`off` never reaches evaluation —
+ * the kill switch returns first — but mapping it to allow keeps the
+ * helper safe under any future call ordering.) Shared by the DSH and Pi
+ * adapters (previously a per-adapter twin in each).
+ */
+export function guardErrorDecision(profile: Profile): "allow" | "deny" {
+  return profile === "advisory" || profile === "off" ? "allow" : "deny";
 }

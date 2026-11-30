@@ -27,6 +27,7 @@ jobs:
 
       - run: npm run check
       - run: npm run lint:md
+      - run: npm run lint:dup
       - run: npm run typecheck
       - run: npm run test
       - run: npm run build

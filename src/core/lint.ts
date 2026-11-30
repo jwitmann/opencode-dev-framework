@@ -1,8 +1,9 @@
 /**
  * Per-edit lint: resolve the linter command for a changed file and run it
  * through an injectable command runner. Pure orchestration — the hook flows
- * live in `src/core/run-hooks.ts`, driven by thin registration in
- * `src/adapters/opencode/index.ts`.
+ * live in `src/core/run-hooks.ts`, driven by thin registration in the
+ * `src/adapters/*` wirings (OpenCode `execute.after`, DSH post-execute,
+ * Pi same-turn `tool_result`).
  */
 
 import { existsSync } from "node:fs";
@@ -261,8 +262,8 @@ export function resolveFormatCommand(
  * Files that no longer exist (deleted mid-session but still tracked) are
  * skipped with reason "file no longer exists" — never failed. Relative
  * `filePath` values resolve against `options.cwd`; pass `cwd` at call
- * sites (no production caller yet — the opencode adapter intentionally
- * never calls `formatFile`; see plan 25).
+ * sites. Called by the DSH (post-execute) and Pi (`tool_result`) adapters;
+ * the OpenCode adapter intentionally never calls `formatFile` (see plan 25).
  */
 export async function formatFile(
   run: RunCommand,
@@ -333,4 +334,72 @@ export function summarizeFormat(outcome: FormatOutcome): string {
     return `format failed for ${outcome.filePath} (exit ${result.exitCode})`;
   }
   return `format passed for ${outcome.filePath}`;
+}
+
+/** Cap for the linter-output body in one feedback line (the `lint failed for…` header adds a little more). */
+export const MAX_LINT_FEEDBACK_CHARS = 4000;
+
+/** Maximum fault lines in one block decision; the tail names the rest. */
+export const MAX_LINT_BLOCK_LINES = 5;
+
+/** Suffix marking truncated feedback; the char cap is exact by construction. */
+export const TRUNCATED_SUFFIX = "… (truncated)";
+
+/**
+ * Model-fault lint failures for a same-turn block decision. A finding
+ * blames the edit, so the model sees it as a failed tool call and fixes
+ * it in the same turn. A finding means: nonzero exit, no timeout, not
+ * the 127 command-not-found convention, and the linter actually printed
+ * something. Everything else (timeouts, spawn failures, missing binaries,
+ * silent crashes and silent nonzero exits) is infra the model cannot fix
+ * by editing: log it and keep gate tracking, never wedge the edit. Pure
+ * for testability. Shared by the DSH (post-execute block) and Pi
+ * (same-turn `tool_result`) adapters; previously a per-adapter twin in
+ * each.
+ */
+export function lintBlockLines(outcomes: LintOutcome[]): string[] {
+  const faults: Array<{ filePath: string; line: string }> = [];
+  for (const outcome of outcomes) {
+    if (outcome.skipped || outcome.result === undefined) {
+      continue;
+    }
+    if (outcome.result.timedOut || outcome.result.exitCode === 0) {
+      continue;
+    }
+    // Exit 127 is the command-not-found convention (shells and the
+    // adapter's own spawn transport both use it): the linter never ran.
+    if (outcome.result.exitCode === 127) {
+      continue;
+    }
+    const output = [outcome.result.stdout, outcome.result.stderr]
+      .map((part) => part.trim())
+      .filter((part) => part !== "")
+      .join("\n");
+    // A nonzero exit with no output anywhere is infra noise, not evidence:
+    // a linter with real findings prints them. The gate re-runs the same
+    // command and surfaces whatever it says.
+    if (output === "") {
+      continue;
+    }
+    const capped =
+      output.length > MAX_LINT_FEEDBACK_CHARS
+        ? `${output.slice(0, MAX_LINT_FEEDBACK_CHARS - TRUNCATED_SUFFIX.length)}${TRUNCATED_SUFFIX}`
+        : output;
+    faults.push({
+      filePath: outcome.filePath,
+      line: `lint failed for ${outcome.filePath} (exit ${outcome.result.exitCode}):\n${capped}`,
+    });
+  }
+  if (faults.length <= MAX_LINT_BLOCK_LINES) {
+    return faults.map((fault) => fault.line);
+  }
+  // Name the omitted files instead of asserting gate coverage: under the
+  // default `standard` profile the gate does not re-lint, so the tail is
+  // the only place the model learns which files still need attention.
+  const shown = faults.slice(0, MAX_LINT_BLOCK_LINES);
+  const omitted = faults.slice(MAX_LINT_BLOCK_LINES).map((fault) => fault.filePath);
+  return [
+    ...shown.map((fault) => fault.line),
+    `(findings omitted for ${omitted.length} more files: ${omitted.join(", ")})`,
+  ];
 }

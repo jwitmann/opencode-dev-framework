@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { detectedConfigYaml, detectProject } from "../src/core/detect";
+import { detectedConfigYaml, detectProject, renderCommandsYaml } from "../src/core/detect";
 
 function makeTempDir(): string {
   return mkdtempSync(join(tmpdir(), "odf-detect-"));
@@ -100,5 +100,29 @@ describe("detectedConfigYaml", () => {
     expect(yaml).toContain("format:");
     expect(yaml).toContain("  .js: prettier --write {file}");
     expect(yaml).toContain("  .ts: eslint {file}");
+  });
+});
+
+describe("renderCommandsYaml", () => {
+  it("renders the shared block verbatim (key order, nesting, empty case)", () => {
+    expect(
+      renderCommandsYaml({
+        test: "go test ./...",
+        typecheck: "go build ./...",
+        format: { ".js": "prettier --write {file}" },
+        lint: { ".ts": "eslint {file}" },
+        test_changed: "go test {files}",
+      }),
+    ).toEqual([
+      "commands:",
+      "  test: go test ./...",
+      "  typecheck: go build ./...",
+      "  format:",
+      "    .js: prettier --write {file}",
+      "  lint:",
+      "    .ts: eslint {file}",
+      "  test_changed: go test {files}",
+    ]);
+    expect(renderCommandsYaml({})).toEqual([]);
   });
 });

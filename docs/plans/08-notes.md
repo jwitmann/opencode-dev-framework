@@ -2145,6 +2145,15 @@ Two deployment-truth lessons from proving the loop on stock headless:
   structure, not a lie detector. Decided 2026-11-30 after a session where the
   lead wrongly called a reported grounder "silent" from degraded recall.
 
+## Deferred: unify `node:fs` import spelling (2026-11-30)
+
+Style review on the dedup refactor found two spellings for the same
+namespace (`promises as fs` in `src/core/installer.ts`,
+`promises as fsPromises` in `src/adapters/pi/index.ts`) while the
+dominant sibling convention is named imports from `node:fs/promises`.
+Deferred: unifying project-wide touches many files for zero behavior
+change, so it stays a standalone cleanup, not part of the dedup change.
+
 ## References
 
 - OpenCode plugin docs: <https://opencode.ai/docs/plugins>

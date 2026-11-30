@@ -69,12 +69,20 @@ import {
   isFormatFailure,
   isLintFailure,
   type LintOutcome,
+  lintBlockLines,
   lintFile,
   summarizeFormat,
   summarizeLint,
 } from "../../core/lint.js";
+
 import { PREFLIGHT_RELS } from "../../core/paths.js";
-import { decideFileGuard, decideShellGuard, type GuardResult } from "../../core/protect.js";
+import {
+  decideFileGuard,
+  decideShellGuard,
+  type GuardResult,
+  guardErrorDecision,
+} from "../../core/protect.js";
+
 import { renderDutyRoster } from "../../core/roster.js";
 import { loadConstitution } from "../../core/rules.js";
 import {
@@ -473,17 +481,6 @@ async function goalStatusTail(api: Pick<PiApi, "getCommands">, directory: string
 }
 
 /**
- * What a guard *evaluation failure* (not a verdict — an exception) does.
- * Profile-dependent like every other enforcement decision: advisory and
- * off report and allow; standard/strict fail closed (unknown =
- * untrusted). Pure for testability. Twin of the DSH adapter's helper —
- * kept local (not core) so neither adapter imports the other.
- */
-export function guardErrorDecision(profile: Profile): "allow" | "deny" {
-  return profile === "advisory" || profile === "off" ? "allow" : "deny";
-}
-
-/**
  * Map a non-allow guard verdict to a Pi preflight decision. A `deny`
  * blocks; a `warn` allows (the warn was already logged) — advisory
  * warns and allows, exactly like the sibling adapters. Never sets
@@ -494,68 +491,6 @@ function toPiBlock(verdict: GuardResult): PiToolCallResult {
     return undefined;
   }
   return { block: true, reason: verdict.reason ?? "blocked by guardrails" };
-}
-
-/** Cap for the linter-output body in one feedback line. */
-const MAX_LINT_FEEDBACK_CHARS = 4000;
-
-/** Maximum fault lines in one block decision; the tail names the rest. */
-const MAX_LINT_BLOCK_LINES = 5;
-
-/** Suffix marking truncated feedback; the char cap is exact by construction. */
-const TRUNCATED_SUFFIX = "… (truncated)";
-
-/**
- * Model-fault lint failures for a same-turn `tool_result` decision. A
- * finding blames the edit, so the model sees it as a failed tool call
- * and fixes it in the same turn — stronger than the OpenCode
- * `execute.after`, which can only log after the edit lands. A finding
- * means: nonzero exit, no timeout, not the 127 command-not-found
- * convention, and the linter actually printed something. Everything else
- * (timeouts, spawn failures, missing binaries, silent crashes and silent
- * nonzero exits) is infra the model cannot fix by editing: log it and
- * keep gate tracking, never wedge the edit. Pure for testability. Twin
- * of the DSH adapter's `lintBlockLines` — kept local (not core) so
- * neither adapter imports the other, and deliberately unprefixed like
- * its `guardErrorDecision` twin: the module path already namespaces.
- */
-export function lintBlockLines(outcomes: LintOutcome[]): string[] {
-  const faults: Array<{ filePath: string; line: string }> = [];
-  for (const outcome of outcomes) {
-    if (outcome.skipped || outcome.result === undefined) {
-      continue;
-    }
-    if (outcome.result.timedOut || outcome.result.exitCode === 0) {
-      continue;
-    }
-    if (outcome.result.exitCode === 127) {
-      continue;
-    }
-    const output = [outcome.result.stdout, outcome.result.stderr]
-      .map((part) => part.trim())
-      .filter((part) => part !== "")
-      .join("\n");
-    if (output === "") {
-      continue;
-    }
-    const capped =
-      output.length > MAX_LINT_FEEDBACK_CHARS
-        ? `${output.slice(0, MAX_LINT_FEEDBACK_CHARS - TRUNCATED_SUFFIX.length)}${TRUNCATED_SUFFIX}`
-        : output;
-    faults.push({
-      filePath: outcome.filePath,
-      line: `lint failed for ${outcome.filePath} (exit ${outcome.result.exitCode}):\n${capped}`,
-    });
-  }
-  if (faults.length <= MAX_LINT_BLOCK_LINES) {
-    return faults.map((fault) => fault.line);
-  }
-  const shown = faults.slice(0, MAX_LINT_BLOCK_LINES);
-  const omitted = faults.slice(MAX_LINT_BLOCK_LINES).map((fault) => fault.filePath);
-  return [
-    ...shown.map((fault) => fault.line),
-    `(findings omitted for ${omitted.length} more files: ${omitted.join(", ")})`,
-  ];
 }
 
 /** Read-only reviewers dispatched at review-blocks, mirroring the DSH kinds. */

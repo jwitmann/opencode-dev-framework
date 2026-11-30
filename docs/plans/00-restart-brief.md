@@ -53,7 +53,7 @@ provider, with evidence in [`30-pi-goal-integration.md`](30-pi-goal-integration.
 ## Mandatory validation before any commit
 
 - `npm run check` (fix with `check:fix`), `npm run lint:md`,
-  `npm run typecheck`, `npm run test`, and `npm run build` with `dist/`
+  `npm run lint:dup`, `npm run typecheck`, `npm run test`, and `npm run build` with `dist/`
   produced — or the release script's matrix when the user deliberately cuts a
   release.
 

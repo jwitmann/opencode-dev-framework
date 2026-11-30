@@ -20,7 +20,6 @@ import {
 } from "../src/adapters/pi/extract";
 import piFactory, {
   goalSupervisorWarning,
-  lintBlockLines,
   loadSpecialistBrief,
   PI_COMPLETION_GATE_TYPE,
   type PiAgentBeforeSettleEvent,
@@ -38,7 +37,7 @@ import piFactory, {
   type PiToolResultPatch,
 } from "../src/adapters/pi/index";
 import { clearConfigCache } from "../src/core/config";
-import type { LintOutcome } from "../src/core/lint";
+import { type LintOutcome, lintBlockLines } from "../src/core/lint";
 import { loadConstitution } from "../src/core/rules";
 import { getActiveState, reloadConfigIfChanged, setActiveState } from "../src/core/run-hooks";
 import { readRuntimeStatus } from "../src/core/runtime-status";

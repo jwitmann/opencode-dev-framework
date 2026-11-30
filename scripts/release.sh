@@ -25,6 +25,7 @@ cd "$(dirname "$0")/.."
 echo "==> Running validation..."
 npm run check
 npm run lint:md
+npm run lint:dup
 npm run typecheck
 npm run test
 npm run build

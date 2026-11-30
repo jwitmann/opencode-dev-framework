@@ -160,6 +160,44 @@ export function detectProject(directory: string): DetectionResult {
 }
 
 /**
+ * Render the `commands:` YAML block shared by detection output and the
+ * default config writer. Orders keys canonically (test, typecheck,
+ * format, lint, test_changed); per-extension maps render nested.
+ * Returns the block lines including the `commands:` header, or an empty
+ * array when no command is configured.
+ */
+export function renderCommandsYaml(commands: CommandsConfig): string[] {
+  if (Object.keys(commands).length === 0) {
+    return [];
+  }
+  const lines: string[] = ["commands:"];
+  if (commands.test !== undefined) lines.push(`  test: ${commands.test}`);
+  if (commands.typecheck !== undefined) lines.push(`  typecheck: ${commands.typecheck}`);
+  if (commands.format !== undefined) {
+    if (typeof commands.format === "string") {
+      lines.push(`  format: ${commands.format}`);
+    } else {
+      lines.push("  format:");
+      for (const [ext, cmd] of Object.entries(commands.format)) {
+        lines.push(`    ${ext}: ${cmd}`);
+      }
+    }
+  }
+  if (commands.lint !== undefined) {
+    if (typeof commands.lint === "string") {
+      lines.push(`  lint: ${commands.lint}`);
+    } else {
+      lines.push("  lint:");
+      for (const [ext, cmd] of Object.entries(commands.lint)) {
+        lines.push(`    ${ext}: ${cmd}`);
+      }
+    }
+  }
+  if (commands.test_changed !== undefined) lines.push(`  test_changed: ${commands.test_changed}`);
+  return lines;
+}
+
+/**
  * Build a YAML config string from a detection result. Only includes keys that
  * have a detected value.
  */
@@ -169,31 +207,6 @@ export function detectedConfigYaml(language: string | null, commands: CommandsCo
   if (language !== null) {
     lines.push(`# Detected language: ${language}`);
   }
-  if (Object.keys(commands).length > 0) {
-    lines.push("commands:");
-    if (commands.test !== undefined) lines.push(`  test: ${commands.test}`);
-    if (commands.typecheck !== undefined) lines.push(`  typecheck: ${commands.typecheck}`);
-    if (commands.format !== undefined) {
-      if (typeof commands.format === "string") {
-        lines.push(`  format: ${commands.format}`);
-      } else {
-        lines.push("  format:");
-        for (const [ext, cmd] of Object.entries(commands.format)) {
-          lines.push(`    ${ext}: ${cmd}`);
-        }
-      }
-    }
-    if (commands.lint !== undefined) {
-      if (typeof commands.lint === "string") {
-        lines.push(`  lint: ${commands.lint}`);
-      } else {
-        lines.push("  lint:");
-        for (const [ext, cmd] of Object.entries(commands.lint)) {
-          lines.push(`    ${ext}: ${cmd}`);
-        }
-      }
-    }
-    if (commands.test_changed !== undefined) lines.push(`  test_changed: ${commands.test_changed}`);
-  }
+  lines.push(...renderCommandsYaml(commands));
   return lines.join("\n");
 }

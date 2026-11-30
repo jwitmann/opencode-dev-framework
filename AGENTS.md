@@ -63,6 +63,9 @@ npm run lint:fix
 
 # Check Markdown lint
 npm run lint:md
+
+# Check for code duplication (jscpd, min 150 tokens, zero tolerance on src/)
+npm run lint:dup
 ```
 
 Before finishing any change:
@@ -86,6 +89,7 @@ Run these before finishing any change:
 npm install
 npm run check
 npm run lint:md
+npm run lint:dup
 npm run typecheck
 npm run test
 npm run build

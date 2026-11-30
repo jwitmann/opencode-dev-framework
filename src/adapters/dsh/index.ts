@@ -1,7 +1,7 @@
 /**
  * DSH adapter (plan 25 slice 4, packaged promotion of the slice-3 dogfood).
  *
- * One logic, two wirings: every verdict, reason string, and gate evaluation
+ * One logic, three wirings: every verdict, reason string, and gate evaluation
  * comes from core (`decideFileGuard`/`decideShellGuard`, `formatFile`/
  * `lintFile`, `runCompletion`/`actOnVerdict`). This module is only wiring:
  * Cordis event registration, `ctx.subprocess` transport, `ctx.logger`
@@ -54,10 +54,12 @@ import {
   isFormatFailure,
   isLintFailure,
   type LintOutcome,
+  lintBlockLines,
   lintFile,
   summarizeFormat,
   summarizeLint,
 } from "../../core/lint.js";
+
 import type { LogFn } from "../../core/logger.js";
 import { PREFLIGHT_RELS } from "../../core/paths.js";
 import {
@@ -65,7 +67,9 @@ import {
   decideShellGuard,
   extractRedirectTargets,
   type GuardResult,
+  guardErrorDecision,
 } from "../../core/protect.js";
+
 import { renderDutyRoster } from "../../core/roster.js";
 import { loadConstitution } from "../../core/rules.js";
 import {
@@ -577,85 +581,6 @@ function toPreDecision(result: GuardResult, askAvailable: boolean): DshPreDecisi
     reason: result.reason ?? "blocked by guardrails",
     info: odfInfo("guard-deny"),
   };
-}
-
-/**
- * What a guard *evaluation failure* (not a verdict — an exception) does.
- * Profile-dependent like every other enforcement decision: advisory and
- * off report and allow; standard/strict fail closed (unknown =
- * untrusted). Pure for testability. (`off` never reaches evaluation —
- * the kill switch returns first — but mapping it to allow keeps the
- * helper safe under any future call ordering.)
- */
-export function guardErrorDecision(profile: Profile): "allow" | "deny" {
-  return profile === "advisory" || profile === "off" ? "allow" : "deny";
-}
-
-/** Cap for the linter-output body in one feedback line (the `lint failed for…` header adds a little more). */
-const MAX_LINT_FEEDBACK_CHARS = 4000;
-
-/** Maximum fault lines in one block decision; the tail names the rest. */
-const MAX_LINT_BLOCK_LINES = 5;
-
-/** Suffix marking truncated feedback; the char cap is exact by construction. */
-const TRUNCATED_SUFFIX = "… (truncated)";
-
-/**
- * Model-fault lint failures for a post-execute `block` decision.
- * A finding blames the edit, so the model sees it as a failed tool call
- * and fixes it in the same turn — stronger than the OpenCode
- * `execute.after`, which can only log after the edit lands. A finding
- * means: nonzero exit, no timeout, not the 127 command-not-found
- * convention, and the linter actually printed something. Everything else
- * (timeouts, spawn failures, missing binaries, silent crashes and silent
- * nonzero exits) is infra the model cannot fix by editing: accept +
- * error-log, file still tracked, gate re-checks. Pure for testability.
- */
-export function lintBlockLines(outcomes: LintOutcome[]): string[] {
-  const faults: Array<{ filePath: string; line: string }> = [];
-  for (const outcome of outcomes) {
-    if (outcome.skipped || outcome.result === undefined) {
-      continue;
-    }
-    if (outcome.result.timedOut || outcome.result.exitCode === 0) {
-      continue;
-    }
-    // Exit 127 is the command-not-found convention (shells and the
-    // adapter's own spawn transport both use it): the linter never ran.
-    if (outcome.result.exitCode === 127) {
-      continue;
-    }
-    const output = [outcome.result.stdout, outcome.result.stderr]
-      .map((part) => part.trim())
-      .filter((part) => part !== "")
-      .join("\n");
-    // A nonzero exit with no output anywhere is infra noise, not evidence:
-    // a linter with real findings prints them. The gate re-runs the same
-    // command and surfaces whatever it says.
-    if (output === "") {
-      continue;
-    }
-    const capped =
-      output.length > MAX_LINT_FEEDBACK_CHARS
-        ? `${output.slice(0, MAX_LINT_FEEDBACK_CHARS - TRUNCATED_SUFFIX.length)}${TRUNCATED_SUFFIX}`
-        : output;
-    faults.push({
-      filePath: outcome.filePath,
-      line: `lint failed for ${outcome.filePath} (exit ${outcome.result.exitCode}):\n${capped}`,
-    });
-  }
-  if (faults.length <= MAX_LINT_BLOCK_LINES) {
-    return faults.map((fault) => fault.line);
-  }
-  // Name the omitted files instead of asserting gate coverage: under the
-  // default `standard` profile the gate does not re-lint, so the tail is
-  // the only place the model learns which files still need attention.
-  const shown = faults.slice(0, MAX_LINT_BLOCK_LINES);
-  const omitted = faults.slice(MAX_LINT_BLOCK_LINES).map((fault) => fault.filePath);
-  return [
-    ...shown.map((fault) => fault.line),
-    `(findings omitted for ${omitted.length} more files: ${omitted.join(", ")})`,
-  ];
 }
 
 function dshUserMessage(text: string): DshUserMessage {

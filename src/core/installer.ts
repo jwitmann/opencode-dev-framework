@@ -10,7 +10,7 @@ import {
   existingConfigPath,
   resolveConfig,
 } from "./config.js";
-import { detectProject } from "./detect.js";
+import { detectProject, renderCommandsYaml } from "./detect.js";
 import type { CommandResult, RunCommand } from "./host.js";
 import type { CommandsConfig, Profile } from "./types.js";
 
@@ -34,6 +34,59 @@ export interface InstallResult {
   created: string[];
   skipped: string[];
   overwritten: string[];
+}
+
+/**
+ * Resolve one copy verdict for a file that exists with different content.
+ * Folds the `-all` answers into the sticky decision so later files stop
+ * prompting; returns the per-file verdict plus the sticky decision to
+ * carry forward. Shared by `mirrorSkillsToDsh` and `installTemplates`
+ * (previously an identical block in each).
+ */
+async function decideCopy(
+  sticky: "overwrite" | "skip" | null,
+  options: InstallOptions,
+  prompt: PromptFn,
+  relative: string,
+): Promise<{ decision: "overwrite" | "skip"; sticky: "overwrite" | "skip" | null }> {
+  let decision: OverwriteDecision;
+  if (sticky !== null) {
+    decision = sticky;
+  } else if (options.skipExisting) {
+    decision = "skip";
+  } else if (options.overwriteExisting) {
+    decision = "overwrite";
+  } else {
+    decision = await prompt(relative);
+  }
+
+  if (decision === "overwrite-all") {
+    sticky = "overwrite";
+    decision = "overwrite";
+  } else if (decision === "skip-all") {
+    sticky = "skip";
+    decision = "skip";
+  }
+
+  return { decision, sticky };
+}
+
+/**
+ * Record one copy verdict: write on overwrite, count skips.
+ */
+async function applyCopyDecision(
+  decision: "overwrite" | "skip",
+  destination: string,
+  sourceContent: string,
+  relative: string,
+  result: InstallResult,
+): Promise<void> {
+  if (decision === "overwrite") {
+    await fs.writeFile(destination, sourceContent, "utf8");
+    result.overwritten.push(relative);
+  } else {
+    result.skipped.push(relative);
+  }
 }
 
 export interface TemplateStatus {
@@ -96,31 +149,9 @@ export async function mirrorSkillsToDsh(
       continue;
     }
 
-    let decision: OverwriteDecision;
-    if (stickyDecision !== null) {
-      decision = stickyDecision;
-    } else if (options.skipExisting) {
-      decision = "skip";
-    } else if (options.overwriteExisting) {
-      decision = "overwrite";
-    } else {
-      decision = await prompt(relative);
-    }
-
-    if (decision === "overwrite-all") {
-      stickyDecision = "overwrite";
-      decision = "overwrite";
-    } else if (decision === "skip-all") {
-      stickyDecision = "skip";
-      decision = "skip";
-    }
-
-    if (decision === "overwrite") {
-      await fs.writeFile(destination, sourceContent, "utf8");
-      result.overwritten.push(relative);
-    } else {
-      result.skipped.push(relative);
-    }
+    const resolved = await decideCopy(stickyDecision, options, prompt, relative);
+    stickyDecision = resolved.sticky;
+    await applyCopyDecision(resolved.decision, destination, sourceContent, relative, result);
   }
 
   return result;
@@ -238,31 +269,9 @@ export async function installTemplates(
       continue;
     }
 
-    let decision: OverwriteDecision;
-    if (stickyDecision !== null) {
-      decision = stickyDecision;
-    } else if (options.skipExisting) {
-      decision = "skip";
-    } else if (options.overwriteExisting) {
-      decision = "overwrite";
-    } else {
-      decision = await prompt(relative);
-    }
-
-    if (decision === "overwrite-all") {
-      stickyDecision = "overwrite";
-      decision = "overwrite";
-    } else if (decision === "skip-all") {
-      stickyDecision = "skip";
-      decision = "skip";
-    }
-
-    if (decision === "overwrite") {
-      await fs.writeFile(destination, sourceContent, "utf8");
-      result.overwritten.push(relative);
-    } else {
-      result.skipped.push(relative);
-    }
+    const resolved = await decideCopy(stickyDecision, options, prompt, relative);
+    stickyDecision = resolved.sticky;
+    await applyCopyDecision(resolved.decision, destination, sourceContent, relative, result);
   }
 
   return result;
@@ -341,32 +350,7 @@ function buildDefaultConfigYaml(
   if (language !== null) {
     lines.push(`# Detected language: ${language}`);
   }
-  if (Object.keys(commands).length > 0) {
-    lines.push("commands:");
-    if (commands.test !== undefined) lines.push(`  test: ${commands.test}`);
-    if (commands.typecheck !== undefined) lines.push(`  typecheck: ${commands.typecheck}`);
-    if (commands.format !== undefined) {
-      if (typeof commands.format === "string") {
-        lines.push(`  format: ${commands.format}`);
-      } else {
-        lines.push("  format:");
-        for (const [ext, cmd] of Object.entries(commands.format)) {
-          lines.push(`    ${ext}: ${cmd}`);
-        }
-      }
-    }
-    if (commands.lint !== undefined) {
-      if (typeof commands.lint === "string") {
-        lines.push(`  lint: ${commands.lint}`);
-      } else {
-        lines.push("  lint:");
-        for (const [ext, cmd] of Object.entries(commands.lint)) {
-          lines.push(`    ${ext}: ${cmd}`);
-        }
-      }
-    }
-    if (commands.test_changed !== undefined) lines.push(`  test_changed: ${commands.test_changed}`);
-  }
+  lines.push(...renderCommandsYaml(commands));
   if (hasPreCommitConfig) {
     lines.push("");
     lines.push("# Pre-commit config detected; use it for per-file linting.");
@@ -436,22 +420,11 @@ export async function writeDetectedConfig(
   }
 
   const prompt = options.prompt ?? defaultPrompt;
-  let decision: OverwriteDecision;
-  if (options.skipExisting) {
-    decision = "skip";
-  } else if (options.overwriteExisting) {
-    decision = "overwrite";
-  } else {
-    decision = await prompt(relativePath);
-  }
+  // Single-file site: no sticky state to carry, so the returned sticky is
+  // discarded. Verdict precedence still lives only in `decideCopy`.
+  const resolved = await decideCopy(null, options, prompt, relativePath);
 
-  if (decision === "overwrite-all") {
-    decision = "overwrite";
-  } else if (decision === "skip-all") {
-    decision = "skip";
-  }
-
-  if (decision === "overwrite") {
+  if (resolved.decision === "overwrite") {
     await fs.writeFile(destination, content, "utf8");
     return { action: "overwritten" };
   }
