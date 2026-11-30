@@ -2135,6 +2135,16 @@ Two deployment-truth lessons from proving the loop on stock headless:
   (audit) over hide (sanitize). Guarding secret *writes* (protected paths,
   dangerous commands) stays in scope; rewriting what the model *sees* never is.
 
+- **No surveillance of reviewer subagents, ever.** The plugin cannot observe
+  host-side child sessions, so any gate cross-check of claimed review reports
+  would be theater — and it would be adversarial posture toward the agent,
+  against project rules. Enforced instead: the battery ledger convention
+  (`40-delegation`) makes lapses visible (a missing row is the lead's
+  bookkeeping failure, on the record), and `30-testing-discipline` forbids
+  asserting absences without a stated search scope. Discipline plus visible
+  structure, not a lie detector. Decided 2026-11-30 after a session where the
+  lead wrongly called a reported grounder "silent" from degraded recall.
+
 ## References
 
 - OpenCode plugin docs: <https://opencode.ai/docs/plugins>

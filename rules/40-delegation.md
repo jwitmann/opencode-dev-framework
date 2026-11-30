@@ -61,6 +61,35 @@ does. Use judgment, but never skip the test-grounding and review steps for behav
 changes. If specialist agents or DSH dispatch are unavailable, perform the same
 checks yourself with the skills in this section (see the harness rule above).
 
+## Battery ledger (in the review artifact)
+
+Track reviewer state in the artifact as reports land — never reconstruct it
+from memory at the end. Keep scope ("what changed") and ledger ("who
+reviewed it, where that stands") in separate sections so one is never
+mistaken for the other:
+
+```markdown
+## Review battery
+
+| Reviewer | Session | Status | Outcome |
+|----------|---------|--------|---------|
+| pattern-guardian | ses_… | reported | clean |
+| code-reviewer | ses_… | reported → applied | 2 Should-fix, both fixed |
+| style-enforcer | ses_… | reported → applied | 1 Note, pre-existing, left alone |
+| test-grounder | ses_… | reported | GROUNDED, limits noted |
+```
+
+- Log the session ID at launch; fill the row when the report arrives.
+- `pending` with a session ID means the report hasn't arrived — re-ping the
+  session or wait. No row at all means *your* bookkeeping lapsed, and it
+  reads as such.
+- A claim like "reviewer X was silent" is only permitted alongside its
+  session ID and the check performed (session re-pinged / transcript
+  searched / procedure run by hand instead). See "Don't assert absences" in
+  `30-testing-discipline`.
+- Reviewer session IDs stay in the (gitignored) review artifact; never move
+  the ledger into a committed plan doc.
+
 ## Execute plans under `/df-goal`
 
 When the task starts from a written plan (yours or the user's), execute it as

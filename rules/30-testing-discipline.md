@@ -20,7 +20,13 @@ plausible-sounding assertions. Running code is the source of truth.
 5. **A stale PASS is not evidence.** Any further product edit after a passing run
    invalidates it. Re-run the checks on the final tree; never present an earlier
    PASS as covering later changes.
-6. **Read the actual output.** Don't pattern-match on exit codes — read failures and
+6. **Don't assert absences — report searches.** Never claim that a check,
+   report, or event *did not happen* ("the reviewer went silent", "no failure
+   was reported"). State only what you looked for and where you looked ("no
+   grounder report in this transcript as of this writing" — not "grounder
+   went silent"). An absence claim without a stated search scope is an
+   unverified claim, same as any other.
+7. **Read the actual output.** Don't pattern-match on exit codes — read failures and
    address the real cause. Treat a flaky or skipped test as a finding, not a pass.
 
 ## Use existing tooling only
