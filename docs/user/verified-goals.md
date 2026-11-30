@@ -77,6 +77,28 @@ delivered). A provider that vanishes mid-session fails the invocation
 outright, never a silent substitute. Full contract in
 [Plan 30](../plans/30-pi-goal-integration.md).
 
+### Installing the Pi provider (optional)
+
+`df-goal` on Pi is strictly optional — without a provider the command
+simply does not exist and everything else works unchanged. To enable it:
+
+1. Install the provider into your Pi home (never the ODF repo):
+   `pi install @timmyjl12/pi-goal@0.3.1` (exact-pin; this is the
+   compatibility-proven version).
+2. In each project that should run verified goals, add the provider's
+   project config at `.pi/pi-goal/config.json` with
+   `"completionMode": "checks-only"` and at least one check (e.g. a
+   `bash` check that asserts your acceptance condition). ODF's
+   enforceability rules still apply on top: blocking profile plus at
+   least one configured ODF check.
+3. Leave the provider's supervisor disabled (`"enabled": true` switches
+   on its independent review, which is unverified in this environment —
+   ODF warns when it sees this and keeps operating in checks-only terms).
+
+Keep test/disposable installs isolated with `PI_CODING_AGENT_DIR=<fresh
+dir>` on every `pi` invocation — never install providers into a live
+home for trials.
+
 ## Worked run
 
 [Plan under `df-goal`](sessions/verified-goal-run.md): a two-step `PLAN.md`
