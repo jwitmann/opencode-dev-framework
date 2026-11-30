@@ -33,7 +33,7 @@ runs — a deletion can break dependents).
 
 ## Key decisions already made
 
-1. One shared core supports OpenCode, DSH, and Pi; optional Pi goal-provider integration is deferred under plan 30. Command-hook hosts route to `anticomputer/dev-framework`.
+1. One shared core supports OpenCode, DSH, and Pi; Pi verified-goal integration shipped under plan 30 (checks-only `/df-goal` via the optional `@timmyjl12/pi-goal@0.3.1` provider). Command-hook hosts route to `anticomputer/dev-framework`.
 2. Primary config: `.dev-framework.yml`; legacy `.opencode-dev-framework.yml` remains a read fallback.
 3. Framework-private home: `.dev-framework/`; legacy `.opencode/opencode-dev-framework/` remains a read fallback.
 4. The npm package exposes host adapters through `package.json` exports and host-specific manifests; Pi uses `pi.extensions`.
@@ -41,21 +41,14 @@ runs — a deletion can break dependents).
 
 ## Where to start next session
 
-The OpenCode/DSH implementation and Pi adapter plan 29 are complete;
-`v1.13.2` is on npm. The deferred optional unit is **Pi verified-goal
-integration** in [`30-pi-goal-integration.md`](30-pi-goal-integration.md):
+Phase 46 (Pi verified-goal integration) is complete: `/df-goal` ships as a
+checks-only wrapper around the optional `@timmyjl12/pi-goal@0.3.1`
+provider, with evidence in [`30-pi-goal-integration.md`](30-pi-goal-integration.md)
+§6 and Phase 46 of [`05-implementation-checklist.md`](05-implementation-checklist.md).
 
-1. Read that plan first, then Phase 46 of
-   [`05-implementation-checklist.md`](05-implementation-checklist.md).
-2. Begin with the source/host-contract audit and hermetic scripted-model
-   spike. Do not implement before delegation and settlement composition are
-   proven.
-3. A compatible provider present means `/df-goal` may be registered and used
-   by internal plan workflows; absent means no command and ordinary verify +
-   completion-gate guidance. Keep registration, help/status, constitution,
-   and setup guidance on the same capability result.
-4. `01-master-plan.md`, `03-config-spec.md`, and `02-architecture.md` remain
-   historical background; current user behavior lives in `docs/user/`.
+1. For new work, add a plan doc under `docs/plans/` and a checklist phase, following the plan-30 pattern (stop/go contract, fail-before tests, live evidence where behavior needs it).
+2. A compatible provider present means `/df-goal` may be registered and used by internal plan workflows; absent means no command and ordinary verify + completion-gate guidance. Keep registration, help/status, constitution, and setup guidance on the same capability result.
+3. `01-master-plan.md`, `03-config-spec.md`, and `02-architecture.md` remain historical background; current user behavior lives in `docs/user/`.
 
 ## Mandatory validation before any commit
 

@@ -1,8 +1,11 @@
 # Plan 30 — Pi verified-goal integration
 
-**Status:** proposed and deferred. Research recorded 2026-11-29. No goal
-integration is implemented or live-proven. Do not treat this document as a
-compatibility claim for any third-party package.
+**Status: implemented and live-proven (2026-11-30).** `@timmyjl12/pi-goal@0.3.1`
+(exact-pin) ships as the checks-only `/df-goal` wrapper: source audit,
+hermetic spike, explicit-model live matrix, implementation, and
+deferred-gap closeout are all recorded in §6. The compatibility claim is
+scoped to that package version and mode; other candidates keep their
+Slice 0 standing in §3.
 
 ## 1. Objective and decision to test
 
@@ -354,6 +357,7 @@ Stop and leave `/df-goal` unsupported on Pi if any of these holds:
 
 ## 8. Current user-facing position
 
-Pi currently registers no `/df-goal`. Third-party candidates are under
-evaluation only. Users should not infer that installing a goal package enables
-ODF verification or that any candidate has passed the compatibility matrix.
+On Pi, `/df-goal` registers only when a compatible goal provider is loaded
+(verified with `@timmyjl12/pi-goal@0.3.1`, exact-pin, checks-only mode);
+without a provider there is no command, no help entry, and no stub. Full
+contract in [`verified-goals.md`](../user/verified-goals.md).

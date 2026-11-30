@@ -1093,12 +1093,14 @@ spike proves tool interception and settlement continuation.
   (11 Should-fix applied); full matrix green on the final tree. Local
   commits only; no push/release without the user.
 
-## Phase 46 — Pi verified-goal integration (PROPOSED, deferred)
+## Phase 46 — Pi verified-goal integration (COMPLETE 2026-11-30)
 
 The candidate research and stop/go contract live in
-[`30-pi-goal-integration.md`](30-pi-goal-integration.md). Third-party Pi goal
-packages exist, but none is integrated or compatibility-proven. Do not implement
-before the source audit and hermetic continuation spike succeed.
+[`30-pi-goal-integration.md`](30-pi-goal-integration.md). `@timmyjl12/pi-goal@0.3.1`
+(exact-pin) is integrated as a checks-only `/df-goal` wrapper and
+compatibility-proven per the Slice 0–3 + 2b evidence in plan 30 §6. Other
+candidates keep their Slice 0 standing (disqualified/held) — do not add a
+second provider without a new plan slice.
 
 - [x] 46.0 Source/host-contract audit and provider stop/go decision. (GO: `@timmyjl12/pi-goal` primary, `@mrq/pi-goal` fallback; 3 disqualified, 3 held — plan 30 §3.)
 - [x] 46.1 Hermetic scripted-model spike for delegation, settlement composition,
