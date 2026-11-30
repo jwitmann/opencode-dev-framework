@@ -72,9 +72,9 @@ Requires Pi `1.7.0` or newer (live-verified on `1.7.0`).
 pi install opencode-dev-framework
 ```
 
-Then run `pi` from the project directory. `/df-goal` is not currently
-registered; optional third-party goal-provider integration is deferred to
-[Plan 30](docs/plans/30-pi-goal-integration.md).
+Then run `pi` from the project directory. `/df-goal` registers when a
+compatible third-party goal provider is loaded (verified with
+`@timmyjl12/pi-goal`); see [verified goals](docs/user/verified-goals.md#pi-status).
 
 Full Pi reference: [`docs/user/pi.md`](docs/user/pi.md).
 
@@ -146,7 +146,7 @@ differ. No harness is the "real" one; each is stronger somewhere:
 | denial identity | Reason text | Reason text + structured `{name, code}` | Reason text |
 | Skills | `.opencode/skills` (native) | `.dsh/skills` (installed by `df-init`, kept current by `df-update`) | `.opencode/skills` via the package manifest (declare + enable in `pi config`) |
 | Reviewer agents | `.opencode/agents` specialists run as subagents (least-privilege `permissions` frontmatter: no edits, no shell except test-grounder) | **Adapter-dispatched DSH children on review-blocks** (one per kind; read-only preset where the registry exists; findings fold into the steer; customize via `.dev-framework/agents/`); inline steer when the seam is absent | **Adapter-dispatched `pi` subprocesses on review-blocks** (one per kind; read-only `--tools` allowlist; findings fold into the continuation; customize via `.dev-framework/agents/`); inline review when unavailable |
-| Goals | `/df-goal` wraps native `/goal` | `df-goal` creates the host goal with the same verification contract | Not currently registered; optional provider integration planned in [Plan 30](docs/plans/30-pi-goal-integration.md) |
+| Goals | `/df-goal` wraps native `/goal` | `df-goal` creates the host goal with the same verification contract | `/df-goal` registers when a compatible provider is loaded (verified `@timmyjl12/pi-goal`, checks-only); see [verified goals](docs/user/verified-goals.md#pi-status) |
 | Install | One command (`opencode plugin add`) | `dsh plugin add` + `df install-dsh` (bundle auto-wires the base entry) | One command (`pi install`, manifest-declared entry) |
 | Review UI | Instant TUI modals, never feed the LLM | Host commands returning text | Host commands returning text |
 
@@ -316,9 +316,9 @@ of modals. Full reference:
   by design; `df-status` reports the live settlement state.
 - Reviewer dispatch spawns isolated `pi` subprocesses with a read-only
   tool allowlist; when unavailable (no model, spawn failure, timeout),
-  review stays inline. `/df-goal` is not currently registered; optional
-  provider integration is evaluated in
-  [Plan 30](docs/plans/30-pi-goal-integration.md).
+  review stays inline. `/df-goal` registers when a compatible
+  third-party goal provider is loaded (verified with
+  `@timmyjl12/pi-goal`); see [verified goals](docs/user/verified-goals.md#pi-status).
 
 Full story: [`docs/user/opencode.md`](docs/user/opencode.md)
 (OpenCode), [`docs/user/dsh.md`](docs/user/dsh.md) (DSH),
