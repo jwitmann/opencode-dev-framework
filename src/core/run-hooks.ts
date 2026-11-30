@@ -210,7 +210,9 @@ export function continuationMessage(
       ? "the peer-review requirement is unmet"
       : verdict.reason === "weakened"
         ? "the completion contract was weakened mid-session"
-        : "the repo's checks are failing";
+        : verdict.reason === "preflight"
+          ? "the pre-flight record is unmet"
+          : "the repo's checks are failing";
   return (
     `opencode-dev-framework completion gate blocked you from finishing because ${why} ` +
     `(block ${verdict.blockCount}/${verdict.maxBlocks}).\n\n${verdict.summary}\n\n` +

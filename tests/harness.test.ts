@@ -25,6 +25,7 @@ import {
 } from "../src/core/harness";
 import type { CommandResult, RunCommand, RunCommandOptions } from "../src/core/host";
 import type { LogFn, LogLevel } from "../src/core/logger";
+import { continuationMessage } from "../src/core/run-hooks";
 import type { Config } from "../src/core/types";
 
 function resolve(raw: Config) {
@@ -348,6 +349,149 @@ describe("evaluateCompletion", () => {
     const verdict = await evaluateCompletion(deps);
     expect(verdict.decision).toBe("blocked");
     if (verdict.decision === "blocked") expect(verdict.reason).toBe("gate");
+  });
+
+  describe("settle-time pre-flight backstop", () => {
+    const PREFLIGHT_BODY =
+      "Tasks: read the module and its tests. Findings: add() is off by one; fix it and keep the suite green.";
+
+    it("blocks (reason=preflight) when files changed but the artifact is missing", async () => {
+      await writeArtifact(REVIEW_ARTIFACT_REL);
+      const { deps, blockCounts } = makeDeps(
+        {
+          profile: "standard",
+          commands: { typecheck: "true", test: "true" },
+          preflight: ["Read the module and its tests"],
+        },
+        { trackerFiles: ["src/a.ts"] },
+      );
+      const inspection = await inspectCompletion({
+        run: deps.run,
+        config: deps.config,
+        directory: dir,
+        trackerFiles: ["src/a.ts"],
+      });
+      expect(inspection.preflightOpen).toBe(true);
+      expect(inspection.ok).toBe(false);
+      const verdict = await evaluateCompletion(deps);
+      expect(verdict.decision).toBe("blocked");
+      if (verdict.decision === "blocked") {
+        expect(verdict.reason).toBe("preflight");
+        expect(verdict.summary).toContain("pre-flight tasks are not complete");
+        expect(verdict.summary).toContain("Read the module and its tests");
+        expect(verdict.blockCount).toBe(1);
+      }
+      expect(await blockCounts.get("s1")).toBe(1);
+    });
+
+    it("catches edits the hook never saw (git-detected, shell-made) once the artifact exists it passes", async () => {
+      await writeArtifact(
+        REVIEW_ARTIFACT_REL,
+        REVIEW_BODY.replace("src/a.ts", "src/via-shell.ts"),
+      );
+      await writeArtifact(PREFLIGHT_ARTIFACT_REL, PREFLIGHT_BODY);
+      const { deps } = makeDeps(
+        {
+          profile: "standard",
+          commands: { typecheck: "true", test: "true" },
+          preflight: ["Read the module and its tests"],
+        },
+        {
+          trackerFiles: [],
+          resultFor: (cmd) =>
+            cmd[0] === "git" ? { stdout: " M src/via-shell.ts\n" } : {},
+        },
+      );
+      const verdict = await evaluateCompletion(deps);
+      expect(verdict.decision).toBe("pass");
+    });
+
+    it("blocks git-detected shell edits when the artifact is missing", async () => {
+      await writeArtifact(
+        REVIEW_ARTIFACT_REL,
+        REVIEW_BODY.replace("src/a.ts", "src/via-shell.ts"),
+      );
+      const { deps } = makeDeps(
+        {
+          profile: "standard",
+          commands: { typecheck: "true", test: "true" },
+          preflight: ["Read the module and its tests"],
+        },
+        {
+          trackerFiles: [],
+          resultFor: (cmd) =>
+            cmd[0] === "git" ? { stdout: " M src/via-shell.ts\n" } : {},
+        },
+      );
+      const verdict = await evaluateCompletion(deps);
+      expect(verdict.decision).toBe("blocked");
+      if (verdict.decision === "blocked") expect(verdict.reason).toBe("preflight");
+    });
+
+    it("does not owe pre-flight with no changed files", async () => {
+      const { deps } = makeDeps({
+        profile: "standard",
+        preflight: ["Read the module and its tests"],
+      });
+      const verdict = await evaluateCompletion(deps);
+      expect(verdict.decision).toBe("pass");
+      if (verdict.decision === "pass") expect(verdict.note).toContain("no changed files");
+    });
+
+    it("stays inert under off even with changes and no artifact", async () => {
+      const { deps } = makeDeps(
+        { profile: "off", preflight: ["Read the module and its tests"] },
+        { trackerFiles: ["src/a.ts"] },
+      );
+      const verdict = await evaluateCompletion(deps);
+      expect(verdict.decision).toBe("pass");
+    });
+
+    it("weakened contract outranks an open pre-flight record", async () => {
+      await writeArtifact(REVIEW_ARTIFACT_REL);
+      const { deps } = makeDeps(
+        {
+          profile: "standard",
+          commands: { typecheck: "true", test: "true" },
+          gate: { require_review: false },
+          preflight: ["Read the module and its tests"],
+        },
+        { trackerFiles: ["src/a.ts"] },
+      );
+      const before = resolve({
+        profile: "standard",
+        commands: { typecheck: "true", test: "true" },
+      });
+      const { snapshotEnforceable } = await import("../src/core/weakening.js");
+      const verdict = await evaluateCompletion({
+        ...deps,
+        baseline: snapshotEnforceable(before),
+      });
+      expect(verdict.decision).toBe("blocked");
+      if (verdict.decision === "blocked") {
+        expect(verdict.reason).toBe("weakened");
+        expect(verdict.summary).toContain("weakened mid-session");
+      }
+    });
+
+    it("documents the gateless boundary: no settle backstop without a gate section", async () => {
+      const { deps } = makeDeps(
+        {
+          profile: "standard",
+          commands: { typecheck: "true", test: "true" },
+          preflight: ["Read the module and its tests"],
+        },
+        { trackerFiles: ["src/a.ts"] },
+      );
+      const inspection = await inspectCompletion({
+        run: deps.run,
+        config: { ...deps.config, gate: undefined },
+        directory: dir,
+        trackerFiles: ["src/a.ts"],
+      });
+      expect(inspection.preflightOpen).toBe(false);
+      expect(inspection.ok).toBe(true);
+    });
   });
 
   it("detects changed files from git when the event tracker is empty", async () => {
@@ -1247,6 +1391,65 @@ describe("passCache", () => {
     expect(nonGitCalls(calls)).toHaveLength(2);
   });
 
+  it("re-runs when the pre-flight artifact disappears after a pass", async () => {
+    const config = resolve({
+      profile: "standard",
+      commands: { test: "npm test" },
+      gate: { run_typecheck: false, require_review: false },
+      preflight: ["Read the module and its tests"],
+    });
+    const { calls, run } = stubRun((cmd) => (cmd[0] === "git" ? NO_GIT() : {}));
+    const passCache = createPassCache();
+    const deps = { run, config, directory: dir, trackerFiles: ["a.ts"], passCache };
+
+    await mkdir(dirname(join(dir, PREFLIGHT_ARTIFACT_REL)), { recursive: true });
+    await writeFile(join(dir, PREFLIGHT_ARTIFACT_REL), "Tasks: read. Findings: done.\n");
+    expect((await inspectCompletion(deps)).ok).toBe(true);
+    expect(nonGitCalls(calls)).toHaveLength(1);
+
+    await rm(join(dir, PREFLIGHT_ARTIFACT_REL), { force: true });
+    const afterDelete = await inspectCompletion(deps);
+    expect(afterDelete.preflightOpen).toBe(true);
+    expect(afterDelete.ok).toBe(false);
+    expect(afterDelete.summary).toContain("pre-flight tasks are not complete");
+    expect(nonGitCalls(calls)).toHaveLength(2);
+    // A stale duty clears the cache, never replays it.
+    expect(passCache.key).toBeNull();
+  });
+
+  it("re-runs when pre-flight tasks change after a pass", async () => {
+    const { calls, run } = stubRun((cmd) => (cmd[0] === "git" ? NO_GIT() : {}));
+    const passCache = createPassCache();
+    const base = {
+      profile: "standard" as const,
+      commands: { test: "npm test" },
+      gate: { run_typecheck: false, require_review: false },
+    };
+    await mkdir(dirname(join(dir, PREFLIGHT_ARTIFACT_REL)), { recursive: true });
+    await writeFile(join(dir, PREFLIGHT_ARTIFACT_REL), "Tasks: read. Findings: done.\n");
+    const first = await inspectCompletion({
+      run,
+      config: resolve({ ...base, preflight: ["Read the module"] }),
+      directory: dir,
+      trackerFiles: ["a.ts"],
+      passCache,
+    });
+    expect(first.ok).toBe(true);
+
+    const second = await inspectCompletion({
+      run,
+      config: resolve({ ...base, preflight: ["Read the module", "Check the tests"] }),
+      directory: dir,
+      trackerFiles: ["a.ts"],
+      passCache,
+    });
+    // New duties invalidate the old proof, so the gate re-runs — and passes,
+    // because the existing artifact still satisfies the record.
+    expect(second.preflightOpen).toBe(false);
+    expect(second.ok).toBe(true);
+    expect(nonGitCalls(calls)).toHaveLength(2);
+  });
+
   it("re-runs when the readable legacy review changes behind an unreadable new path", async () => {
     const config = resolve({
       profile: "standard",
@@ -1270,5 +1473,29 @@ describe("passCache", () => {
     await writeFile(legacy, `${REVIEW_BODY}\nAdditional fresh review evidence.\n`);
     expect((await inspectCompletion(deps)).ok).toBe(true);
     expect(nonGitCalls(calls)).toHaveLength(2);
+  });
+});
+
+describe("continuationMessage reason lines", () => {
+  const blocked = (reason: "gate" | "review" | "preflight" | "weakened") =>
+    continuationMessage({
+      decision: "blocked",
+      reason,
+      summary: "detail",
+      blockCount: 1,
+      maxBlocks: 3,
+      changedFiles: [],
+    });
+
+  it("names the pre-flight record, not failing checks", () => {
+    const message = blocked("preflight");
+    expect(message).toContain("the pre-flight record is unmet");
+    expect(message).not.toContain("checks are failing");
+  });
+
+  it("keeps the existing lines for the other reasons", () => {
+    expect(blocked("review")).toContain("peer-review requirement is unmet");
+    expect(blocked("weakened")).toContain("weakened mid-session");
+    expect(blocked("gate")).toContain("checks are failing");
   });
 });

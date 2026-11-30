@@ -26,7 +26,8 @@ export async function changeProfile(directory: string, profile: Profile): Promis
 
 /**
  * Manual verification result. `verdict` reports the raw inspection outcome:
- * PASS only when the gate passes AND review (when required) is satisfied.
+ * PASS only when the gate passes AND review (when required) is satisfied
+ * AND the pre-flight record (when tasks are configured) exists.
  * Advisory profiles report raw FAIL here — the non-blocking behavior lives
  * in the idle policy (`evaluateCompletion`), not in this verdict.
  */

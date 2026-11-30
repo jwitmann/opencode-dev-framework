@@ -31,15 +31,15 @@ Use this file to capture anything that comes up during implementation that futur
   documented semantics). `--tools` is an allowlist ("comma-separated
   allowlist of tool names"), which is what the read-only reviewer
   dispatch relies on.
-- **Pre-flight gates only `edit`/`write`/`patch` — shell appends bypass
-  it on every host.** Live-proven on Pi (a `printf ... >> add.js` via
-  `bash` landed with no pre-flight artifact present), but the check
-  lives in shared core (`preflightBlockReason`, `FILE_TOOLS`), so
-  OpenCode and DSH behave identically. Guardrails, lint, and the gate
-  are unaffected (redirect targets are still guard-checked). Do not
-  "fix" this in the Pi adapter alone — a fix belongs in core with the
-  full suite, and it changes OpenCode/DSH behavior, so it needs its
-  own plan slice.
+- **Pre-flight hook gates only `edit`/`write`/`patch` — FIXED at settle.**
+  Live-proven on Pi (a `printf ... >> add.js` via `bash` landed with no
+  pre-flight artifact present). Rather than extending shell-target parsing
+  (over-collection risk, partial coverage), the completion gate now carries
+  a settle-time backstop: with tasks configured, files changed, and no
+  artifact — however the edits happened — settlement blocks with reason
+  `preflight` until the record exists; the hook stays the early nudge.
+  Shared core (`inspectCompletion`/`evaluateCompletion`), all hosts, no
+  adapter changes; fail-before proven in `tests/harness.test.ts`.
 - **Warn-mode log wording said "blocked" for allowed writes — FIXED.**
   Guard warn verdicts now read `"<tool> on protected path ... (matched ...)"
   — allowed with a warning (warn mode)`. File-path deny text is byte-identical

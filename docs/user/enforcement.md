@@ -18,7 +18,7 @@ and [DSH](dsh.md) manuals.
 | Mechanism | Shared contract |
 | --------- | --------------- |
 | Constitution and duty roster | Inject the project quality bar and the session's verification duties. This makes obligations legible; it does not replace the executable gates. |
-| Pre-flight gate | In `standard`/`strict`, deny edit tools until the required upfront research artifact exists. This is a genuine pre-edit hard block. |
+| Pre-flight gate | In `standard`/`strict`, deny edit tools until the required upfront research artifact exists. This is a genuine pre-edit hard block. As a backstop, the completion gate blocks finishing with changed files until the artifact exists, however the edits were made. |
 | Protected paths and dangerous commands | Evaluate project guardrails before the tool runs. `standard`/`strict` deny; `advisory` warns without blocking. |
 | Per-edit lint | Track the edited file and run the linter command declared for its extension. Whether feedback is report-only or fails the tool call depends on the adapter. |
 | Completion gate | Run the configured typecheck, tests, acceptance checks, changed-file lint where required, and review-artifact validation against the final tree. |

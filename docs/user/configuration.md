@@ -70,7 +70,9 @@ gate:
 
 # Optional: pre-flight task list. When set, edit tools are denied
 # (standard/strict) until the agent writes its findings to
-# .dev-framework/preflight.md.
+# .dev-framework/preflight.md. As a backstop, the completion gate also
+# blocks finishing with changed files until the artifact exists — however
+# the edits were made (edit tools, shell redirects, scripts).
 # preflight:
 #   - "Summarize the current strategy configuration and its intent"
 #   - "Load the most recent backtest results and record headline metrics"

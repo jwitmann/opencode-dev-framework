@@ -29,6 +29,7 @@ import {
   LEGACY_PREFLIGHT_ARTIFACT_REL,
   LEGACY_REVIEW_ARTIFACT_REL,
   PREFLIGHT_ARTIFACT_REL,
+  PREFLIGHT_RELS,
   REVIEW_ARTIFACT_REL,
   REVIEW_RELS,
   RUNTIME_STATUS_RELS,
@@ -44,6 +45,8 @@ import {
   templateReviewMessage,
   thinReviewMessage,
 } from "./review.js";
+import type { ResolvedConfig } from "./types.js";
+import { diffWeakening, type EnforceableSnapshot } from "./weakening.js";
 
 // Re-exported so existing import sites keep working: the paths module is
 // the single owner, this module the historical home.
@@ -53,9 +56,6 @@ export {
   PREFLIGHT_ARTIFACT_REL,
   REVIEW_ARTIFACT_REL,
 };
-
-import type { ResolvedConfig } from "./types.js";
-import { diffWeakening, type EnforceableSnapshot } from "./weakening.js";
 
 /**
  * True when a tool-call target is the review artifact. Normalizes like the
@@ -419,7 +419,7 @@ export type CompletionVerdict =
   | { decision: "pass"; changedFiles: string[]; note?: string }
   | {
       decision: "blocked";
-      reason: "gate" | "review" | "weakened";
+      reason: "gate" | "review" | "preflight" | "weakened";
       summary: string;
       blockCount: number;
       maxBlocks: number;
@@ -427,7 +427,7 @@ export type CompletionVerdict =
     }
   | {
       decision: "standdown";
-      reason: "gate" | "review" | "weakened";
+      reason: "gate" | "review" | "preflight" | "weakened";
       summary: string;
       changedFiles: string[];
     };
@@ -455,6 +455,18 @@ export interface CompletionDeps {
    * `/df-verify`), the live contract evaluates as-is.
    */
   baseline?: EnforceableSnapshot;
+}
+
+function preflightOpenMessage(changedFiles: string[], tasks: string[]): string {
+  const files = changedFiles.map((f) => `  - ${f}`).join("\n");
+  const listed = tasks.map((t, i) => `${i + 1}. ${t}`).join("\n");
+  return (
+    `opencode-dev-framework pre-flight tasks are not complete. ` +
+    `This session changed files:\n${files}\n\n` +
+    `Before finishing, complete the following pre-flight tasks and write your findings to ${PREFLIGHT_ARTIFACT_REL}:\n\n` +
+    `${listed}\n\n` +
+    `This block lifts automatically once the artifact exists; the gate will re-run.`
+  );
 }
 
 function reviewMissingMessage(changedFiles: string[]): string {
@@ -556,6 +568,9 @@ async function passCacheKey(
     commands: config.commands,
     gate: config.gate,
     exclude: config.exclude,
+    // Task-list changes must invalidate the cache: a pass earned under one
+    // set of duties must never replay under another.
+    preflight: config.preflight,
   });
   const parts: string[] = [];
   for (const file of [...changedFiles].sort()) {
@@ -576,28 +591,48 @@ async function passCacheKey(
   }
   let review = "not-required";
   if (reviewRequired) {
-    // Fingerprint BOTH candidate locations, including absence. Content
-    // selection is first-readable; tracking only the first stat-able path
-    // could fingerprint a directory while a legacy review supplied content,
-    // and tracking only the selected path would miss creation of a new-path
-    // artifact that takes precedence on the next evaluation.
-    const candidates: string[] = [];
-    for (const rel of REVIEW_RELS) {
-      try {
-        const s = await stat(join(directory, rel));
-        candidates.push(`${rel}:${s.mtimeMs}:${s.size}`);
-      } catch (error) {
-        if ((error as { code?: unknown })?.code === "ENOENT") {
-          candidates.push(`${rel}:missing`);
-          continue;
-        }
-        // An unknown artifact state cannot support a cached proof.
-        return null;
-      }
-    }
-    review = candidates.join("\n");
+    const fingerprinted = await fingerprintArtifactRels(directory, REVIEW_RELS);
+    if (fingerprinted === null) return null;
+    review = fingerprinted;
   }
-  return `${gateConfig}\n${parts.join("\n")}\nreview:${review}`;
+  // The backstop's duty must be fingerprinted like the review's: a pass
+  // earned while the artifact exists must not replay after its deletion
+  // (gitignored, so invisible to file-set revalidation).
+  let preflight = "not-required";
+  if (config.preflight.length > 0) {
+    const fingerprinted = await fingerprintArtifactRels(directory, PREFLIGHT_RELS);
+    if (fingerprinted === null) return null;
+    preflight = fingerprinted;
+  }
+  return `${gateConfig}\n${parts.join("\n")}\nreview:${review}\npreflight:${preflight}`;
+}
+
+/**
+ * Fingerprint artifact candidate locations, including absence. Content
+ * selection is first-readable; tracking only the first stat-able path
+ * could fingerprint a directory while a legacy artifact supplied content,
+ * and tracking only the selected path would miss creation of a new-path
+ * artifact that takes precedence on the next evaluation.
+ */
+async function fingerprintArtifactRels(
+  directory: string,
+  rels: readonly string[],
+): Promise<string | null> {
+  const candidates: string[] = [];
+  for (const rel of rels) {
+    try {
+      const s = await stat(join(directory, rel));
+      candidates.push(`${rel}:${s.mtimeMs}:${s.size}`);
+    } catch (error) {
+      if ((error as { code?: unknown })?.code === "ENOENT") {
+        candidates.push(`${rel}:missing`);
+        continue;
+      }
+      // An unknown artifact state cannot support a cached proof.
+      return null;
+    }
+  }
+  return candidates.join("\n");
 }
 
 /**
@@ -613,11 +648,18 @@ export interface CompletionInspection {
   /** Substance- and freshness-graded review state (plans 17 §3, 18): only `present` satisfies the duty. */
   reviewState: ReviewState;
   reviewMissing: boolean;
+  /**
+   * True when `preflight:` tasks are configured, files changed, the profile
+   * enforces, and the artifact is not present — regardless of how the edits
+   * were made (edit tools, shell redirects, scripts). Settle-time backstop
+   * for the `tool.execute.before` pre-flight hook.
+   */
+  preflightOpen: boolean;
   /** True when the gate short-circuited on `skip_unchanged` with no files. */
   skipped: boolean;
   /** Mid-session duty reductions vs the session-start snapshot (empty when intact). */
   weakenings: string[];
-  /** Raw outcome: gate ok AND review satisfied AND contract unweakened. No profile/policy applied. */
+  /** Raw outcome: gate ok AND review satisfied AND pre-flight recorded AND contract unweakened. No profile/policy applied. */
   ok: boolean;
   /** Human- and transcript-readable summary (gate detail or review notice). */
   summary: string;
@@ -655,6 +697,7 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
     reviewRequired: false,
     reviewState: "present",
     reviewMissing: false,
+    preflightOpen: false,
     skipped: false,
     weakenings: [],
     ok: true,
@@ -790,6 +833,7 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
           reviewRequired,
           reviewState: "present",
           reviewMissing: false,
+          preflightOpen: false,
           skipped: false,
           weakenings,
           ok: true,
@@ -806,6 +850,7 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
         reviewRequired,
         reviewState: "present",
         reviewMissing: false,
+        preflightOpen: false,
         skipped: false,
         weakenings,
         ok: false,
@@ -831,6 +876,20 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
   // settle as PASS and store a cache entry over stale evidence.
   const { stable, currentFiles } = await revalidate();
 
+  // Settle-time pre-flight backstop: the `tool.execute.before` hook gates
+  // edit/write/patch, but shell redirects and scripts can change files
+  // without tripping it. If tasks are configured, files changed, and no
+  // artifact exists — however the edits happened — the record is still owed.
+  // Read-only sessions (no changed files) never owe it. `off` and gateless
+  // configs return through the disabled path above, so only presence decides
+  // here. (A preflight-without-gate-section config keeps the hook nudge but
+  // no settle backstop — same as before this change; the gated path that the
+  // live matrix covers is what this closes.)
+  const preflightOpen =
+    config.preflight.length > 0 &&
+    currentFiles.length > 0 &&
+    (await artifactStateFirst(directory, PREFLIGHT_RELS)) !== "present";
+
   const effectiveReport: GateReport = stable
     ? report
     : {
@@ -841,12 +900,14 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
         failedSteps: [...report.failedSteps, stabilityStep],
       };
   const gateFailed = effectiveReport.ran && !effectiveReport.ok;
-  const ok = stable && !gateFailed && !reviewMissing && !weakened;
+  const ok = stable && !gateFailed && !reviewMissing && !preflightOpen && !weakened;
   const baseSummary = !stable
     ? staleSummary
     : gateFailed
       ? summarizeGate(effectiveReport)
-      : reviewState === "thin"
+      : preflightOpen
+        ? preflightOpenMessage(currentFiles, config.preflight)
+        : reviewState === "thin"
         ? thinReviewMessage(currentFiles)
         : reviewState === "template"
           ? templateReviewMessage(currentFiles, reviewAssessment)
@@ -869,7 +930,7 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
       // edits, and vacuous passes never store a proof.
       deps.passCache.key = fingerprint;
       deps.passCache.summary = summary;
-    } else if (!stable || gateFailed || reviewMissing || weakened) {
+    } else if (!stable || gateFailed || reviewMissing || preflightOpen || weakened) {
       deps.passCache.key = null;
       deps.passCache.summary = null;
     }
@@ -880,6 +941,7 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
     reviewRequired,
     reviewState,
     reviewMissing,
+    preflightOpen,
     weakenings,
     skipped: false,
     ok,
@@ -915,9 +977,10 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
   const { changedFiles, report } = inspection;
   const gateFailed = report.ran && !report.ok;
   const reviewMissing = inspection.reviewMissing;
+  const preflightOpen = inspection.preflightOpen;
   const weakened = inspection.weakenings.length > 0;
 
-  if (!gateFailed && !reviewMissing && !weakened) {
+  if (!gateFailed && !reviewMissing && !preflightOpen && !weakened) {
     tracker.clearChangedFiles();
     await blockCounts.clear(sessionID);
     await stuckSnapshots.clear(sessionID);
@@ -944,11 +1007,13 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
 
   // A weakened contract outranks the live gate outcome: the evidence was
   // gathered against moved goalposts, so the verdict names that first.
-  const reason: "gate" | "review" | "weakened" = weakened
+  const reason: "gate" | "review" | "preflight" | "weakened" = weakened
     ? "weakened"
     : gateFailed
       ? "gate"
-      : "review";
+      : preflightOpen
+        ? "preflight"
+        : "review";
   const summary = inspection.summary;
   const maxBlocks = config.gate.max_blocks ?? 3;
 
@@ -964,7 +1029,9 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
           .map((s) => s.name)
           .sort()
           .join(",")}`
-      : `review:${inspection.reviewState}`;
+      : preflightOpen
+        ? `preflight:open`
+        : `review:${inspection.reviewState}`;
   const files = [...changedFiles].sort();
   const previous = await stuckSnapshots.get(sessionID);
   const noProgress =

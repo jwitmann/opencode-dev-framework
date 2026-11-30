@@ -147,7 +147,9 @@ than displaying a modal:
   implemented by PR
   [`anomalyco/opencode#54487`](https://github.com/anomalyco/opencode/pull/54487),
   both open). The **pre-flight** gate, by contrast, is a genuine hard block on
-  every build: it denies edit tools before the edit lands.
+  every build: it denies edit tools before the edit lands. As a backstop,
+  the completion gate blocks finishing with changed files until the
+  artifact exists.
 - **Guardrails run inside OpenCode.** `tool.execute.before` runs after
   OpenCode's own permission system; it adds project rules on top, it does not
   replace OpenCode permissions.
