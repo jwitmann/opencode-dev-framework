@@ -97,18 +97,23 @@ export type GoalAvailability = { ok: true } | { ok: false; error: string };
  * verified goal, not an alias for `/goal`: every failure names the exact
  * cause and points at the alternatives (enable a blocking profile or use
  * native `/goal` directly for an unverified objective).
+ *
+ * `unavailableHint` overrides the OpenCode-specific upgrade sentence for
+ * hosts whose goal provider is an extension rather than a core build
+ * (Pi). The default keeps the established OpenCode/DSH wording unchanged.
  */
 export function checkGoalAvailability(
   config: ResolvedConfig,
   nativeGoalAvailable: boolean,
+  unavailableHint = "Upgrade OpenCode to a build containing native /goal, or run the objective " +
+    "without verification where native /goal exists.",
 ): GoalAvailability {
   if (!nativeGoalAvailable) {
     return {
       ok: false,
       error:
         "Cannot start a verified goal: native /goal is not available on this core. " +
-        "Upgrade OpenCode to a build containing native /goal, or run the objective " +
-        "without verification where native /goal exists.",
+        unavailableHint,
     };
   }
   // Config half of the bar lives in `checkConfigEnforceable` (plan 15) so

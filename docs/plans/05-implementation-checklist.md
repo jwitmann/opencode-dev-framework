@@ -1103,11 +1103,21 @@ before the source audit and hermetic continuation spike succeed.
 - [x] 46.0 Source/host-contract audit and provider stop/go decision. (GO: `@timmyjl12/pi-goal` primary, `@mrq/pi-goal` fallback; 3 disqualified, 3 held — plan 30 §3.)
 - [x] 46.1 Hermetic scripted-model spike for delegation, settlement composition,
   evidence freshness, and lifecycle behavior. (Core proven 4/4 in scratch spike;
-  pause/abort/resume, edit-invalidates, and two-extension bus test deferred to Slice 3 — plan 30 §6.)
-- [ ] 46.2 Explicit-model live compatibility matrix in disposable Pi state.
-- [ ] 46.3 Minimal thin-wrapper implementation with fail-before regressions,
+  pause/resume proven live, two-extension bus proven live in Slice 3;
+  edit-invalidates and abort/clear remain deferred — plan 30 §6.)
+- [x] 46.2 Explicit-model live compatibility matrix in disposable Pi state.
+  (5 runs on `opencode-go/muse-spark-1.3-contributor`: cheap wrap → verify
+  PASS → complete; FAIL → repair → fresh PASS; all refusal paths; pause/
+  resume; settle-with-open-goal ends the session; registration + text
+  dispatch + checks-attached composition on a two-extension bus. Deferred:
+  guided/supervisor (unreachable reviewer plumbing), oversized/off/
+  advisory/clear/reload/fork/budget — plan 30 §6.)
+- [x] 46.3 Minimal thin-wrapper implementation with fail-before regressions,
   including provider-aware command registration, help/status, and internal
-  delegation/setup guidance.
+  delegation/setup guidance. (Core `unavailableHint`; Pi `df-goal` with
+  event-driven registration, invoke-time re-probe, supervisor warning;
+  14 fail-before tests; peer-review battery clean with 1 should-fix +
+  notes applied; live-proven via `-e` — plan 30.)
 - [ ] 46.4 Optional-install documentation, full verification, and peer review.
 
 ## Notes for the implementer

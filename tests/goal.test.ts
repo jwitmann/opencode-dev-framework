@@ -461,3 +461,27 @@ describe("/df-goal command wiring (server registration)", () => {
     expect(sessionCommand).not.toHaveBeenCalled();
   });
 });
+
+describe("checkGoalAvailability host hint", () => {
+  it("keeps the OpenCode upgrade sentence by default", () => {
+    const result = checkGoalAvailability(meaningful(), false);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toContain("Upgrade OpenCode");
+  });
+
+  it("uses the caller-supplied hint for the unavailable case", () => {
+    const hint =
+      "Install and enable a compatible Pi goal provider (verified with @timmyjl12/pi-goal).";
+    const result = checkGoalAvailability(meaningful(), false, hint);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toContain(hint);
+    expect(result.error).not.toContain("Upgrade OpenCode");
+  });
+
+  it("ignores the hint when the goal is available", () => {
+    const result = checkGoalAvailability(meaningful(), true, "unused hint");
+    expect(result).toEqual({ ok: true });
+  });
+});

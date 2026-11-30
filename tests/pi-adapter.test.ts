@@ -19,6 +19,7 @@ import {
   sessionIdOf,
 } from "../src/adapters/pi/extract";
 import piFactory, {
+  goalSupervisorWarning,
   lintBlockLines,
   loadSpecialistBrief,
   PI_COMPLETION_GATE_TYPE,
@@ -142,6 +143,9 @@ function stubApi(
       command: string,
       args: string[],
     ) => Promise<{ stdout: string; stderr: string; code: number; killed: boolean }>;
+    getCommands?: () => Array<{ name: string }>;
+    sendUserMessage?: (content: string, options?: unknown) => void;
+    throwOnRegisterCommands?: string[];
   } = {},
 ): {
   pi: PiApi;
@@ -194,6 +198,9 @@ function stubApi(
       };
     },
     registerCommand: (name, options) => {
+      if (opts.throwOnRegisterCommands?.includes(name)) {
+        throw new Error(`host rejected command ${name}`);
+      }
       commands.push({
         name,
         description: options.description,
@@ -224,6 +231,8 @@ function stubApi(
             return run(command, args);
           },
         }),
+    ...(opts.getCommands === undefined ? {} : { getCommands: opts.getCommands }),
+    ...(opts.sendUserMessage === undefined ? {} : { sendUserMessage: opts.sendUserMessage }),
   };
   return { pi, handlers, notified, commands, tools, sent, piCalls };
 }
@@ -1879,7 +1888,7 @@ describe("pi adapter slice 5: tools and human commands", () => {
     expect(text).toContain("a.ts");
     expect(text).toContain("Continuation (settlement): armed");
     expect(text).toContain("Pi adapter limits");
-    expect(text).toContain("no df-goal");
+    expect(text).toContain("no /df-goal");
   });
 
   it("shows block counts and dispatched continuation after a red gate", async () => {
@@ -3321,5 +3330,276 @@ describe("pi session isolation and ownership", () => {
     );
     expect(result?.block).toBe(true);
     expect(result?.reason).toContain("review duty belongs to the top-level session");
+  });
+});
+
+describe("pi adapter slice 7: verified goal (/df-goal)", () => {
+  let directory: string;
+
+  beforeEach(() => {
+    clearConfigCache();
+    directory = mkdtempSync(join(tmpdir(), "odf-pi-goal-"));
+  });
+
+  afterEach(() => {
+    rmSync(directory, { recursive: true, force: true });
+    clearConfigCache();
+    setActiveState(null);
+  });
+
+  function writeBlockingConfig(dir: string): void {
+    writeConfig(dir, 'profile: standard\ncommands:\n  typecheck: "true"\n');
+  }
+
+  function startWith(
+    dir: string,
+    sessionId: string,
+    extra: {
+      commands?: Array<{ name: string }>;
+      throwingCommands?: boolean;
+      sendUserMessage?: (content: string, options?: unknown) => void;
+    },
+  ) {
+    writeBlockingConfig(dir);
+    const { pi, handlers, notified, commands } = stubApi({
+      getCommands:
+        extra.throwingCommands === true
+          ? () => {
+              throw new Error("listing failed");
+            }
+          : extra.commands === undefined
+            ? undefined
+            : () => extra.commands as Array<{ name: string }>,
+      sendUserMessage: extra.sendUserMessage,
+    });
+    piFactory(pi);
+    const ctx = stubCtx(dir, sessionId, notified, true);
+    return { pi, handlers, notified, commands, ctx };
+  }
+
+  async function started(
+    dir: string,
+    sessionId: string,
+    extra: {
+      commands?: Array<{ name: string }>;
+      throwingCommands?: boolean;
+      sendUserMessage?: (content: string, options?: unknown) => void;
+    },
+  ) {
+    const harness = startWith(dir, sessionId, extra);
+    await harness.handlers.session_start?.(startEvent(), harness.ctx);
+    return harness;
+  }
+
+  function findCommand(commands: PiRecordedCommand[], name: string) {
+    return commands.find((c) => c.name === name);
+  }
+
+  it("registers df-goal when the provider goal command is listed", async () => {
+    const { commands } = await started(directory, "s-g1", {
+      commands: [{ name: "goal" }],
+    });
+    expect(findCommand(commands, "df-goal")).toBeDefined();
+  });
+
+  it("does not register df-goal when no goal command is listed", async () => {
+    const { commands } = await started(directory, "s-g2", { commands: [] });
+    expect(findCommand(commands, "df-goal")).toBeUndefined();
+  });
+
+  it("does not register df-goal when listing throws or is unavailable", async () => {
+    const { commands: without } = await started(directory, "s-g3", {});
+    expect(findCommand(without, "df-goal")).toBeUndefined();
+    const { commands } = await started(directory, "s-g4", { throwingCommands: true });
+    expect(findCommand(commands, "df-goal")).toBeUndefined();
+  });
+
+  it("registers on the first turn when the provider loads after session start", async () => {
+    const { pi, handlers, notified, commands } = stubApi({ getCommands: () => [] });
+    piFactory(pi);
+    const dir = directory;
+    writeBlockingConfig(dir);
+    const ctx = stubCtx(dir, "s-g0", notified, true);
+    await handlers.session_start?.(startEvent(), ctx);
+    expect(findCommand(commands, "df-goal")).toBeUndefined();
+    // Provider finishes loading before the first turn.
+    (pi as { getCommands?: () => Array<{ name: string }> }).getCommands = () => [{ name: "goal" }];
+    await handlers.before_agent_start?.(agentEvent(), ctx);
+    expect(findCommand(commands, "df-goal")).toBeDefined();
+  });
+
+  it("delegates once with the wrapped objective when available", async () => {
+    const dispatched: { content: string; options?: unknown }[] = [];
+    const { commands, notified, ctx } = await started(directory, "s-g5", {
+      commands: [{ name: "goal" }],
+      sendUserMessage: (content, options) => {
+        dispatched.push({ content, options });
+      },
+    });
+    const dfGoal = findCommand(commands, "df-goal");
+    expect(dfGoal).toBeDefined();
+    const before = notified.length;
+    await dfGoal?.handler("Ship the fix", ctx);
+    expect(dispatched).toHaveLength(1);
+    expect(dispatched[0]?.content.startsWith("/goal Ship the fix\n\n")).toBe(true);
+    expect(dispatched[0]?.content).toContain("dev_framework_verify");
+    expect(
+      (dispatched[0]?.options as { expandPromptTemplates?: boolean })?.expandPromptTemplates,
+    ).toBe(true);
+    expect(notified.length).toBeGreaterThan(before);
+  });
+
+  it("refuses an empty objective without delegating", async () => {
+    const dispatched: unknown[] = [];
+    const { commands, notified, ctx } = await started(directory, "s-g6", {
+      commands: [{ name: "goal" }],
+      sendUserMessage: (content) => {
+        dispatched.push(content);
+      },
+    });
+    const dfGoal = findCommand(commands, "df-goal");
+    await dfGoal?.handler("   ", ctx);
+    expect(dispatched).toHaveLength(0);
+    expect(notified.some((n) => n.message.includes("empty"))).toBe(true);
+  });
+
+  it("refuses when the provider disappears after registration", async () => {
+    const dispatched: unknown[] = [];
+    const first = await started(directory, "s-g7", {
+      commands: [{ name: "goal" }],
+      sendUserMessage: (content) => {
+        dispatched.push(content);
+      },
+    });
+    const dfGoal = findCommand(first.commands, "df-goal");
+    expect(dfGoal).toBeDefined();
+    // Same session, provider gone: re-probe fails closed, no substitute.
+    (first.pi as { getCommands?: () => Array<{ name: string }> }).getCommands = () => [];
+    await dfGoal?.handler("Ship the fix", first.ctx);
+    expect(dispatched).toHaveLength(0);
+    expect(first.notified.some((n) => n.message.includes("not available"))).toBe(true);
+  });
+
+  it("refuses on a non-blocking profile without delegating", async () => {
+    writeConfig(directory, 'profile: advisory\ncommands:\n  typecheck: "true"\n');
+    clearConfigCache();
+    const dispatched: unknown[] = [];
+    const { pi, handlers, notified, commands } = stubApi({
+      getCommands: () => [{ name: "goal" }],
+      sendUserMessage: (content) => {
+        dispatched.push(content);
+      },
+    });
+    piFactory(pi);
+    const ctx = stubCtx(directory, "s-g8", notified, true);
+    await handlers.session_start?.(startEvent(), ctx);
+    const dfGoal = findCommand(commands, "df-goal");
+    expect(dfGoal).toBeDefined();
+    await dfGoal?.handler("Ship the fix", ctx);
+    expect(dispatched).toHaveLength(0);
+    expect(notified.some((n) => n.message.includes("block"))).toBe(true);
+  });
+
+  it("errors without delegating when the host cannot dispatch", async () => {
+    const { commands, notified, ctx } = await started(directory, "s-g9", {
+      commands: [{ name: "goal" }],
+    });
+    const dfGoal = findCommand(commands, "df-goal");
+    await dfGoal?.handler("Ship the fix", ctx);
+    expect(notified.some((n) => n.message.includes("dispatch"))).toBe(true);
+  });
+
+  it("warns when the provider supervisor is enabled, stays silent otherwise", async () => {
+    const dispatched: { content: string }[] = [];
+    const { commands, notified, ctx } = await started(directory, "s-g10", {
+      commands: [{ name: "goal" }],
+      sendUserMessage: (content: string) => {
+        dispatched.push({ content });
+      },
+    });
+    const dfGoal = findCommand(commands, "df-goal");
+    // Supervisor enabled: warning appended, delegation still happens.
+    mkdirSync(join(directory, ".pi", "pi-goal"), { recursive: true });
+    writeFileSync(
+      join(directory, ".pi", "pi-goal", "config.json"),
+      JSON.stringify({ version: 1, enabled: true, completionMode: "independent-review" }),
+    );
+    await dfGoal?.handler("Ship the fix", ctx);
+    expect(dispatched).toHaveLength(1);
+    expect(notified.some((n) => n.message.includes("supervisor"))).toBe(true);
+    // Supervisor disabled: no warning.
+    notified.length = 0;
+    dispatched.length = 0;
+    writeFileSync(
+      join(directory, ".pi", "pi-goal", "config.json"),
+      JSON.stringify({ version: 1, enabled: false }),
+    );
+    await dfGoal?.handler("Ship the fix", ctx);
+    expect(dispatched).toHaveLength(1);
+    expect(notified.some((n) => n.message.includes("supervisor"))).toBe(false);
+  });
+
+  it("warns and stays unregistered when the host rejects registration", async () => {
+    const { pi, handlers, notified, commands } = stubApi({
+      getCommands: () => [{ name: "goal" }],
+      throwOnRegisterCommands: ["df-goal"],
+    });
+    piFactory(pi);
+    const dir = directory;
+    writeBlockingConfig(dir);
+    const ctx = stubCtx(dir, "s-g14", notified, true);
+    await handlers.session_start?.(startEvent(), ctx);
+    expect(findCommand(commands, "df-goal")).toBeUndefined();
+    expect(notified.some((n) => n.message.includes("could not register df-goal"))).toBe(true);
+  });
+
+  it("reports failure without crashing when dispatch throws", async () => {
+    const { commands, notified, ctx } = await started(directory, "s-g15", {
+      commands: [{ name: "goal" }],
+      sendUserMessage: () => {
+        throw new Error("dispatch blew up");
+      },
+    });
+    const dfGoal = findCommand(commands, "df-goal");
+    await dfGoal?.handler("Ship the fix", ctx);
+    expect(notified.some((n) => n.message.includes("df-goal failed"))).toBe(true);
+  });
+
+  it("parses supervisor config defensively", async () => {
+    expect(goalSupervisorWarning("not json")).toBeNull();
+    expect(goalSupervisorWarning("[1,2]")).toBeNull();
+    expect(goalSupervisorWarning('"just a string"')).toBeNull();
+    expect(goalSupervisorWarning("42")).toBeNull();
+    expect(goalSupervisorWarning("null")).toBeNull();
+    expect(goalSupervisorWarning(JSON.stringify({ version: 2, enabled: true }))).toBeNull();
+    expect(goalSupervisorWarning(JSON.stringify({ version: 1 }))).toBeNull();
+    expect(goalSupervisorWarning(JSON.stringify({ version: 1, enabled: false }))).toBeNull();
+    expect(goalSupervisorWarning(JSON.stringify({ version: 1, enabled: "yes" }))).toBeNull();
+    const warning = goalSupervisorWarning(JSON.stringify({ version: 1, enabled: true }));
+    expect(warning).toContain("supervisor");
+    expect(warning).toContain("checks-only");
+  });
+
+  it("df-help advertises df-goal only when the provider is listed", async () => {
+    const withGoal = await started(directory, "s-g12", { commands: [{ name: "goal" }] });
+    const helpWith = findCommand(withGoal.commands, "df-help");
+    await helpWith?.handler("", withGoal.ctx);
+    expect(
+      withGoal.notified.some((n) => n.message.includes("delegates to the Pi goal provider")),
+    ).toBe(true);
+
+    const dir2 = mkdtempSync(join(tmpdir(), "odf-pi-goal-"));
+    try {
+      const withoutGoal = await started(dir2, "s-g13", { commands: [] });
+      const helpWithout = findCommand(withoutGoal.commands, "df-help");
+      await helpWithout?.handler("", withoutGoal.ctx);
+      expect(
+        withoutGoal.notified.some(
+          (n) => n.message.includes("/df-goal") && !n.message.includes("not available"),
+        ),
+      ).toBe(false);
+    } finally {
+      rmSync(dir2, { recursive: true, force: true });
+    }
   });
 });

@@ -5,9 +5,10 @@
 > artifact release, post-edit lint feedback, settlement continuation,
 > budget stand-down, advisory/off, specialist subprocess dispatch).
 > Inline specialist review is the fallback when dispatch is
-> unavailable. `/df-goal` is not currently registered; optional
-> third-party goal-provider integration is only at the
-> [planning stage](../plans/30-pi-goal-integration.md).
+> unavailable. `/df-goal` registers only when a compatible third-party
+> goal provider is loaded (verified with `@timmyjl12/pi-goal`); see
+> [verified goals](verified-goals.md#pi-status) and
+> [Plan 30](../plans/30-pi-goal-integration.md).
 
 ## Agent tools
 
@@ -112,10 +113,11 @@ following covers Pi registration and rendering only.
   when needed — a clean rerun stays silent. Live: `df_init` scaffolded
   10 template files and returned text; `df_update` reported
   `templates current`.
-- **No current `/df-goal`.** A future integration will register it only when
-  a compatible third-party goal provider is loaded; absent provider means no
-  command. See [Plan 30](../plans/30-pi-goal-integration.md) for the deferred
-  research and stop/go contract.
+- **`/df-goal`** registers only when a compatible third-party goal
+  provider is loaded (verified with `@timmyjl12/pi-goal`); absent
+  provider means no command, and a vanished provider fails the
+  invocation outright. See [verified goals](verified-goals.md#pi-status)
+  and [Plan 30](../plans/30-pi-goal-integration.md).
 - **Child sessions**: the settlement gate skips Pi child sessions
   (session-id + marker role evidence); children owe no review duty,
   cannot invoke gate tools, and cannot write the parent's review

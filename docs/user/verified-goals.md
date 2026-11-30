@@ -59,12 +59,23 @@ route around the wrapper.
 
 ## Pi status
 
-Pi does not currently register `df-goal`. Third-party goal providers exist,
-but none is integrated or compatibility-proven. The deferred contract is
-[Plan 30](../plans/30-pi-goal-integration.md): register and use `df-goal`
-only when a compatible provider is loaded, and keep command registration,
-help/status, and internal delegation/setup guidance consistent with that
-capability.
+On Pi, `df-goal` registers only when a compatible goal provider is loaded
+(verified with `@timmyjl12/pi-goal`): the first session or turn whose
+command listing carries the provider's `/goal` registers the command
+(registration is event-driven — a slow-loading provider can miss session
+start and is caught on the next turn); without a provider there is no
+command, no help entry, and no stub. Delegation is one user-message
+dispatch of the provider's text-driven `/goal` with the contract-wrapped
+objective. ODF operates in checks-only terms and never uses the
+provider's supervisor — a provider config with the supervisor enabled
+earns a setup warning (status + command output), because completion may
+then hard-block on an unreachable reviewer model. Known candidate-side
+limitation: its `/goal` command can hit its own stale-context failure when
+the dispatch originates inside a command handler (goal is still created
+correctly with checks attached; the run instruction may not be
+delivered). A provider that vanishes mid-session fails the invocation
+outright, never a silent substitute. Full contract in
+[Plan 30](../plans/30-pi-goal-integration.md).
 
 ## Worked run
 

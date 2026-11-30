@@ -48,6 +48,11 @@ import { clearConfigCache, configMtimeMs, loadConfig } from "../../core/config.j
 import { renderHelp, renderRuntimeStatus, renderStatus } from "../../core/format-status.js";
 import { createChangedFileTracker } from "../../core/gate.js";
 import {
+  buildVerifiedObjective,
+  checkGoalAvailability,
+  isNativeGoalListed,
+} from "../../core/goal.js";
+import {
   artifactStateFirst,
   childArtifactDenial,
   createPassCache,
@@ -340,6 +345,26 @@ export interface PiApi {
     args: string[],
     options?: { cwd?: string; timeout?: number; signal?: AbortSignal },
   ): Promise<PiExecResult>;
+  /**
+   * Slash commands available in the current session. Lives on the API
+   * object, not the event context — and it throws while extensions are
+   * still loading, so callers probe per session/invocation, never at
+   * factory load. Optional: older hosts predate the listing. A throwing
+   * or absent listing reads as unavailable, never as an assumed
+   * capability.
+   */
+  getCommands?(): Array<{ readonly name: string; readonly description?: string }>;
+  /**
+   * Send a user message to the agent (always triggers a turn). With
+   * `expandPromptTemplates` the host dispatches extension commands, so
+   * `/goal <text>` reaches the goal provider. Lives on the API object,
+   * not the event context. Optional: older hosts predate user-message
+   * dispatch.
+   */
+  sendUserMessage?(
+    content: string,
+    options?: { deliverAs?: "steer" | "followUp"; expandPromptTemplates?: boolean },
+  ): void;
 }
 
 /** Agent-invokable tool definition, mirroring the host's compiled shape
@@ -423,14 +448,27 @@ function freshScope(state: HookState): PiSessionScope {
 }
 
 /** Pi-specific status tail: the contract as it actually stands on Pi. */
-function piLimitationLines(): string[] {
+function piLimitationLines(goalAvailable: boolean): string[] {
   return [
     "Pi adapter limits (current):",
     "- settlement continuation, not idle re-prompt: red gates request one more provider request via agent_before_settle",
     "- read-only specialist subprocesses at review blocks (pattern-guardian, style-enforcer, code-reviewer); inline review is the fallback when they are unavailable",
-    "- no df-goal: Pi exposes no native goal/delegation contract",
+    goalAvailable
+      ? "- /df-goal: delegates to the Pi goal provider (/goal); ODF operates in checks-only terms and never uses the provider supervisor"
+      : "- no /df-goal: Pi exposes no native goal/delegation contract",
     "- memory-only block and no-progress state: gate budgets reset when the process restarts",
   ];
+}
+
+/**
+ * Status tail plus the supervisor warning when the provider enables its
+ * own review: the warning is advisory (never a gate), so detection
+ * failure stays silent.
+ */
+async function goalStatusTail(api: Pick<PiApi, "getCommands">, directory: string): Promise<string> {
+  const lines = piLimitationLines(isGoalProviderListed(api));
+  const warning = await readGoalSupervisorWarning(directory);
+  return warning === null ? lines.join("\n") : `${lines.join("\n")}\n${warning.trim()}`;
 }
 
 /**
@@ -552,6 +590,75 @@ const SPECIALIST_FALLBACK_BRIEF =
   "as text, and do not edit anything. Never write files, never run commands that " +
   "modify the tree, and never invoke dev_framework_* tools (they will refuse child sessions).";
 
+/** Unavailable-provider hint for `/df-goal` on Pi (core default names OpenCode). */
+export const PI_GOAL_UNAVAILABLE_HINT =
+  "Install and enable a compatible Pi goal provider (verified with @timmyjl12/pi-goal), " +
+  "or run the objective without verification where a goal provider exists.";
+
+/** Dispatch prefix: the provider's text-driven `/goal` command. */
+const PI_GOAL_DISPATCH_PREFIX = "/goal ";
+
+/**
+ * Best-effort supervisor warning from the goal provider's project config.
+ * Returns the warning text when the provider supervisor (independent
+ * review) is enabled — ODF delegates in checks-only terms and never uses
+ * it, so an enabled supervisor can only hard-block completion. Returns
+ * null for missing, unreadable, or foreign-schema content: the warning is
+ * advisory, never a second gate. Pure for testability; file IO stays with
+ * the caller.
+ */
+export function goalSupervisorWarning(configText: string): string | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(configText);
+  } catch {
+    return null;
+  }
+  if (parsed === null || typeof parsed !== "object") return null;
+  const record = parsed as { version?: unknown; enabled?: unknown };
+  if (record.version !== 1 || record.enabled !== true) return null;
+  return (
+    " Note: the Pi goal provider has its supervisor (independent review) enabled, which is " +
+    "unverified in this environment — goal completion may hard-block with " +
+    '"independent review is missing" unless the provider\'s reviewer model is reachable. ' +
+    "ODF delegates in checks-only terms and never uses the supervisor."
+  );
+}
+
+/**
+ * Capability probe: true when the goal provider's `/goal` command is
+ * listed. The listing lives on the API object (it throws while extensions
+ * are still loading, so probes run per session/invocation, never at
+ * factory load). A throwing or absent listing reads as unavailable, never
+ * as an assumed capability (same fail-closed idiom as the DSH adapter's
+ * command-list probe).
+ */
+function isGoalProviderListed(api: Pick<PiApi, "getCommands">): boolean {
+  try {
+    if (typeof api.getCommands !== "function") return false;
+    return isNativeGoalListed(api.getCommands());
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Best-effort read of the provider's project-local config for the
+ * supervisor warning. Missing/unreadable files stay silent (no warning),
+ * never an error: the warning is advisory, never a second gate.
+ */
+async function readGoalSupervisorWarning(directory: string): Promise<string | null> {
+  try {
+    const text = await fsPromises.readFile(
+      join(directory, ".pi", "pi-goal", "config.json"),
+      "utf8",
+    );
+    return goalSupervisorWarning(text);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Resolve the `pi` invocation the way the host's own subagent example
  * does: a real script path reuses the current runtime, otherwise the
@@ -610,6 +717,8 @@ export default function (pi: PiApi): void {
   let directory = "";
   let hook: HookState | null = null;
   const sessions = new Map<string, PiSessionScope>();
+  /** `/df-goal` registers once, on the first session that lists a provider. */
+  let goalCommandRegistered = false;
 
   // Re-entrancy guard: format-then-lint runs through the shared limiter,
   // and this set keeps two interleaved `tool_result` handlers (Pi runs
@@ -909,6 +1018,12 @@ export default function (pi: PiApi): void {
     if (hook !== null) {
       stampRuntimeStatus(directory, "settlement", "armed");
     }
+    // Registration is event-driven, not load-time: the API listing
+    // throws while extensions load, so the first session (or turn) that
+    // lists the provider registers once (see maybeRegisterGoalCommand).
+    // Disappearance is caught by the invoke-time re-probe, which fails
+    // the invocation outright.
+    await maybeRegisterGoalCommand();
     await safeLog(hook, "debug", `session started (${event.reason})`, { sessionID: sessionId });
   });
 
@@ -937,6 +1052,10 @@ export default function (pi: PiApi): void {
     if (base === null) {
       return undefined;
     }
+    // Late-provider catch-up: a provider that was still loading at
+    // session_start registers on its first listed turn. No-op once
+    // registered, and a throwing probe simply defers to the next turn.
+    await maybeRegisterGoalCommand();
     const sessionId = sessionIdOf(ctx);
     const registeredScope = scopeFor(ctx);
     const configGeneration = () => base.configReloadGeneration ?? 0;
@@ -1583,7 +1702,7 @@ export default function (pi: PiApi): void {
         ? "Continuation (settlement): active — the last red gate requested one more provider request"
         : "Continuation (settlement): armed — agent_before_settle will request one continuation on a red gate",
     });
-    return `${text}\n\n${piLimitationLines().join("\n")}`;
+    return `${text}\n\n${await goalStatusTail(pi, dir)}`;
   }
 
   /**
@@ -1991,6 +2110,103 @@ export default function (pi: PiApi): void {
     }
   }
 
+  /** `/df-goal` registers once, on the first session or turn whose command
+  listing carries the provider's `/goal`. Registration is event-driven,
+  not load-time: the API listing throws while extensions load, and a
+  slow-loading provider (compiled TS) can miss session_start. The
+  per-turn re-probe costs nothing once registered (guard boolean) and a
+  throwing probe simply defers. A provider that vanishes after
+  registration is caught by the invoke-time re-probe, which fails the
+  invocation outright — never a substitute, never silent. An enabled
+  provider supervisor earns a warning: ODF delegates in checks-only
+  terms and never uses the supervisor.
+ */
+  let goalRegisterWarned = false;
+
+  async function maybeRegisterGoalCommand(): Promise<void> {
+    if (goalCommandRegistered || !isGoalProviderListed(pi)) return;
+    try {
+      registerGoalCommand();
+      goalCommandRegistered = true;
+      await safeLog(hook, "debug", "df-goal registered (goal provider listed)");
+    } catch (error) {
+      // Fail-safe either way, so repeat failures stay quiet after the
+      // first warning (a deterministically-rejecting host would otherwise
+      // warn on every turn forever).
+      const level = goalRegisterWarned ? "debug" : "warn";
+      goalRegisterWarned = true;
+      await safeLog(hook, level, "could not register df-goal command", {
+        error: String((error as Error)?.message ?? error),
+      });
+    }
+  }
+
+  // -- df-goal verified-goal command (registered by the helper above) ------
+  //
+  // Verified goal: registered once, on the first session or turn whose
+  // command listing carries the provider's `/goal`. When the provider is
+  // absent nothing registers, help omits the command, and no stub exists.
+  // Availability/profile/meaningful-check rules plus the
+  // verbatim verification wrap come from core; delegation is exactly one
+  // user-message dispatch of the provider's text-driven `/goal` with
+  // template expansion. A provider that vanishes after registration fails
+  // the invocation outright — never a substitute, never silent. An
+  // enabled provider supervisor earns a warning: ODF delegates in
+  // checks-only terms and never uses the supervisor.
+  function registerGoalCommand(): void {
+    pi.registerCommand("df-goal", {
+      description:
+        "Start a verified goal: appends a dev_framework_verify contract to the objective and delegates to the Pi goal provider (/goal) exactly once. Requires the provider, a blocking profile, and at least one configured completion check.",
+      handler: async (args, ctx) => {
+        try {
+          ctx.signal?.throwIfAborted();
+          const base = hook !== null && hook.directory === ctx.cwd ? hook : null;
+          if (base !== null) {
+            await reloadConfigIfChanged(base);
+          }
+          const current = base === null ? null : stateFor(ctx);
+          const config = current?.config ?? loadConfig(ctx.cwd);
+          const availability = checkGoalAvailability(
+            config,
+            isGoalProviderListed(pi),
+            PI_GOAL_UNAVAILABLE_HINT,
+          );
+          if (!availability.ok) {
+            await showText(ctx, `df-goal failed: ${availability.error}`, "error");
+            return;
+          }
+          const built = buildVerifiedObjective(args.trim());
+          if (!built.ok) {
+            await showText(ctx, `df-goal failed: ${built.error}`, "error");
+            return;
+          }
+          if (typeof pi.sendUserMessage !== "function") {
+            await showText(
+              ctx,
+              "df-goal failed: the host cannot dispatch user messages on this core, so " +
+                "/df-goal cannot reach the goal provider. Run the objective through native " +
+                "/goal directly.",
+              "error",
+            );
+            return;
+          }
+          // Awaited: a promise-returning host would otherwise reject
+          // unhandled after success text was already shown.
+          await pi.sendUserMessage(`${PI_GOAL_DISPATCH_PREFIX}${built.text}`, {
+            expandPromptTemplates: true,
+          });
+          const warning = await readGoalSupervisorWarning(ctx.cwd);
+          await showText(
+            ctx,
+            `Verified goal delegated to /goal${built.alreadyWrapped ? " (objective already wrapped, reused verbatim)" : ""}.${warning ?? ""}`,
+          );
+        } catch (error) {
+          await showText(ctx, `df-goal failed: ${(error as Error)?.message ?? error}`, "error");
+        }
+      },
+    });
+  }
+
   // -- df-status ------------------------------------------------------------
   pi.registerCommand("df-status", {
     description: "Show the opencode-dev-framework status for the current project.",
@@ -2028,9 +2244,12 @@ export default function (pi: PiApi): void {
     handler: async (_args, ctx) => {
       try {
         ctx.signal?.throwIfAborted();
+        const goalAvailable = isGoalProviderListed(pi);
         await showText(
           ctx,
-          `${renderHelp({ includeGoal: false })}\nNote: /df-goal is not available on Pi — Pi exposes no native goal/delegation contract.`,
+          goalAvailable
+            ? `${renderHelp({ includeGoal: true })}\nNote: /df-goal delegates to the Pi goal provider (/goal) in checks-only terms; a provider with its supervisor enabled may hard-block completion — see the setup guide.`
+            : `${renderHelp({ includeGoal: false })}\nNote: /df-goal is not available on Pi — Pi exposes no native goal/delegation contract.`,
         );
       } catch (error) {
         await showText(ctx, `df-help failed: ${(error as Error)?.message ?? error}`, "error");
@@ -2203,7 +2422,8 @@ export default function (pi: PiApi): void {
     },
   });
 
-  // -- agent tools (no df-goal: Pi exposes no native goal contract) --------
+  // -- agent tools (df-goal stays a human command: delegation dispatches
+  // through the session, not through an agent tool) -----------------------
 
   registerPiTool({
     name: "dev_framework_verify",
@@ -2375,7 +2595,7 @@ export default function (pi: PiApi): void {
           formatOwner: "adapter",
           continuationLine:
             "Continuation (settlement): agent_before_settle requests one continuation on a red gate",
-        })}\n\n${piLimitationLines().join("\n")}`,
+        })}\n\n${await goalStatusTail(pi, targetDir)}`,
       );
     },
   });

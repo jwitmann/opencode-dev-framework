@@ -233,9 +233,38 @@ ODF brings its own verify, reviewers, and continuation; the candidate's
 internal supervisor is not needed). Guided mode stays unverified — Slice 3
 must not depend on it.
 
+Two-extension bus, live 2026-11-30 (disposable home + project, ODF via
+`-e dist/adapters/pi/index.js`, model
+`opencode-go/muse-spark-1.3-contributor`):
+
+- Registration is event-driven (load-time probing throws "extension
+  runtime not initialized"). The session_start probe races a slow-loading
+  provider (compiled TS): one `-p` run missed it (no registration,
+  `/df-goal` fell through to the model as plain text), later runs
+  registered (`df-goal registered (goal provider listed)`; listing shows
+  `df-goal` beside `goal`). Fix: re-probe on every `before_agent_start`
+  until registered (guard boolean, zero steady-state cost) — unit-pinned,
+  in addition to the session_start probe.
+- Dispatch is one `sendUserMessage("/goal <wrapped>", {expandPromptTemplates:
+  true})`: the candidate created the goal from text WITH the configured
+  checks attached (`checkIds: ['hello']`) and the model drove it to
+  `completed` (stand-in run: get → work → verify PASS → complete; the ODF
+  gate fired independently on the same bus with no interference).
+- Caveat, candidate-side: when the dispatch originates inside ODF's
+  command handler, the candidate's `/goal` command created the goal
+  correctly (checks attached, addendum in objective) but then errored with
+  its own stale-ctx failure (`extension ctx is stale after session
+  replacement or reload`), so no run instruction was delivered and the goal
+  stayed open. The identical dispatch from a turn context completes fully.
+  ODF's handoff is delivered either way; the candidate handler's
+  re-entrancy is reported as a candidate limitation, not an ODF defect.
+- `-p` dispatches a leading-slash message as a command; a session that
+  only runs a command (no model turn) leaves no session file behind.
+
 - [ ] Install into a disposable Pi home and project; never touch real user
   settings, sessions, credentials, or projects.
-- [ ] Run with `--model kimi-coding/kimi-for-coding`; explicitly configure any
+- [ ] Run with explicit `--model` (user-approved for this spike:
+  `opencode-go/muse-spark-1.3-contributor`); explicitly configure any
   independent reviewer to the same approved provider/model or do not run it.
 - [ ] Cover a verified objective from wrap through actual verify PASS to goal
   completion.
