@@ -1118,7 +1118,10 @@ before the source audit and hermetic continuation spike succeed.
   event-driven registration, invoke-time re-probe, supervisor warning;
   14 fail-before tests; peer-review battery clean with 1 should-fix +
   notes applied; live-proven via `-e` — plan 30.)
-- [ ] 46.4 Optional-install documentation, full verification, and peer review.
+- [x] 46.4 Optional-install documentation, full verification, and peer review.
+  (Pi provider install guide in `docs/user/verified-goals.md`; full matrix
+  green — check/typecheck/test 859/build; 4-agent peer-review battery clean
+  with findings applied — review artifact `.dev-framework/review.md`.)
 
 ## Notes for the implementer
 
