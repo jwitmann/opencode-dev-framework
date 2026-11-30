@@ -454,15 +454,16 @@ function piLimitationLines(goalAvailable: boolean): string[] {
     "- settlement continuation, not idle re-prompt: red gates request one more provider request via agent_before_settle",
     "- read-only specialist subprocesses at review blocks (pattern-guardian, style-enforcer, code-reviewer); inline review is the fallback when they are unavailable",
     goalAvailable
-      ? "- /df-goal: delegates to the Pi goal provider (/goal); ODF operates in checks-only terms and never uses the provider supervisor"
+      ? "- /df-goal: delegates to the Pi goal provider (/goal); checks-only is the intended mode — the provider supervisor is intentionally unused"
       : "- no /df-goal: Pi exposes no native goal/delegation contract",
     "- memory-only block and no-progress state: gate budgets reset when the process restarts",
   ];
 }
 
 /**
- * Status tail plus the supervisor warning when the provider enables its
- * own review: the warning is advisory (never a gate), so detection
+ * Status tail plus the supervisor notice when the provider enables its
+ * own review: enabling it only adds an extra provider-side gate ODF does
+ * not drive, so the notice is advisory (never a gate) and detection
  * failure stays silent.
  */
 async function goalStatusTail(api: Pick<PiApi, "getCommands">, directory: string): Promise<string> {
@@ -601,11 +602,11 @@ const PI_GOAL_DISPATCH_PREFIX = "/goal ";
 /**
  * Best-effort supervisor warning from the goal provider's project config.
  * Returns the warning text when the provider supervisor (independent
- * review) is enabled — ODF delegates in checks-only terms and never uses
- * it, so an enabled supervisor can only hard-block completion. Returns
- * null for missing, unreadable, or foreign-schema content: the warning is
- * advisory, never a second gate. Pure for testability; file IO stays with
- * the caller.
+ * review) is enabled — ODF delegates checks-only by design, so an enabled
+ * supervisor only adds an extra provider-side review gate ODF does not
+ * drive. Returns null for missing, unreadable, or foreign-schema content:
+ * the warning is advisory, never a second gate. Pure for testability; file
+ * IO stays with the caller.
  */
 export function goalSupervisorWarning(configText: string): string | null {
   let parsed: unknown;
@@ -618,10 +619,10 @@ export function goalSupervisorWarning(configText: string): string | null {
   const record = parsed as { version?: unknown; enabled?: unknown };
   if (record.version !== 1 || record.enabled !== true) return null;
   return (
-    " Note: the Pi goal provider has its supervisor (independent review) enabled, which is " +
-    "unverified in this environment — goal completion may hard-block with " +
-    '"independent review is missing" unless the provider\'s reviewer model is reachable. ' +
-    "ODF delegates in checks-only terms and never uses the supervisor."
+    " Note: the Pi goal provider has its supervisor (independent review) enabled. " +
+    "ODF delegates checks-only by design and never uses the supervisor — leave it enabled " +
+    "only if you intentionally want the provider's extra review gate on top (completion " +
+    'then also requires the provider\'s reviewer model to be reachable, otherwise it hard-blocks with "independent review is missing").'
   );
 }
 
@@ -644,8 +645,8 @@ function isGoalProviderListed(api: Pick<PiApi, "getCommands">): boolean {
 
 /**
  * Best-effort read of the provider's project-local config for the
- * supervisor warning. Missing/unreadable files stay silent (no warning),
- * never an error: the warning is advisory, never a second gate.
+ * supervisor notice. Missing/unreadable files stay silent (no notice),
+ * never an error: the notice is advisory, never a second gate.
  */
 async function readGoalSupervisorWarning(directory: string): Promise<string | null> {
   try {
@@ -2118,8 +2119,8 @@ export default function (pi: PiApi): void {
   throwing probe simply defers. A provider that vanishes after
   registration is caught by the invoke-time re-probe, which fails the
   invocation outright — never a substitute, never silent. An enabled
-  provider supervisor earns a warning: ODF delegates in checks-only
-  terms and never uses the supervisor.
+  provider supervisor earns a notice: checks-only is the intended mode and
+  the supervisor is intentionally unused.
  */
   let goalRegisterWarned = false;
 
@@ -2151,8 +2152,9 @@ export default function (pi: PiApi): void {
   // user-message dispatch of the provider's text-driven `/goal` with
   // template expansion. A provider that vanishes after registration fails
   // the invocation outright — never a substitute, never silent. An
-  // enabled provider supervisor earns a warning: ODF delegates in
-  // checks-only terms and never uses the supervisor.
+  // enabled provider supervisor earns a notice: checks-only is the
+  // intended mode on every harness (OpenCode/DSH have no supervisor
+  // either), so the supervisor is intentionally unused.
   function registerGoalCommand(): void {
     pi.registerCommand("df-goal", {
       description:
@@ -2248,7 +2250,7 @@ export default function (pi: PiApi): void {
         await showText(
           ctx,
           goalAvailable
-            ? `${renderHelp({ includeGoal: true })}\nNote: /df-goal delegates to the Pi goal provider (/goal) in checks-only terms; a provider with its supervisor enabled may hard-block completion — see the setup guide.`
+            ? `${renderHelp({ includeGoal: true })}\nNote: /df-goal delegates to the Pi goal provider (/goal) checks-only (intended mode on every harness — OpenCode/DSH have no supervisor either); enabling the provider supervisor adds an extra review gate ODF does not drive — leave it disabled unless you want it, see the setup guide.`
             : `${renderHelp({ includeGoal: false })}\nNote: /df-goal is not available on Pi — Pi exposes no native goal/delegation contract.`,
         );
       } catch (error) {

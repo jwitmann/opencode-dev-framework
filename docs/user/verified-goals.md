@@ -66,10 +66,11 @@ command listing carries the provider's `/goal` registers the command
 start and is caught on the next turn); without a provider there is no
 command, no help entry, and no stub. Delegation is one user-message
 dispatch of the provider's text-driven `/goal` with the contract-wrapped
-objective. ODF operates in checks-only terms and never uses the
-provider's supervisor — a provider config with the supervisor enabled
-earns a setup warning (status + command output), because completion may
-then hard-block on an unreachable reviewer model. Known candidate-side
+objective. Checks-only is the intended mode on every harness
+(OpenCode/DSH have no supervisor either), so the provider's supervisor
+is intentionally unused — a provider config with it enabled earns a
+setup notice (status + command output), because that opts into an extra
+provider-side review gate ODF does not drive. Known candidate-side
 limitation: its `/goal` command can hit its own stale-context failure when
 the dispatch originates inside a command handler (goal is still created
 correctly with checks attached; the run instruction may not be
@@ -91,9 +92,10 @@ simply does not exist and everything else works unchanged. To enable it:
    `bash` check that asserts your acceptance condition). ODF's
    enforceability rules still apply on top: blocking profile plus at
    least one configured ODF check.
-3. Leave the provider's supervisor disabled (`"enabled": true` switches
-   on its independent review, which is unverified in this environment —
-   ODF warns when it sees this and keeps operating in checks-only terms).
+3. Leave the provider's supervisor disabled (`"enabled": true` opts
+   into its independent review, an extra provider-side gate ODF does
+   not drive — ODF notices when it sees this and keeps operating
+   checks-only).
 
 Keep test/disposable installs isolated with `PI_CODING_AGENT_DIR=<fresh
 dir>` on every `pi` invocation — never install providers into a live
