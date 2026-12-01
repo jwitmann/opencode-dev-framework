@@ -54,9 +54,12 @@ A future block over unignored files can then only mean real unreviewed work.
 
 A review block lists detectable artifact problems together: unfinished markers,
 changed files the review does not name, and a review older than the latest
-covered edit. Fix every listed problem, then write the artifact fresh after the
-final edit. Command failures remain separate: fix red typecheck or tests before
-finalizing the review.
+covered edit. The block carries a usable skeleton prefilled with the changed-file
+scope — confirm it, supply findings and resolutions, and write the artifact
+fresh after the final edit. While review is unmet, gate commands are deferred
+(their status is unknown, stated as such): fix the review first, and the gate
+runs the commands on the next evaluation. Command failures remain separate: fix
+red typecheck or tests before finalizing the review.
 
 ## Logs and diagnostics
 
@@ -69,6 +72,17 @@ Windows). Grep it for verdicts:
 ```bash
 grep -o '"reason":"[a-z]*"' ~/.local/share/opencode-dev-framework/opencode-dev-framework.log \
   | sort | uniq -c
+```
+
+Per-evaluation command/cache counters ride `info` lines with
+`"message":"gate-counters"` (`outcome`, `reason`, `commandsExecuted`, `cache`
+as `hit`/`stored`/`cleared`/`miss`/`unused`, and the review state — categories
+and counts only), one per evaluated verdict; skipped and disabled evaluations
+stay silent:
+
+```bash
+grep -o '"outcome":"[a-z]*","reason":"[a-z]*","commandsExecuted":[0-9]*,"cache":"[a-z]*"' \
+  ~/.local/share/opencode-dev-framework/opencode-dev-framework.log | sort | uniq -c
 ```
 
 The file rotates at 5 MB with one backup (`.log.1`), so worst case is 10 MB —

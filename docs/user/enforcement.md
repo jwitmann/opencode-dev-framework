@@ -21,7 +21,7 @@ and [DSH](dsh.md) manuals.
 | Pre-flight gate | In `standard`/`strict`, deny edit tools until the required upfront research artifact exists. This is a genuine pre-edit hard block. As a backstop, the completion gate blocks finishing with changed files until the artifact exists, however the edits were made. |
 | Protected paths and dangerous commands | Evaluate project guardrails before the tool runs. `standard`/`strict` deny; `advisory` warns without blocking. |
 | Per-edit lint | Track the edited file and run the linter command declared for its extension. Whether feedback is report-only or fails the tool call depends on the adapter. |
-| Completion gate | Run the configured typecheck, tests, acceptance checks, changed-file lint where required, and review-artifact validation against the final tree. |
+| Completion gate | Run the configured typecheck, tests, acceptance checks, changed-file lint where required, and review-artifact validation against the final tree. In blocking profiles the cheap review duty evaluates first: when review alone blocks, gate commands are deferred (their status is unknown, stated as such) and re-run on the next evaluation after the review is fixed — fix review first, then verify. |
 | Review artifact | Require substantive coverage of every changed file, no unfinished template markers, and freshness after the latest covered edit. Detectable artifact problems are reported together. |
 | Verified goal | Wrap the host's native goal system with the same final-tree verification contract; it does not replace the completion gate. |
 
