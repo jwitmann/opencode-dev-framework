@@ -16,7 +16,14 @@ plausible-sounding assertions. Running code is the source of truth.
 4. **Run the narrowest useful check often, the full suite before done.** Iterate with
    targeted tests for speed; the completion gate will run the broader suite.
    Do not treat the gate as your test run — run the full verification yourself
-   before finishing, and read the output.
+   before finishing, and read the output. Verify ladder: (a) iterate with the
+   narrowest scoped command (single test file); (b) one full gate run per
+   finished change batch, saved to a log and reused for every view
+   (`check > /tmp/gate.log`, then `grep` the log — never re-run the gate for
+   `tail` vs `head` vs `grep`); (c) docs-only batches (`*.md` only per
+   `git status --short`) need `lint:md` only, never the code gate. A re-run is
+   owed only after any further product edit — never for a new view of the same
+   unchanged tree.
 5. **A stale PASS is not evidence.** Any further product edit after a passing run
    invalidates it. Re-run the checks on the final tree; never present an earlier
    PASS as covering later changes.
@@ -30,6 +37,11 @@ plausible-sounding assertions. Running code is the source of truth.
    address the real cause. Treat a flaky or skipped test as a finding, not a pass.
 
 ## Use existing tooling only
+
+Inspect with dedicated search/read tools (`grep`, `read` with offset/limit),
+not `bash` pipelines (`grep -n` / `sed -n` / `head` under `bash`) — batch
+independent searches in one block instead of chaining with `echo ===`.
+`bash` is for running project scripts, not for reading files.
 
 Use the project's existing test/build/lint commands. Do not introduce a new test
 framework, runner, or CI tooling unless the user asks. If the project has no tests at

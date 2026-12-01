@@ -73,8 +73,15 @@ Before finishing any change:
 1. Run `npm run check`. If it fails, run `npm run check:fix`.
 2. Run `npm run lint:md` on any Markdown files you changed.
 3. Re-run `npm run check` and `npm run lint:md` to confirm everything is clean.
-4. Do not suppress lint warnings without a comment explaining why.
-5. Read exit codes from the command itself, never downstream of a pipe
+4. Verify efficiently: iterate with the narrowest scoped command (single test
+   file); one full gate run per finished change batch, saved to a log and
+   reused for every view (`check > /tmp/gate.log`, then `grep` the log).
+   Docs-only batches (`*.md` only per `git status --short`) need `lint:md`
+   only. A re-run is owed only after a further product edit — never for a new
+   view of the same unchanged tree. Inspect with `grep`/`read`, not `bash`
+   `grep -n`/`sed -n` pipelines; `bash` runs scripts, it does not read files.
+5. Do not suppress lint warnings without a comment explaining why.
+6. Read exit codes from the command itself, never downstream of a pipe
    (`cmd 2>&1 | tail; echo $?` measures `tail`, which is always 0 —
    this exact mistake once reported a failing check as green).
    Redirect to a file or use `set -o pipefail` when truncating output.
