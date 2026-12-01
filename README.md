@@ -117,6 +117,9 @@ typecheck/tests. `/df-status` shows the live state at any time. Start with
 
 Sharing the setup with a team? See [`docs/user/team-setup.md`](docs/user/team-setup.md).
 
+See it in action: [worked sessions](docs/user/sessions/) — real runs
+against disposable fixtures, trimmed to the plugin-relevant lines.
+
 ## Local development
 
 From a checkout — the contributor loop. Build once, then wire the profile
