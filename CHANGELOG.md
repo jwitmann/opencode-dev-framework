@@ -6,6 +6,27 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [v1.15.0] - 2026-12-01
+
+### Features
+
+- review-first deferral skips gate commands when review is unmet (Plan 31 Proposal B) ([`d8e5a07`](https://github.com/jwitmann/opencode-dev-framework/commit/d8e5a07b3e15ec6f48be79715ef0322395561a26))
+- content-hash pass-cache key and gate-counters observability (Plan 31 items 1+3+4) ([`3d70a91`](https://github.com/jwitmann/opencode-dev-framework/commit/3d70a91bc57d35a6d3b2bc07b52b1f1c96d6ab7f))
+
+### Documentation
+
+- ground session efficiency plan in session survey ([`860584c`](https://github.com/jwitmann/opencode-dev-framework/commit/860584ced3747cc29fda676286ce93a0ec92082a))
+- fix Plan 31 prefill scope and tripwire contract ([`99c009f`](https://github.com/jwitmann/opencode-dev-framework/commit/99c009f1790367cc38d553ca473969759b7d376b))
+- tighten session efficiency review contracts ([`f90f0ab`](https://github.com/jwitmann/opencode-dev-framework/commit/f90f0ab525914e13167f593ff742d93c8537b422))
+- fix Plan 31 review-state terminology ([`55b7ba3`](https://github.com/jwitmann/opencode-dev-framework/commit/55b7ba3590ac6996a9dd318b174f84d66da7c86b))
+- complete Plan 31 invalid review inventory ([`6191854`](https://github.com/jwitmann/opencode-dev-framework/commit/6191854a39f23f50f4628e9ef0891a341f1ef7e0))
+- dual opencode+tui registration obsolete, causes duplicate plugin ID ([`52e5815`](https://github.com/jwitmann/opencode-dev-framework/commit/52e5815e7680cb05a07d25967d0a91fa841a7045))
+- user-manual currency for review-first deferral, prefill, and gate-counters ([`c38c83d`](https://github.com/jwitmann/opencode-dev-framework/commit/c38c83de89748333dd7211de3c3b96969f5db91b))
+
+### Other
+
+- prefill review skeleton on review-block feedback ([`fa378ca`](https://github.com/jwitmann/opencode-dev-framework/commit/fa378ca9d63487bed98ec9a86e7aa92d3658e944))
+
 ## [v1.14.1] - 2026-12-01
 
 ### Documentation
