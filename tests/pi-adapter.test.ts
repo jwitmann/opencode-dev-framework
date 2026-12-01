@@ -2591,13 +2591,21 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
     );
     // Every child finding is capped individually; the marker proves it.
     expect(body).toContain("(truncated)");
-    const folded = body.split("- [").slice(1);
+    // Folded specialist lines only: the review-block prefill skeleton also
+    // uses `- [ ]` tripwire boxes, which must not count as findings.
+    const folded = body
+      .split("- [")
+      .slice(1)
+      .filter((line) => /^(pattern-guardian|style-enforcer|code-reviewer)] /.test(line));
     expect(folded).toHaveLength(3);
     for (const line of folded) {
       // Join separators are not finding content: compare the exact capped text.
       const text = line.slice(line.indexOf("] ") + 2).trimEnd();
       expect(text).toBe(`${"x".repeat(2000 - "… (truncated)".length)}… (truncated)`);
     }
+    // The review-block prefill rides the same continuation body.
+    expect(body).toContain("Suggested review skeleton");
+    expect(body).toContain("`a.ts`");
   });
 
   it("prefers the neutral brief override over the shipped home", async () => {

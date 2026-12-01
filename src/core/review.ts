@@ -214,3 +214,34 @@ export function staleReviewMessage(
     reviewCadenceReminder()
   );
 }
+
+/**
+ * Prefill skeleton for review-block feedback (plan 31 proposal A).
+ *
+ * Pure: names exactly the given coverable candidates in Scope. The skeleton
+ * carries a template tripwire (unchecked `[ ]` boxes with no `[x]`) so a
+ * verbatim copy still grades `template` under `assessReviewContent`, even
+ * when a long file list crosses the substance length floors. Instructional
+ * prose avoids accidental tripwires (no TODO/TBD/FIXME markers or
+ * placeholder-shaped lines) so a completed review is not misgraded.
+ */
+export function reviewSkeletonPrefill(coverableFiles: string[]): string {
+  const scope =
+    coverableFiles.length === 0
+      ? `- (no coverable files — confirm scope in your own words)`
+      : coverableFiles.map((f) => `- \`${f}\` — <what changed, one line>`).join("\n");
+  return (
+    `## Suggested review skeleton (copy, confirm Scope, and replace every checkbox ` +
+    `and angle-bracket with real findings — a verbatim copy does not satisfy review). ` +
+    `Write the final artifact with the table ledger from the delegation rule, not this checklist.\n\n` +
+    `# Review artifact — <task> (<date>)\n\n` +
+    `## Scope (this session) — candidates, not ground truth: confirm, add, or remove\n${scope}\n\n` +
+    `## Review battery\n` +
+    `- [ ] pattern-guardian — <status / outcome>\n` +
+    `- [ ] code-reviewer — <status / outcome>\n` +
+    `- [ ] style-enforcer — <status / outcome>\n` +
+    `- [ ] test-grounder — <evidence or N/A with reason>\n\n` +
+    `## Verification\n` +
+    `- \`<command>\` → <observed result>\n`
+  );
+}

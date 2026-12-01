@@ -14,6 +14,7 @@ import {
   normalizeReviewPath,
   REVIEW_MIN_CHARS,
   REVIEW_MIN_WORDS,
+  reviewSkeletonPrefill,
   staleReviewMessage,
   templateReviewMessage,
   thinReviewMessage,
@@ -119,6 +120,42 @@ describe("assessReviewContent", () => {
     expect(temporal).toContain("not written after");
     expect(temporal).not.toContain("Not mentioned:");
     expect(temporal).not.toContain("does not cover");
+  });
+});
+
+describe("reviewSkeletonPrefill", () => {
+  it("names exactly the coverable candidates in Scope", () => {
+    const prefill = reviewSkeletonPrefill(["src/a.ts", "preflight.md"]);
+    expect(prefill).toContain("`src/a.ts`");
+    expect(prefill).toContain("`preflight.md`");
+    expect(prefill).not.toContain(".dev-framework/review.md");
+  });
+
+  it("grades template on verbatim copy even with a long file list", () => {
+    const files = Array.from({ length: 30 }, (_, i) => `src/file-${i}.ts`);
+    const prefill = reviewSkeletonPrefill(files);
+    for (const file of files) expect(prefill).toContain(`\`${file}\``);
+    expect(assessReviewContent(prefill)).toBe("template");
+  });
+
+  it("keeps instructional prose free of accidental tripwires", () => {
+    const prefill = reviewSkeletonPrefill(["src/a.ts"]);
+    const prose = prefill.replaceAll("[ ]", "").replaceAll("`src/a.ts`", "file");
+    for (const word of [
+      "todo",
+      "tbd",
+      "fixme",
+      "xxx",
+      "lorem ipsum",
+      "[insert",
+      "fill in",
+      "unfilled",
+    ]) {
+      expect(prose.toLowerCase()).not.toContain(word);
+    }
+    expect(prose.toLowerCase()).not.toMatch(
+      /placeholder\s+(text|content|scope|findings?|resolutions?|summary)/,
+    );
   });
 });
 

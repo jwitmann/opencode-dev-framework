@@ -41,6 +41,7 @@ import {
   normalizeReviewPath,
   type ReviewArtifactAssessment,
   type ReviewState,
+  reviewSkeletonPrefill,
   staleReviewMessage,
   templateReviewMessage,
   thinReviewMessage,
@@ -1014,7 +1015,14 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
       : preflightOpen
         ? "preflight"
         : "review";
-  const summary = inspection.summary;
+  // Proposal A (plan 31): review-reason blocks carry the prefilled skeleton.
+  // Blocking-verdict boundary only — the advisory pass-through above and the
+  // manual `verifyGate` path (raw `inspectCompletion`) never see this text.
+  const prefill =
+    reason === "review"
+      ? `\n\n${reviewSkeletonPrefill(coverableChangedFiles(directory, changedFiles))}`
+      : "";
+  const summary = `${inspection.summary}${prefill}`;
   const maxBlocks = config.gate.max_blocks ?? 3;
 
   // No-progress early stand-down (docs/plans/14-stuck-detection.md): consecutive blocked

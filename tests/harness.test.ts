@@ -337,6 +337,55 @@ describe("evaluateCompletion", () => {
     expect(await blockCounts.get("s1")).toBe(1);
   });
 
+  it("includes the review skeleton prefill on blocked review verdicts", async () => {
+    const { deps } = makeDeps(
+      { profile: "standard", commands: { typecheck: "true", test: "true" } },
+      { trackerFiles: ["src/a.ts"] },
+    );
+    const verdict = await evaluateCompletion(deps);
+    expect(verdict.decision).toBe("blocked");
+    if (verdict.decision === "blocked") {
+      expect(verdict.reason).toBe("review");
+      expect(verdict.summary).toContain("Suggested review skeleton");
+      expect(verdict.summary).toContain("`src/a.ts`");
+    }
+  });
+
+  it("omits the prefill on gate-reason blocks and advisory/manual paths", async () => {
+    await writeArtifact(REVIEW_ARTIFACT_REL);
+    const gateDeps = makeDeps(
+      {
+        profile: "standard",
+        commands: { typecheck: "false", test: "true" },
+      },
+      { trackerFiles: ["src/a.ts"], resultFor: FAIL_FALSE },
+    );
+    const gateVerdict = await evaluateCompletion(gateDeps.deps);
+    expect(gateVerdict.decision).toBe("blocked");
+    if (gateVerdict.decision === "blocked") {
+      expect(gateVerdict.reason).toBe("gate");
+      expect(gateVerdict.summary).not.toContain("Suggested review skeleton");
+    }
+
+    const advisoryDeps = makeDeps(
+      { profile: "advisory", commands: { typecheck: "true", test: "true" } },
+      { trackerFiles: ["src/a.ts"] },
+    );
+    const advisoryVerdict = await evaluateCompletion(advisoryDeps.deps);
+    expect(advisoryVerdict.decision).toBe("pass");
+    if (advisoryVerdict.decision === "pass") {
+      expect(advisoryVerdict.note ?? "").not.toContain("Suggested review skeleton");
+    }
+
+    const inspection = await inspectCompletion({
+      run: advisoryDeps.deps.run,
+      config: advisoryDeps.deps.config,
+      directory: dir,
+      trackerFiles: ["src/a.ts"],
+    });
+    expect(inspection.summary).not.toContain("Suggested review skeleton");
+  });
+
   it("blocks (reason=gate) on failing checks even when the review artifact exists", async () => {
     await writeArtifact(REVIEW_ARTIFACT_REL);
     const { deps } = makeDeps(
