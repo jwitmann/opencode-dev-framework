@@ -38,8 +38,8 @@ Two current limits matter for this plan:
 
 1. `inspectCompletion` runs `runGate` **before** reading the review assessment.
    A review-reason block therefore pays for the repository commands first.
-2. A command PASS obtained while review is missing, thin, templated, or stale is
-   not cacheable: overall `ok` is false, and the review artifact is part of the
+2. A command PASS obtained while review is missing, empty, thin, templated, or stale
+   is not cacheable: overall `ok` is false, and the review artifact is part of the
    fingerprint. Rewriting only the review can therefore repeat successful
    repository commands without producing a reusable proof.
 
