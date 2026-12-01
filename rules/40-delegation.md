@@ -90,6 +90,29 @@ mistaken for the other:
 - Reviewer session IDs stay in the (gitignored) review artifact; never move
   the ledger into a committed plan doc.
 
+## Artifact skeleton
+
+Write the artifact top-down from this skeleton — Scope names every changed
+file (an unnamed file is visibly missing, to you and to the gate), the battery
+is the ledger above, Verification records observed results. Small changes
+stay small: a 3-line docs fix yields a 10-line artifact, and that is compliant.
+
+```markdown
+# Review artifact — <task> (<date>)
+
+## Scope (this session)
+- `<file>` — <what changed, one line>
+- (every changed file named; docs-only: note "no product code")
+
+## Review battery
+| Reviewer | Session | Status | Outcome |
+(battery ledger as above; docs-only: "lint:md only — full battery N/A")
+
+## Verification
+- `<command>` → <observed result>
+- test-grounder: <evidence, or N/A with reason>
+```
+
 ## Execute plans under `/df-goal`
 
 When the task starts from a written plan (yours or the user's), execute it as
