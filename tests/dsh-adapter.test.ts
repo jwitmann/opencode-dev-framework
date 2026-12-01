@@ -1107,6 +1107,63 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     expect((blockedMsg.id as string).length).toBeGreaterThan(0);
   });
 
+  it("turn-stopping defers gate commands on a missing review (Plan 31 Proposal B)", async () => {
+    // Gate commands would fail if they ran (exit 1 stub): the missing
+    // review must block first, before any spawn.
+    writeConfig(directory, 'profile: standard\ncommands:\n  typecheck: "false"\n');
+    const { ctx, captured, spawned } = stubContext({ exitCode: 1 });
+    apply(ctx);
+    writeFileSync(join(directory, "work.ts"), "export const y = 2;\n");
+    const postNext = async () => ({ kind: "accept" as const });
+    await captured.post?.(
+      { name: "write", arguments: { file_path: "work.ts" } },
+      { isError: false },
+      postNext,
+    );
+    const beforeStopping = spawned.length;
+    const nextStep: unknown[] = [];
+    const blocked = {
+      steer: vi.fn((message: unknown) => nextStep.push(message)),
+      followup: vi.fn(),
+    };
+    await captured.stopping?.({ agent: blocked, turn: 1 });
+    expect(blocked.steer).toHaveBeenCalledTimes(1);
+    expect(blocked.followup).not.toHaveBeenCalled();
+    const blockedText = (nextStep[0] as { content: Array<{ text: string }> }).content
+      .map((part) => part.text)
+      .join("\n");
+    expect(blockedText).toContain("peer-review loop has not run");
+    expect(blockedText).toContain("deferred");
+    expect(blockedText).toContain("unknown");
+    // Proposal A prefill rides the deferred block too.
+    expect(blockedText).toContain("Suggested review skeleton");
+    // No gate command ran after the track: only git probes (which fail
+    // closed → no repo under the exit-1 stub).
+    expect(spawned.slice(beforeStopping).filter((argv) => argv[0] !== "git")).toEqual([]);
+  });
+
+  it("df-verify still runs commands when review is unmet (Plan 31 Proposal B)", async () => {
+    writeConfig(directory, 'profile: standard\ncommands:\n  typecheck: "false"\n');
+    const { ctx, captured, spawned } = stubContext({ exitCode: 1 });
+    apply(ctx);
+    writeFileSync(join(directory, "work.ts"), "export const y = 2;\n");
+    const postNext = async () => ({ kind: "accept" as const });
+    await captured.post?.(
+      { name: "write", arguments: { file_path: "work.ts" } },
+      { isError: false },
+      postNext,
+    );
+    const verify = captured.registered.find((r) => r.name === "df-verify");
+    const decision = (await verify?.handler({ agent: {}, rawInput: "" })) as {
+      kind: string;
+      text: string;
+    };
+    expect(decision.kind).toBe("success");
+    expect(decision.text).toContain("DEV_FRAMEWORK_VERDICT: FAIL");
+    // Manual verification is not review-first: the failing command ran.
+    expect(spawned.filter((argv) => argv[0] !== "git")).toContainEqual(["false"]);
+  });
+
   it("stamps a unique id on every gate message (resume-shaping)", async () => {
     writeConfig(directory, "profile: standard\n");
     const { ctx, captured } = stubContext();
@@ -1882,7 +1939,35 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
     const { ctx, captured } = stubContext({ exitCode: 1 });
     const started = withSubagents(ctx);
     apply(ctx);
-    const agent = await blockOnce(captured);
+    // A genuine gate block needs a satisfied review duty: with the review
+    // present the commands run and fail, so the verdict is gate, not
+    // review. Under review-first deferral a missing review reports review
+    // first (with dispatch — specialists are exactly the unmet duty), so
+    // only a present review plus a red tree proves the gate-block path.
+    writeFileSync(join(directory, "work.ts"), "export const x = 1;\n");
+    const postNext = async () => ({ kind: "accept" as const });
+    await captured.post?.(
+      { name: "write", arguments: { file_path: "work.ts" } },
+      { isError: false },
+      postNext,
+    );
+    const artifact = join(directory, ".dev-framework", "review.md");
+    mkdirSync(dirname(artifact), { recursive: true });
+    writeFileSync(
+      artifact,
+      "Scope: work.ts was edited for the red-tree specialist test. " +
+        "Findings: pattern-guardian found no duplicated abstractions, style-enforcer found no " +
+        "style violations, code-reviewer found no correctness defects, and the lead checked " +
+        "the relevant evidence. Resolutions: no blocking findings remained after the review. " +
+        "Verification: the failing gate command was observed failing with exit 1.",
+    );
+    const agent = {
+      steer: vi.fn(),
+      followup: vi.fn(),
+      session: { header: { id: "ses-spec" } },
+    };
+    await captured.stopping?.({ agent, turn: 1 });
+    expect(agent.steer).toHaveBeenCalledTimes(1);
     expect(started).toHaveLength(0);
     expect(steerText(agent)).not.toContain("Specialist review dispatched");
   });

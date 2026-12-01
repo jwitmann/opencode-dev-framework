@@ -487,6 +487,40 @@ function reviewMissingMessage(changedFiles: string[]): string {
 }
 
 /**
+ * Review-state notice shared by the full inspection and the review-first
+ * deferral (plan 31): one builder so a deferred block and a command-backed
+ * block describe the same duty. `present` never reaches here (callers only
+ * invoke it when review is unmet); it falls back to the missing-review
+ * message defensively.
+ */
+function reviewBlockMessage(
+  state: ReviewState,
+  assessment: ReviewArtifactAssessment,
+  changedFiles: string[],
+): string {
+  switch (state) {
+    case "thin":
+      return thinReviewMessage(changedFiles);
+    case "template":
+      return templateReviewMessage(changedFiles, assessment);
+    case "stale":
+      return staleReviewMessage(changedFiles, assessment.uncovered, assessment.predatesChanges);
+    default:
+      // `missing`/`empty` (and defensively `present`, which callers never pass).
+      return reviewMissingMessage(changedFiles);
+  }
+}
+
+/**
+ * Plan 31 Proposal B: appended to a deferred review block so the message
+ * never implies a PASS — commands did not run, so their status is unknown.
+ * The note rides the verdict summary, so blocks and stand-downs inherit it.
+ */
+const DEFERRED_COMMANDS_NOTE =
+  "Repository commands were deferred (review unmet): no gate command ran in this evaluation, " +
+  "so command status is unknown. Fix the review duty above; the gate runs the commands on the next evaluation.";
+
+/**
  * Side-effect-free inputs for a completion inspection, with one deliberate
  * exception: the session pass-cache write-through (`passCache.key/summary`
  * store on clean runs, clear on failures) when the caller opts in by
@@ -536,6 +570,15 @@ export interface InspectionDeps {
    * as-is.
    */
   baseline?: EnforceableSnapshot;
+  /**
+   * Plan 31 Proposal B: automatic idle evaluations in a blocking profile
+   * set this to evaluate the cheap duties (weakening, pre-flight, review)
+   * before spawning repository commands. When review alone blocks, the
+   * inspection returns a deferred verdict (`report.ran: false`) without
+   * running commands. Advisory evaluations and manual verification
+   * (`verifyGate`) never set this — they always run the commands.
+   */
+  reviewFirst?: boolean;
 }
 
 /**
@@ -634,6 +677,104 @@ async function fingerprintArtifactRels(
     }
   }
   return candidates.join("\n");
+}
+
+/**
+ * Plan 31 Proposal B — review-first deferral for automatic idle
+ * evaluations in a blocking profile. Reads the cheap duties (weakening is
+ * computed by the caller — pure, no awaits — then pre-flight, then review)
+ * before any repository command spawns. Returns the deferred inspection
+ * when review alone blocks, or null when the full path must run: weakened
+ * contract, open pre-flight record, satisfied review, or any source/duty
+ * mutation observed around the cheap reads.
+ *
+ * Only the review-versus-command ordering changes. Pre-flight stays ahead
+ * of review (an open record still runs commands, preserving the weakening
+ * → gate-failure → pre-flight → review precedence), and the deferred path
+ * clears the pass cache exactly like the full failure path: a review
+ * rewrite after an earlier clean PASS cannot replay the old summary.
+ */
+async function tryReviewFirstDeferral(args: {
+  run: RunCommand;
+  config: ResolvedConfig;
+  directory: string;
+  changedFiles: string[];
+  reviewRequired: boolean;
+  weakenings: string[];
+  sessionIgnores?: readonly string[];
+  passCache?: PassCache;
+  getTrackerFiles?: () => string[];
+  getTrackerGeneration?: () => number;
+  trackerGeneration?: number;
+}): Promise<CompletionInspection | null> {
+  const { run, config, directory, changedFiles, reviewRequired, weakenings } = args;
+  if (!reviewRequired || weakenings.length > 0) return null;
+  if (
+    config.preflight.length > 0 &&
+    changedFiles.length > 0 &&
+    (await artifactStateFirst(directory, PREFLIGHT_RELS)) !== "present"
+  ) {
+    return null;
+  }
+  const early = await readReviewAssessment(directory, changedFiles);
+  if (early.state === "present") return null;
+
+  // Revalidate around the cheap awaits above. A source, review, or
+  // pre-flight mutation during assessment must not settle a stale verdict
+  // or advance no-progress detection from stale evidence — any movement
+  // falls through to the full path and its own revalidation.
+  const latestTrackerFiles = args.getTrackerFiles?.() ?? changedFiles;
+  const generationStable = args.getTrackerGeneration?.() === args.trackerGeneration;
+  // NB: the tracker returns insertion order while changedFiles went
+  // through mergeChangedFiles (sorted) — compare as sets, not index-wise,
+  // or multi-file sessions in unlucky edit order would never defer.
+  const sortedLatestTrackerFiles = [...latestTrackerFiles].sort();
+  const trackerStable =
+    sortedLatestTrackerFiles.length === changedFiles.length &&
+    sortedLatestTrackerFiles.every((file, index) => file === changedFiles[index]);
+  if (!generationStable || !trackerStable) return null;
+  const latestGitFiles = await gitChangedFiles(run, directory);
+  const currentFiles = filterGateIgnored(
+    config,
+    args.sessionIgnores ?? [],
+    mergeChangedFiles(latestTrackerFiles, latestGitFiles),
+    directory,
+  );
+  const filesStable =
+    currentFiles.length === changedFiles.length &&
+    currentFiles.every((file, index) => file === changedFiles[index]);
+  if (!filesStable) return null;
+  if (
+    config.preflight.length > 0 &&
+    currentFiles.length > 0 &&
+    (await artifactStateFirst(directory, PREFLIGHT_RELS)) !== "present"
+  ) {
+    return null;
+  }
+  const assessment = await readReviewAssessment(directory, currentFiles);
+  if (assessment.state === "present") return null;
+  // Trailing tracker check: a same-file re-edit across the final
+  // assessment await bumps generation without changing the file list, so
+  // re-read synchronously and fall through rather than settling stale.
+  if (args.getTrackerGeneration?.() !== args.trackerGeneration) return null;
+
+  if (args.passCache !== undefined) {
+    args.passCache.key = null;
+    args.passCache.summary = null;
+  }
+  const summary = `${reviewBlockMessage(assessment.state, assessment, currentFiles)}\n\n${DEFERRED_COMMANDS_NOTE}`;
+  return {
+    changedFiles: currentFiles,
+    report: { ran: false, reason: "deferred: review unmet", steps: [], ok: false, failedSteps: [] },
+    reviewRequired: true,
+    reviewState: assessment.state,
+    reviewMissing: true,
+    preflightOpen: false,
+    weakenings,
+    skipped: false,
+    ok: false,
+    summary,
+  };
 }
 
 /**
@@ -755,6 +896,27 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
   // changed files) has no duties to escape.
   const weakenings = deps.baseline !== undefined ? diffWeakening(deps.baseline, config) : [];
   const weakened = weakenings.length > 0;
+
+  // Plan 31 Proposal B: automatic idle evaluations in a blocking profile
+  // evaluate the cheap duties first and defer commands on a review-reason
+  // block. Advisory and manual callers never set `reviewFirst`, so their
+  // commands always run.
+  if (deps.reviewFirst === true) {
+    const deferred = await tryReviewFirstDeferral({
+      run,
+      config,
+      directory,
+      changedFiles,
+      reviewRequired,
+      weakenings,
+      sessionIgnores: deps.sessionIgnores,
+      passCache: deps.passCache,
+      getTrackerFiles: deps.getTrackerFiles,
+      getTrackerGeneration: deps.getTrackerGeneration,
+      trackerGeneration,
+    });
+    if (deferred !== null) return deferred;
+  }
 
   // Fingerprint the tree the gate is about to validate, once. A hit replays
   // the cached pass; an uncached run revalidates this key after its awaits
@@ -908,21 +1070,11 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
       ? summarizeGate(effectiveReport)
       : preflightOpen
         ? preflightOpenMessage(currentFiles, config.preflight)
-        : reviewState === "thin"
-          ? thinReviewMessage(currentFiles)
-          : reviewState === "template"
-            ? templateReviewMessage(currentFiles, reviewAssessment)
-            : reviewState === "stale"
-              ? staleReviewMessage(
-                  currentFiles,
-                  reviewAssessment.uncovered,
-                  reviewAssessment.predatesChanges,
-                )
-              : reviewMissing
-                ? reviewMissingMessage(currentFiles)
-                : effectiveReport.ran
-                  ? `completion gate passed\n${summarizeGate(effectiveReport)}`
-                  : `completion gate passed (${effectiveReport.reason ?? "nothing to run"})`;
+        : reviewMissing
+          ? reviewBlockMessage(reviewState, reviewAssessment, currentFiles)
+          : effectiveReport.ran
+            ? `completion gate passed\n${summarizeGate(effectiveReport)}`
+            : `completion gate passed (${effectiveReport.reason ?? "nothing to run"})`;
   const summary = weakened ? `${weakeningSection(weakenings)}\n\n${baseSummary}` : baseSummary;
   if (deps.passCache !== undefined) {
     if (ok && effectiveReport.ran && fingerprint !== null) {
@@ -974,6 +1126,11 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
     lintLimiter: deps.lintLimiter,
     passCache: deps.passCache,
     baseline: deps.baseline,
+    // Plan 31 Proposal B: automatic idle evaluations in a blocking profile
+    // evaluate the cheap duties first. Manual verification (`verifyGate`)
+    // calls `inspectCompletion` directly without this option, so its
+    // commands always run.
+    reviewFirst: config.gate.block_on_failure,
   });
   const { changedFiles, report } = inspection;
   const gateFailed = report.ran && !report.ok;

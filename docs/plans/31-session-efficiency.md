@@ -1,7 +1,9 @@
 # Plan 31 — Session efficiency: verification and review churn
 
-**Status: analysis revised 2026-12-01. Proposals only; no mechanism in §§5–8 is
-authorized or underway.** The already-landed wording changes are recorded in §2.
+**Status: analysis revised 2026-12-01; Proposals A and B since implemented
+(Proposal A: block-feedback prefill; Proposal B: review-first deferral).
+Proposals only otherwise; no other mechanism in §§5–8 is authorized or
+underway.** The already-landed wording changes are recorded in §2.
 The first draft proposed a tree-hash gate cache without accounting for the pass
 cache that already exists. This revision corrects that record, adds a DSH/OpenCode
 session survey, and separates direct agent reruns from automatic completion-gate

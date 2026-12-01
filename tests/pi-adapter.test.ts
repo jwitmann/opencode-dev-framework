@@ -1456,6 +1456,27 @@ describe("pi adapter slice 4: settlement gate", () => {
     });
   });
 
+  it("defers gate commands on a missing review (Plan 31 Proposal B)", async () => {
+    // The gate command would fail if it ran: the missing review must
+    // block first, before any spawn.
+    const dir = isolatedDir(["profile: standard", "commands:", '  test: "fail-stub"'].join("\n"));
+    const spawned: string[][] = [];
+    const { settle } = await settleIn(dir, "s-1", spawned, { "fail-stub": { code: 1 } });
+    trackFile("a.ts", dir);
+    const result = await settle(settleEvent());
+    expect(result?.continue).toBe(true);
+    const content = String(
+      (result?.entries?.[0] as { content?: unknown } | undefined)?.content ?? "",
+    );
+    expect(content).toContain("peer-review");
+    expect(content).toContain("deferred");
+    expect(content).toContain("unknown");
+    // Proposal A prefill rides the deferred block too.
+    expect(content).toContain("Suggested review skeleton");
+    // Only git probes ran: the failing gate command never spawned.
+    expect(spawned.filter((argv) => argv[0] !== "git")).toEqual([]);
+  });
+
   it("requests one continuation on a red gate", async () => {
     const dir = isolatedDir(
       [
@@ -2218,6 +2239,19 @@ describe("pi adapter slice 5: tools and human commands", () => {
       content: Array<{ text?: string }>;
     };
     expect(result.content[0]?.text ?? "").toContain("DEV_FRAMEWORK_VERDICT: PASS");
+  });
+
+  it("manual verify still runs commands when review is unmet (Plan 31 Proposal B)", async () => {
+    const dir = isolatedDir(["profile: standard", "commands:", '  test: "fail-stub"'].join("\n"));
+    const harness = await mountSlice5(dir, "s-1", { "fail-stub": { code: 1 } });
+    trackFile("a.ts", dir);
+    const result = (await harness.tool("dev_framework_verify")) as {
+      content: Array<{ text?: string }>;
+    };
+    const text = result.content[0]?.text ?? "";
+    expect(text).toContain("DEV_FRAMEWORK_VERDICT: FAIL");
+    // Manual verification is not review-first: the failing command ran.
+    expect(harness.spawned.map((argv) => argv[0])).toContain("fail-stub");
   });
 
   it("stays off the terminal in UI mode when notify throws", async () => {

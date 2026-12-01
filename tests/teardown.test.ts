@@ -11,9 +11,11 @@ import { clearConfigCache } from "../src/core/config";
 // the only test file in the suite that did. `false` mimics /bin/false
 // (exit 1, gate-failing); `git` mimics "not a repo" so gitChangedFiles
 // fails fast to [] exactly as it does in these temp dirs.
+const { recordedRunCalls } = vi.hoisted(() => ({ recordedRunCalls: [] as string[][] }));
 vi.mock("../src/core/host", async (importOriginal) => {
   const original = await importOriginal<typeof import("../src/core/host")>();
   const runCommand: typeof original.runCommand = async (command) => {
+    recordedRunCalls.push(command);
     if (command[0] === "false") {
       return { stdout: "", stderr: "", exitCode: 1, timedOut: false };
     }
@@ -32,6 +34,7 @@ describe("issue #1: teardown must not brick tool calls", () => {
 
   beforeEach(() => {
     clearConfigCache();
+    recordedRunCalls.length = 0;
     directory = mkdtempSync(join(tmpdir(), "df-teardown-"));
     writeFileSync(join(directory, ".opencode-dev-framework.yml"), "profile: standard\n");
   });
@@ -357,6 +360,46 @@ describe("issue #1: teardown must not brick tool calls", () => {
     expect(live.ctx.session.synthetic).toHaveBeenCalledTimes(1);
 
     await cleanupLive();
+  });
+
+  it("idle hook defers gate commands on a missing review (Plan 31 Proposal B)", async () => {
+    // Gate commands would fail if they ran (`false` exits 1 in the host
+    // mock): the missing review must block first, before any spawn.
+    writeFileSync(
+      join(directory, ".opencode-dev-framework.yml"),
+      'profile: standard\ncommands:\n  typecheck: "false"\n  test: "true"\n',
+    );
+    clearConfigCache();
+    const mod = plugin as unknown as { setup: (c: unknown) => Promise<unknown> };
+    const { ctx, sessionHooks, toolHooks } = createMockCtx();
+    const cleanup = (await mod.setup(ctx)) as Cleanup;
+
+    // Seed gate duty through execute.after: a tracked edit, no review artifact.
+    const after = toolHooks.get("execute.after");
+    expect(after).toBeDefined();
+    await (after as (event: unknown) => Promise<void>)({
+      tool: "write",
+      input: { filePath: "work.ts" },
+      status: "completed",
+      sessionID: "idle-defer-1",
+    });
+
+    const idle = sessionHooks.get("experimental.idle");
+    expect(idle).toBeDefined();
+    await (idle as (event: unknown) => Promise<void>)({ sessionID: "idle-defer-1" });
+
+    const synthetic = ctx.session.synthetic as unknown as { mock: { calls: unknown[][] } };
+    expect(synthetic.mock.calls).toHaveLength(1);
+    const text = String((synthetic.mock.calls[0][0] as { text?: string }).text ?? "");
+    expect(text).toContain("peer-review loop has not run");
+    expect(text).toContain("deferred");
+    expect(text).toContain("unknown");
+    // Proposal A prefill rides the deferred block too.
+    expect(text).toContain("Suggested review skeleton");
+    // No gate command ran: only git probes (which fail closed → no repo).
+    expect(recordedRunCalls.filter((command) => command[0] !== "git")).toEqual([]);
+
+    await cleanup();
   });
 
   it("a throwing event subscriber neither breaks setup nor bricks the session", async () => {

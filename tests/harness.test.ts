@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -18,6 +18,7 @@ import {
   LEGACY_REVIEW_ARTIFACT_REL,
   matchGateIgnore,
   mergeChangedFiles,
+  type PassCache,
   PREFLIGHT_ARTIFACT_REL,
   preflightBlockReason,
   REVIEW_ARTIFACT_REL,
@@ -27,6 +28,7 @@ import type { CommandResult, RunCommand, RunCommandOptions } from "../src/core/h
 import type { LogFn, LogLevel } from "../src/core/logger";
 import { continuationMessage } from "../src/core/run-hooks";
 import type { Config } from "../src/core/types";
+import type { EnforceableSnapshot } from "../src/core/weakening.js";
 
 function resolve(raw: Config) {
   return resolveConfig(raw, "/project/.opencode-dev-framework.yml");
@@ -532,6 +534,376 @@ describe("evaluateCompletion", () => {
       });
       expect(inspection.preflightOpen).toBe(false);
       expect(inspection.ok).toBe(true);
+    });
+  });
+
+  describe("review-first deferral (Plan 31 Proposal B)", () => {
+    const BLOCKING = {
+      profile: "standard",
+      commands: { typecheck: "true", test: "true" },
+    } as const;
+
+    function makeReviewFirstDeps(
+      raw: Config,
+      opts: {
+        resultFor?: (command: string[]) => Partial<CommandResult>;
+        trackerFiles?: string[];
+        sessionID?: string;
+        passCache?: PassCache;
+        baseline?: EnforceableSnapshot;
+        getTrackerFiles?: () => string[];
+      } = {},
+    ) {
+      const stub = stubRun(opts.resultFor ?? GITLESS_PASS);
+      const { entries, log } = stubLog();
+      const tracker = createChangedFileTracker();
+      for (const f of opts.trackerFiles ?? []) tracker.add(f);
+      const blockCounts = createBlockStore(undefined);
+      const stuckSnapshots = createStuckSnapshotStore(undefined);
+      const config = resolve(raw);
+      const deps = {
+        run: stub.run,
+        config,
+        directory: dir,
+        sessionID: opts.sessionID ?? "s1",
+        tracker,
+        blockCounts,
+        stuckSnapshots,
+        log,
+        passCache: opts.passCache,
+        baseline: opts.baseline,
+      };
+      const getTrackerFiles = opts.getTrackerFiles ?? (() => tracker.getChangedFiles());
+      return {
+        deps,
+        calls: stub.calls,
+        entries,
+        tracker,
+        blockCounts,
+        stuckSnapshots,
+        getTrackerFiles,
+      };
+    }
+
+    /** Gate subprocesses: every run call that is not a git status probe. */
+    function gateCalls(calls: RunCall[]) {
+      return calls.filter((c) => c.command[0] !== "git");
+    }
+
+    it("defers commands on a missing review under blocking evaluateCompletion", async () => {
+      const { deps, calls } = makeReviewFirstDeps(BLOCKING, { trackerFiles: ["src/a.ts"] });
+      const verdict = await evaluateCompletion(deps);
+      expect(verdict.decision).toBe("blocked");
+      if (verdict.decision === "blocked") {
+        expect(verdict.reason).toBe("review");
+        expect(verdict.summary).toContain("deferred");
+        expect(verdict.summary).toContain("unknown");
+        // Proposal A prefill still rides the deferred block.
+        expect(verdict.summary).toContain("Suggested review skeleton");
+      }
+      expect(gateCalls(calls)).toEqual([]);
+    });
+
+    it("defers for every non-present review state with ran:false and the deferral reason", async () => {
+      await mkdir(join(dir, "src"), { recursive: true });
+      const source = join(dir, "src/a.ts");
+      await writeFile(source, "export const changed = true;\n");
+      const review = join(dir, REVIEW_ARTIFACT_REL);
+      const old = new Date("2026-01-01T00:00:00Z");
+      const recent = new Date("2026-01-02T00:00:00Z");
+
+      const states: Array<{ name: string; write: () => Promise<void>; state: string }> = [
+        { name: "missing", write: async () => {}, state: "missing" },
+        { name: "empty", write: () => writeArtifact(REVIEW_ARTIFACT_REL, "  \n"), state: "empty" },
+        {
+          name: "thin",
+          write: () => writeArtifact(REVIEW_ARTIFACT_REL, "looks good"),
+          state: "thin",
+        },
+        {
+          name: "template",
+          write: () =>
+            writeArtifact(REVIEW_ARTIFACT_REL, `${REVIEW_BODY} TODO: verify the edge case`),
+          state: "template",
+        },
+        {
+          name: "stale-uncovered",
+          write: () =>
+            writeArtifact(REVIEW_ARTIFACT_REL, REVIEW_BODY.replaceAll("src/a.ts", "src/b.ts")),
+          state: "stale",
+        },
+        {
+          name: "stale-predates",
+          write: async () => {
+            await writeArtifact(REVIEW_ARTIFACT_REL, REVIEW_BODY);
+            await utimes(review, old, old);
+            await utimes(source, recent, recent);
+          },
+          state: "stale",
+        },
+      ];
+
+      for (const { name, write, state } of states) {
+        await rm(review, { force: true });
+        await utimes(source, old, old);
+        await write();
+        const { deps } = makeReviewFirstDeps(BLOCKING, { trackerFiles: ["src/a.ts"] });
+        const inspection = await inspectCompletion({
+          run: deps.run,
+          config: deps.config,
+          directory: dir,
+          trackerFiles: ["src/a.ts"],
+          getTrackerFiles: () => deps.tracker.getChangedFiles(),
+          getTrackerGeneration: () => deps.tracker.getGeneration(),
+          reviewFirst: true,
+        });
+        expect({ state: name, reviewState: inspection.reviewState }).toEqual({
+          state: name,
+          reviewState: state,
+        });
+        expect(inspection.ok).toBe(false);
+        expect(inspection.reviewMissing).toBe(true);
+        expect(inspection.report.ran).toBe(false);
+        expect(inspection.report.reason).toBe("deferred: review unmet");
+        expect(inspection.summary).toContain("deferred");
+        expect(inspection.summary).toContain("unknown");
+      }
+    });
+
+    it("runs commands when the review is valid, for PASS and command-FAIL alike", async () => {
+      await writeArtifact(REVIEW_ARTIFACT_REL);
+      const pass = makeReviewFirstDeps(BLOCKING, { trackerFiles: ["src/a.ts"] });
+      const passVerdict = await evaluateCompletion(pass.deps);
+      expect(passVerdict.decision).toBe("pass");
+      expect(gateCalls(pass.calls).length).toBeGreaterThan(0);
+
+      await writeArtifact(REVIEW_ARTIFACT_REL);
+      const fail = makeReviewFirstDeps(
+        { profile: "standard", commands: { typecheck: "false", test: "true" } },
+        {
+          trackerFiles: ["src/a.ts"],
+          resultFor: FAIL_FALSE,
+        },
+      );
+      const failInspection = await inspectCompletion({
+        run: fail.deps.run,
+        config: fail.deps.config,
+        directory: dir,
+        trackerFiles: ["src/a.ts"],
+        getTrackerFiles: () => fail.deps.tracker.getChangedFiles(),
+        getTrackerGeneration: () => fail.deps.tracker.getGeneration(),
+        reviewFirst: true,
+      });
+      expect(failInspection.report.ran).toBe(true);
+      expect(failInspection.ok).toBe(false);
+      expect(gateCalls(fail.calls).length).toBeGreaterThan(0);
+    });
+
+    it("reports review first when review and commands both fail", async () => {
+      const { deps, calls } = makeReviewFirstDeps(
+        { profile: "standard", commands: { typecheck: "false", test: "true" } },
+        { trackerFiles: ["src/a.ts"], resultFor: FAIL_FALSE },
+      );
+      const verdict = await evaluateCompletion(deps);
+      expect(verdict.decision).toBe("blocked");
+      if (verdict.decision === "blocked") {
+        expect(verdict.reason).toBe("review");
+      }
+      expect(gateCalls(calls)).toEqual([]);
+
+      await writeArtifact(REVIEW_ARTIFACT_REL);
+      const repaired = await evaluateCompletion(deps);
+      expect(repaired.decision).toBe("blocked");
+      if (repaired.decision === "blocked") {
+        expect(repaired.reason).toBe("gate");
+      }
+      expect(gateCalls(calls).length).toBeGreaterThan(0);
+    });
+
+    it("preserves precedence: an open pre-flight still runs commands", async () => {
+      const { deps, calls } = makeReviewFirstDeps(
+        {
+          profile: "standard",
+          commands: { typecheck: "true", test: "true" },
+          preflight: ["Read the module and its tests"],
+        },
+        { trackerFiles: ["src/a.ts"] },
+      );
+      const verdict = await evaluateCompletion(deps);
+      expect(verdict.decision).toBe("blocked");
+      if (verdict.decision === "blocked") {
+        expect(verdict.reason).toBe("preflight");
+      }
+      expect(gateCalls(calls).length).toBeGreaterThan(0);
+    });
+
+    it("preserves precedence: a weakened contract still runs commands", async () => {
+      const { deps, calls } = makeReviewFirstDeps(
+        {
+          profile: "standard",
+          commands: { typecheck: "true", test: "true" },
+          gate: { require_review: false },
+        },
+        { trackerFiles: ["src/a.ts"] },
+      );
+      const { snapshotEnforceable } = await import("../src/core/weakening.js");
+      const before = resolve(BLOCKING);
+      const verdict = await evaluateCompletion({ ...deps, baseline: snapshotEnforceable(before) });
+      expect(verdict.decision).toBe("blocked");
+      if (verdict.decision === "blocked") {
+        expect(verdict.reason).toBe("weakened");
+      }
+      expect(gateCalls(calls).length).toBeGreaterThan(0);
+    });
+
+    it("advisory still runs commands when review is unmet", async () => {
+      const { deps, calls } = makeReviewFirstDeps(
+        { profile: "advisory", commands: { typecheck: "false", test: "true" } },
+        { trackerFiles: ["src/a.ts"], resultFor: FAIL_FALSE },
+      );
+      const verdict = await evaluateCompletion(deps);
+      expect(verdict.decision).toBe("pass");
+      expect(gateCalls(calls).length).toBeGreaterThan(0);
+    });
+
+    it("manual verifyGate still runs commands when review is unmet", async () => {
+      const { deps, calls } = makeReviewFirstDeps(
+        { profile: "standard", commands: { typecheck: "false", test: "true" } },
+        { trackerFiles: ["src/a.ts"], resultFor: FAIL_FALSE },
+      );
+      const { verifyGate } = await import("../src/core/commands.js");
+      const result = await verifyGate(deps.run, dir, deps.config, ["src/a.ts"]);
+      expect(result.verdict).toBe("FAIL");
+      expect(result.report.ran).toBe(true);
+      expect(gateCalls(calls).length).toBeGreaterThan(0);
+    });
+
+    it("falls back to the full path when the tree changes during cheap assessment", async () => {
+      const built = makeReviewFirstDeps(BLOCKING, { trackerFiles: ["src/a.ts"] });
+      const original = built.tracker.getChangedFiles.bind(built.tracker);
+      // An edit landing after the inspection snapshot: the live tracker
+      // already names a file the snapshot never saw.
+      built.tracker.getChangedFiles = () => [...original(), "src/b.ts"];
+      const inspection = await inspectCompletion({
+        run: built.deps.run,
+        config: built.deps.config,
+        directory: dir,
+        trackerFiles: ["src/a.ts"],
+        getTrackerFiles: () => built.tracker.getChangedFiles(),
+        getTrackerGeneration: () => built.tracker.getGeneration(),
+        reviewFirst: true,
+      });
+      expect(inspection.ok).toBe(false);
+      expect(gateCalls(built.calls).length).toBeGreaterThan(0);
+    });
+
+    it("falls back to the full path when the review appears during cheap assessment", async () => {
+      await rm(join(dir, REVIEW_ARTIFACT_REL), { force: true, recursive: true });
+      let gitCalls = 0;
+      const { deps, calls } = makeReviewFirstDeps(BLOCKING, {
+        trackerFiles: ["src/a.ts"],
+        resultFor: (cmd) => {
+          if (cmd[0] !== "git") return {};
+          gitCalls += 1;
+          if (gitCalls === 2) {
+            // Synchronous so the duty re-read below observes it: the review
+            // lands between the early assessment and the revalidation read.
+            mkdirSync(dirname(join(dir, REVIEW_ARTIFACT_REL)), { recursive: true });
+            writeFileSync(join(dir, REVIEW_ARTIFACT_REL), REVIEW_BODY);
+          }
+          return NO_GIT();
+        },
+      });
+      const verdict = await evaluateCompletion(deps);
+      expect(verdict.decision).toBe("pass");
+      expect(gateCalls(calls).length).toBeGreaterThan(0);
+    });
+
+    it("clears a cached pass when the review is deleted, without replaying it", async () => {
+      await writeArtifact(REVIEW_ARTIFACT_REL);
+      const passCache = createPassCache();
+      const first = makeReviewFirstDeps(BLOCKING, { trackerFiles: ["src/a.ts"], passCache });
+      expect((await evaluateCompletion(first.deps)).decision).toBe("pass");
+      expect(passCache.key).not.toBeNull();
+
+      await rm(join(dir, REVIEW_ARTIFACT_REL), { force: true });
+      const second = makeReviewFirstDeps(BLOCKING, { trackerFiles: ["src/a.ts"], passCache });
+      const verdict = await evaluateCompletion(second.deps);
+      expect(verdict.decision).toBe("blocked");
+      if (verdict.decision === "blocked") {
+        expect(verdict.reason).toBe("review");
+      }
+      expect(passCache.key).toBeNull();
+      expect(gateCalls(second.calls)).toEqual([]);
+    });
+
+    it("stands down on repeated invalid review with zero command executions", async () => {
+      const { deps, calls } = makeReviewFirstDeps(
+        { profile: "standard", commands: { typecheck: "false", test: "true" } },
+        { trackerFiles: ["src/a.ts"], sessionID: "rf-standdown", resultFor: FAIL_FALSE },
+      );
+      expect((await evaluateCompletion(deps)).decision).toBe("blocked");
+      expect((await evaluateCompletion(deps)).decision).toBe("blocked");
+      const third = await evaluateCompletion(deps);
+      expect(third.decision).toBe("standdown");
+      if (third.decision === "standdown") {
+        expect(third.reason).toBe("review");
+        expect(third.summary).toContain("deferred");
+        expect(third.summary).toContain("unknown");
+      }
+      expect(gateCalls(calls)).toEqual([]);
+    });
+
+    it("defers multi-file sessions regardless of tracker insertion order", async () => {
+      // Regression: the tracker returns insertion order while changedFiles
+      // is sorted — an index-wise comparison never deferred [b.ts, a.ts].
+      const { deps, calls } = makeReviewFirstDeps(BLOCKING, {
+        trackerFiles: ["src/b.ts", "src/a.ts"],
+      });
+      const verdict = await evaluateCompletion(deps);
+      expect(verdict.decision).toBe("blocked");
+      if (verdict.decision === "blocked") {
+        expect(verdict.reason).toBe("review");
+        expect(verdict.summary).toContain("deferred");
+      }
+      expect(gateCalls(calls)).toEqual([]);
+    });
+
+    it("falls through when the tracker moves during the final assessment", async () => {
+      // The trailing generation check: stable through the early
+      // revalidation, bumped across the final review read → full path.
+      const built = makeReviewFirstDeps(BLOCKING, { trackerFiles: ["src/a.ts"] });
+      let reads = 0;
+      const movingGeneration = () => {
+        reads += 1;
+        return reads <= 2 ? built.tracker.getGeneration() : built.tracker.getGeneration() + 1;
+      };
+      const inspection = await inspectCompletion({
+        run: built.deps.run,
+        config: built.deps.config,
+        directory: dir,
+        trackerFiles: ["src/a.ts"],
+        getTrackerFiles: () => built.tracker.getChangedFiles(),
+        getTrackerGeneration: movingGeneration,
+        reviewFirst: true,
+      });
+      // Fell through to the full path: commands ran, no deferral reason.
+      expect(inspection.report.ran).toBe(true);
+      expect(inspection.report.reason).not.toBe("deferred: review unmet");
+    });
+
+    it("never defers the skipped inspection", async () => {
+      const { deps } = makeReviewFirstDeps(BLOCKING, { trackerFiles: [] });
+      const inspection = await inspectCompletion({
+        run: deps.run,
+        config: deps.config,
+        directory: dir,
+        trackerFiles: [],
+        reviewFirst: true,
+      });
+      expect(inspection.skipped).toBe(true);
+      expect(inspection.ok).toBe(true);
+      expect(inspection.summary).toContain("no changed files");
     });
   });
 
