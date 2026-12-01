@@ -2154,6 +2154,20 @@ dominant sibling convention is named imports from `node:fs/promises`.
 Deferred: unifying project-wide touches many files for zero behavior
 change, so it stays a standalone cleanup, not part of the dedup change.
 
+## Dual `opencode.json` + `tui.json` registration obsolete (2026-12-01)
+
+The v0.1.23 note above ("TUI module requires a `tui.json` entry") was correct
+for OpenCode 1.18.18, where a local-path server entry did not auto-load the
+`./tui` companion. On current v2 builds the companion auto-resolves from the
+server entry (local paths included — verified: every local plugin in the
+project config reports `tui:true` with no `tui.json` entry). Keeping the old
+`tui.json` entry now double-loads the same plugin ID: the API shows one
+active `server+tui` entry plus a second `server`-only entry stuck at
+`failed: Plugin failed to load`, surfaced as a duplicate-plugin notification.
+Fix: keep the single root entry in `opencode.json[c]`, remove the `tui.json`
+entry (empty the array, don't delete the file), and restart the serve backend.
+`docs/user/opencode.md` now documents this under "Duplicate plugin ID".
+
 ## References
 
 - OpenCode plugin docs: <https://opencode.ai/docs/plugins>

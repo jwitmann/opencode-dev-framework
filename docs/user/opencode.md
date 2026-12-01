@@ -183,8 +183,13 @@ Each project must register the plugin **exactly once**. Plugin arrays **merge**
 across config files (global `opencode.jsonc`, project `./opencode.jsonc`,
 `./.opencode/opencode.json[c]`), so a second entry in another file — even one
 pointing at a different path of the same repo such as `dist/` — loads the same
-plugin ID twice and the duplicate fails. Check all three locations, and verify
-with:
+plugin ID twice and the duplicate fails. A leftover `tui.json` entry for the
+same path is the same bug: current OpenCode auto-resolves the `./tui`
+companion from the server entry (local paths included), so the old
+local-dev workaround of listing the repo in both `opencode.json[c]` and
+`tui.json` now double-loads the plugin ID and the duplicate fails. Keep the
+single root entry in `opencode.json[c]` and remove the `tui.json` entry.
+Check all locations, and verify with:
 
 ```bash
 opencode api get "/api/plugin?location[directory]=/path/to/project"
@@ -228,8 +233,8 @@ backend so new and continued sessions pick up the new code.
 
 Requires OpenCode `v2.x` (`@opencode/plugin` `^2`) — tested on `v2.0.26` and
 `v2.2.0`. On `v1.18.18–1.18.31` use the `v1` branch of this plugin (`plugin`
-key). The `./tui` companion is auto-discovered from the npm entry on `v2` — no
-separate `tui.json` needed.
+key). The `./tui` companion is auto-discovered from the server entry on `v2`
+(npm and local-path entries alike) — no separate `tui.json` needed.
 
 ### Trace a private server
 
