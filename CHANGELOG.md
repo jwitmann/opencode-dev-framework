@@ -6,6 +6,21 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [v1.14.1] - 2026-12-01
+
+### Documentation
+
+- verify efficiently, one gate run per batch ([`8d40884`](https://github.com/jwitmann/opencode-dev-framework/commit/8d408843b6a4cd707deac6c38522405e8110b523))
+- review artifact skeleton in delegation rule ([`bb91eef`](https://github.com/jwitmann/opencode-dev-framework/commit/bb91eef6c84bd7e0b5c32c0af610ae2c9ef0a1a1))
+- plan 31 session efficiency proposals ([`daac64e`](https://github.com/jwitmann/opencode-dev-framework/commit/daac64ef658f788f2dc62d95d3d21b4200ffed8c))
+
+### Other
+
+- wire jscpd clone gate and eliminate 150+ token duplications ([`c64f605`](https://github.com/jwitmann/opencode-dev-framework/commit/c64f60558501cd4f9a15bd07177c037fbf4b4893))
+- refuse release on dirty tree ([`fa8e1ce`](https://github.com/jwitmann/opencode-dev-framework/commit/fa8e1ce94aba6103dfe466c991af029ab6ca9d27))
+- keep adapter output off the TUI terminal in UI mode ([`7950081`](https://github.com/jwitmann/opencode-dev-framework/commit/7950081539647d43f7bc53fb2c70d397cf125025))
+- UI-mode diagnostics go to host notification, not stderr ([`37f0775`](https://github.com/jwitmann/opencode-dev-framework/commit/37f0775b6c339910d248b3f54f0d90263005154d))
+
 ## [v1.14.0] - 2026-11-30
 
 ### Features
