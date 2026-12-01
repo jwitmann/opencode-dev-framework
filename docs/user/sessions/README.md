@@ -1,8 +1,8 @@
 # Worked sessions
 
-Real runs against disposable fixtures (`/tmp`, not this repo), trimmed to
-the plugin-relevant lines. Timestamps and core internals removed; prompts
-and outcomes verbatim.
+Real runs — disposable fixtures (`/tmp`) and dogfood on this repo —
+trimmed to the plugin-relevant lines. Timestamps and core internals
+removed; prompts and outcomes verbatim.
 
 - [First gated session](first-gated-session.md) — the full loop on a green
   tree: constitution, per-edit lint, manual verify, idle gate.
@@ -14,3 +14,8 @@ and outcomes verbatim.
 - [Settlement gate fix](settlement-gate-fix.md) — an 8-failure
   settlement-gate slice fixed in-session: track a file, assert the suite
   marker, re-verify to 60 passed.
+- [Pre-flight bypass fix](preflight-bypass-fix.md) — a settle-time
+  backstop closes the shell-write hole the edit hook couldn't see,
+  fail-before proven by stash.
+- [Plan takedown](plan-takedown.md) — a proposed cache already
+  existed, so the plan was rewritten and nothing was built.
