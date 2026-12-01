@@ -231,7 +231,7 @@ as mermaid; `docs/assets/flow.svg` is rendered from it
 embedded above by absolute URL so it renders on npm too — update both together.
 
 Watch the loop on real runs: [worked sessions](docs/user/sessions/) —
-disposable fixtures, trimmed to the plugin-relevant lines.
+fixtures and dogfood, trimmed to the plugin-relevant lines.
 
 ## Profiles
 

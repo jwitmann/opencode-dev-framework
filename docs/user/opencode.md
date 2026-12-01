@@ -171,6 +171,8 @@ Real runs against disposable fixtures show the OpenCode loop end to end:
   the session; the agent proves the failure, fixes, and re-verifies.
 - [Plan under `/df-goal`](sessions/verified-goal-run.md) — a written plan run
   with the verification contract and a final tool-result PASS.
+- More runs — settlement gate, pre-flight backstop, plan review — live
+  in the [sessions index](sessions/).
 
 ## Troubleshooting
 
