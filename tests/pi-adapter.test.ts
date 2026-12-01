@@ -328,15 +328,19 @@ describe("pi adapter slice 1: lifecycle, constitution, duties", () => {
     piFactory(pi);
     const ctx = stubCtx(directory, "s-1", notified, true);
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       await handlers.session_start?.(startEvent(), ctx);
       const event = agentEvent();
       expect(await handlers.before_agent_start?.(event, ctx)).toBeUndefined();
       expect(event.systemPromptOptions.sections).toEqual({});
-      expect(errorSpy).toHaveBeenCalled();
+      // UI mode stays off the terminal: notify carries the failure, stderr silent.
+      expect(errorSpy).not.toHaveBeenCalled();
+      expect(warnSpy).not.toHaveBeenCalled();
       expect(notified.some((n) => n.message.includes("ODF gates disabled"))).toBe(true);
     } finally {
       errorSpy.mockRestore();
+      warnSpy.mockRestore();
     }
   });
 
@@ -1492,6 +1496,75 @@ describe("pi adapter slice 4: settlement gate", () => {
     expect(getActiveState()?.tracker.getChangedFiles()).toEqual([]);
   });
 
+  it("routes gate progress through footer status in UI mode, never the terminal", async () => {
+    const dir = isolatedDir(
+      [
+        "profile: standard",
+        "gate:",
+        "  require_review: false",
+        "commands:",
+        '  test: "ok-stub"',
+      ].join("\n"),
+    );
+    const { pi, handlers, notified } = stubApi();
+    piFactory(pi);
+    const statusCalls: Array<{ key: string; text: string | undefined }> = [];
+    const errors: unknown[] = [];
+    const warned: unknown[] = [];
+    const errorSpy = vi.spyOn(console, "error").mockImplementation((text) => {
+      errors.push(text);
+    });
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation((text) => {
+      warned.push(text);
+    });
+    try {
+      const ctx: PiExtensionContext = {
+        ...stubCtx(dir, "s-ui", notified),
+        hasUI: true,
+        ui: {
+          notify: (message, type) => {
+            notified.push({ message, type });
+          },
+          setStatus: (key, text) => {
+            statusCalls.push({ key, text });
+          },
+        },
+      };
+      await handlers.session_start?.(startEvent(), ctx);
+      expect(await handlers.agent_before_settle?.(settleEvent(), ctx)).toBeUndefined();
+      // Terminal untouched: the TUI owns it, so no raw stderr may leak.
+      expect(errors).toEqual([]);
+      expect(warned).toEqual([]);
+      // Progress announced on the footer and cleared on exit.
+      expect(statusCalls.length).toBeGreaterThanOrEqual(2);
+      expect(statusCalls[0]).toEqual({ key: "odf", text: "odf: running completion gate" });
+      expect(statusCalls[statusCalls.length - 1]).toEqual({ key: "odf", text: undefined });
+    } finally {
+      errorSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("settles without footer status when the host predates setStatus", async () => {
+    const dir = isolatedDir(
+      [
+        "profile: standard",
+        "gate:",
+        "  require_review: false",
+        "commands:",
+        '  test: "ok-stub"',
+      ].join("\n"),
+    );
+    const { pi, handlers, notified } = stubApi();
+    piFactory(pi);
+    const ctx: PiExtensionContext = {
+      ...stubCtx(dir, "s-old-ui", notified),
+      hasUI: true,
+    };
+    await handlers.session_start?.(startEvent(), ctx);
+    expect(await handlers.agent_before_settle?.(settleEvent(), ctx)).toBeUndefined();
+  });
+
   it("skips an unchanged tree without running the gate", async () => {
     const dir = isolatedDir(
       [
@@ -2147,18 +2220,22 @@ describe("pi adapter slice 5: tools and human commands", () => {
     expect(result.content[0]?.text ?? "").toContain("DEV_FRAMEWORK_VERDICT: PASS");
   });
 
-  it("stays off stdout in UI mode when notify throws", async () => {
+  it("stays off the terminal in UI mode when notify throws", async () => {
     const dir = isolatedDir("profile: standard\n");
     const harness = await mountSlice5(dir, "s-1");
     const entry = harness.commands.find((command) => command.name === "df-status");
     expect(entry).toBeDefined();
     const logged: string[] = [];
     const errors: string[] = [];
+    const warned: string[] = [];
     const logSpy = vi.spyOn(console, "log").mockImplementation((text: unknown) => {
       logged.push(String(text));
     });
     const errorSpy = vi.spyOn(console, "error").mockImplementation((text: unknown) => {
       errors.push(String(text));
+    });
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation((text: unknown) => {
+      warned.push(String(text));
     });
     try {
       await entry?.handler("", {
@@ -2173,9 +2250,13 @@ describe("pi adapter slice 5: tools and human commands", () => {
     } finally {
       logSpy.mockRestore();
       errorSpy.mockRestore();
+      warnSpy.mockRestore();
     }
+    // UI mode is notify-or-nothing: the TUI owns the terminal, so even the
+    // old stderr fallback must stay silent (it painted over the input area).
     expect(logged).toEqual([]);
-    expect(errors.join("\n")).toContain("opencode-dev-framework status");
+    expect(errors).toEqual([]);
+    expect(warned).toEqual([]);
   });
 
   it("resolves relative tool directories under the calling session", async () => {

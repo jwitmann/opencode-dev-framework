@@ -26,10 +26,12 @@
  * cannot mutate a replacement lifecycle (documented memory-only reset,
  * matching the plan's temporary-memory acceptance).
  *
- * Logging: Pi exposes no extension logger, so the adapter writes
- * structured `[odf]` lines to stderr (never stdout, so print-mode
- * results stay clean) and additionally surfaces warn/error through
- * `ctx.ui.notify` when a UI exists.
+ * Logging: Pi exposes no extension logger. In headless (print/RPC) mode
+ * the adapter writes structured `[odf]` lines to stderr (never stdout, so
+ * print-mode results stay clean). In interactive mode the TUI owns the
+ * terminal, so the adapter never writes raw console output there (it would
+ * paint over the input area): warn/error surface through `ctx.ui.notify`,
+ * long-gate progress through footer `setStatus`, debug/info stay silent.
  */
 
 import { existsSync, promises as fsPromises } from "node:fs";
@@ -154,6 +156,17 @@ export interface PiExtensionContext {
   };
   readonly ui: {
     notify(message: string, type?: "info" | "warning" | "error"): void;
+    /**
+     * Footer/status-bar text (host ExtensionUIContext.setStatus).
+     * Optional: older hosts predate it — always probe with typeof
+     * before calling, and clear with undefined when the work ends.
+     */
+    setStatus?(key: string, text: string | undefined): void;
+    /**
+     * Working/loading message during streaming (host
+     * ExtensionUIContext.setWorkingMessage). Same optional-probe rule.
+     */
+    setWorkingMessage?(message?: string): void;
   };
   /** Current abort signal, or undefined when the agent is not streaming. */
   readonly signal?: AbortSignal;
@@ -674,25 +687,71 @@ export default function (pi: PiApi): void {
     }
   }
 
-  /** Adapter log: stderr always, UI notify for warn/error when UI exists. */
+  /**
+   * Adapter log: stderr in headless (print/RPC) mode; host UI in
+   * interactive mode. The interactive TUI owns the terminal — a raw
+   * stderr write paints over the input area until the host's next
+   * redraw — so UI mode never touches console.*: warn/error surface
+   * through `ui.notify`, debug/info stay silent (diagnostics remain
+   * available in print mode and through status/tools, never the
+   * terminal). Print mode keeps stderr as the diagnostic channel so
+   * piped results on stdout stay clean.
+   */
   function makeLog(ctx?: PiExtensionContext) {
     return async (
       level: "debug" | "info" | "warn" | "error",
       message: string,
       extra?: Record<string, unknown>,
     ): Promise<void> => {
+      if (ctx?.hasUI === true) {
+        if (level === "warn" || level === "error") {
+          try {
+            ctx.ui.notify(`[odf] ${message}`, level === "warn" ? "warning" : level);
+          } catch {
+            // Notification is best-effort; UI mode stays off the terminal.
+          }
+        }
+        return;
+      }
       const line = `[odf] ${level} ${message}${formatExtra(extra)}`;
       if (level === "error") {
         console.error(line);
       } else {
         console.warn(line);
       }
+    };
+  }
+
+  /**
+   * UI-safe progress for long gate work: footer status text while the
+   * gate runs, cleared on every exit. Returns a no-op clear when there
+   * is no UI or the host predates setStatus — callers always invoke the
+   * clearer (finally), never branch on availability.
+   */
+  function showGateStatus(ctx: PiExtensionContext, text: string): () => void {
+    const noop = () => {};
+    if (ctx.hasUI !== true) {
+      return noop;
+    }
+    const setStatus = ctx.ui.setStatus;
+    if (typeof setStatus !== "function") {
+      return noop;
+    }
+    try {
+      setStatus.call(ctx.ui, "odf", text);
+    } catch {
+      return noop;
+    }
+    let cleared = false;
+    return () => {
+      if (cleared) {
+        return;
+      }
+      cleared = true;
       try {
-        if (ctx?.hasUI === true && (level === "warn" || level === "error")) {
-          ctx.ui.notify(`[odf] ${message}`, level === "warn" ? "warning" : level);
-        }
+        setStatus.call(ctx.ui, "odf", undefined);
       } catch {
-        // Notification is best-effort; stderr already carries the line.
+        // Status is best-effort; the gate verdict never depends on it.
       }
     };
   }
@@ -1416,6 +1475,9 @@ export default function (pi: PiApi): void {
     if (isAborted()) {
       return undefined;
     }
+    // Footer progress for the (possibly minutes-long) gate and specialist
+    // run below; cleared on every exit path via the finally on this block.
+    const clearGateStatus = showGateStatus(ctx, "odf: running completion gate");
     try {
       // Child identification itself awaited: a project/session replacement
       // during that read invalidates this settlement before config mutation.
@@ -1554,6 +1616,8 @@ export default function (pi: PiApi): void {
         `agent_before_settle error (fail-open): ${(error as Error)?.message ?? error}`,
       );
       return undefined;
+    } finally {
+      clearGateStatus();
     }
   });
 
@@ -1598,8 +1662,9 @@ export default function (pi: PiApi): void {
    * Text display that never feeds the model turn. Prefers `ui.notify`
    * when a UI exists and falls back to the print-mode path
    * (`console.log` for reports, `console.error` for errors) when there
-   * is no UI — or, as a last resort, when `notify` itself throws (stderr
-   * stays the diagnostic channel, never stdout, in UI mode).
+   * is no UI. In UI mode a failed notify degrades to silence — the
+   * terminal belongs to the TUI, so a stderr fallback would corrupt
+   * the input area exactly like the raw logging this avoids.
    */
   async function showText(
     ctx: PiCommandContext,
@@ -1609,13 +1674,12 @@ export default function (pi: PiApi): void {
     if (ctx.hasUI) {
       try {
         ctx.ui.notify(text, level);
-        return;
       } catch {
-        // Best-effort: notify failed, so stay off stdout — stderr is the
-        // diagnostic channel in every mode.
+        // Best-effort: notify failed, and UI mode stays off the terminal.
       }
+      return;
     }
-    if (level === "error" || ctx.hasUI) {
+    if (level === "error") {
       console.error(text);
     } else {
       console.log(text);
