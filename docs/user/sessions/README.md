@@ -11,3 +11,6 @@ and outcomes verbatim.
 - [Plan under `/df-goal`](verified-goal-run.md) — a two-step `PLAN.md`
   executed as a verified goal: contract appended, native completion gated
   on the framework's PASS.
+- [Settlement gate fix](settlement-gate-fix.md) — an 8-failure
+  settlement-gate slice fixed in-session: track a file, assert the suite
+  marker, re-verify to 60 passed.
