@@ -1136,3 +1136,12 @@ second provider without a new plan slice.
 - Keep the plugin lightweight — avoid heavy runtime dependencies.
 - If an OpenCode API is unclear, spike a minimal TypeScript file and test inside a real OpenCode session before committing to a design.
 - Document any deviations from this plan in `docs/plans/08-notes.md`.
+
+## Plan 31 — Session efficiency (plan 31, implementation DONE 2026-12-01)
+
+- [x] 31-E1 Proposal A: review-block feedback prefill (`reviewSkeletonPrefill` on review-reason blocks; `fa378ca`).
+- [x] 31-E2 Proposal B: review-first deferral (`tryReviewFirstDeferral`; blocking idles run zero gate commands while review is unmet, cache cleared; `d8e5a07`).
+- [x] 31-E3 Proposal C measured and declined: 206 unchanged-source review rewrites (loose upper bound) vs 1129 non-cacheable direct reruns; retain B + full-fingerprint cache.
+- [x] 31-E4 §10 observability: `gate-counters` info line per evaluated verdict (`CacheDecision` hit/stored/cleared/miss/unused); skipped/disabled stay silent.
+- [x] 31-E5 §8 content-hash hardening: pass-cache key hashes file contents (SHA-256); touches/identical rewrites hit, byte changes miss; no worktree walk.
+- [x] 31-E6 Peer-review battery clean per slice (pattern/style/correctness/evidence; code-reviewer Should-fix applied twice); full matrix green.

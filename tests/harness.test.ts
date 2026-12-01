@@ -1421,7 +1421,7 @@ describe("passCache", () => {
     expect(nonGitCalls(calls)).toHaveLength(1);
   });
 
-  it("re-runs after a tracked file changes", async () => {
+  it("re-runs after a tracked file's content changes", async () => {
     const config = cacheableConfig();
     const { calls, run } = stubRun((cmd) => (cmd[0] === "git" ? NO_GIT() : {}));
     const passCache = createPassCache();
@@ -1430,11 +1430,86 @@ describe("passCache", () => {
     await inspectCompletion(deps);
     expect(nonGitCalls(calls)).toHaveLength(1);
 
-    const future = new Date(Date.now() + 5000);
-    await utimes(join(dir, "a.ts"), future, future);
+    await writeFile(join(dir, "a.ts"), "const x = 2; // changed\n");
 
     const afterEdit = await inspectCompletion(deps);
     expect(afterEdit.ok).toBe(true);
+    expect(nonGitCalls(calls)).toHaveLength(2);
+  });
+
+  it("a touch without content change keeps the cached pass", async () => {
+    const config = cacheableConfig();
+    const { calls, run } = stubRun((cmd) => (cmd[0] === "git" ? NO_GIT() : {}));
+    const passCache = createPassCache();
+    const deps = { run, config, directory: dir, trackerFiles: ["a.ts"], passCache };
+
+    const first = await inspectCompletion(deps);
+    expect(first.ok).toBe(true);
+    expect(nonGitCalls(calls)).toHaveLength(1);
+
+    // Same bytes, new mtime: the old mtime/size key missed the cache.
+    const future = new Date(Date.now() + 5000);
+    await utimes(join(dir, "a.ts"), future, future);
+
+    const afterTouch = await inspectCompletion(deps);
+    expect(afterTouch.ok).toBe(true);
+    expect(nonGitCalls(calls)).toHaveLength(1);
+  });
+
+  it("identical-content review rewrite keeps the cached pass", async () => {
+    await mkdir(join(dir, "src"), { recursive: true });
+    await writeFile(join(dir, "src/a.ts"), "export const a = 1;\n");
+    await mkdir(join(dir, ".dev-framework"), { recursive: true });
+    await writeFile(join(dir, REVIEW_ARTIFACT_REL), REVIEW_BODY);
+    const config = resolve({
+      profile: "standard",
+      commands: { test: "npm test" },
+      gate: { run_typecheck: false },
+    });
+    const { calls, run } = stubRun((cmd) => (cmd[0] === "git" ? NO_GIT() : {}));
+    const passCache = createPassCache();
+    const deps = { run, config, directory: dir, trackerFiles: ["src/a.ts"], passCache };
+
+    const first = await inspectCompletion(deps);
+    expect(first.ok).toBe(true);
+    expect(first.reviewState).toBe("present");
+    expect(nonGitCalls(calls)).toHaveLength(1);
+
+    // Same bytes, new mtime: the old mtime/size key missed the cache.
+    await writeFile(join(dir, REVIEW_ARTIFACT_REL), REVIEW_BODY);
+    const future = new Date(Date.now() + 5000);
+    await utimes(join(dir, REVIEW_ARTIFACT_REL), future, future);
+
+    const second = await inspectCompletion(deps);
+    expect(second.ok).toBe(true);
+    expect(nonGitCalls(calls)).toHaveLength(1);
+  });
+
+  it("review rewrite with new content invalidates the cached pass", async () => {
+    await mkdir(join(dir, "src"), { recursive: true });
+    await writeFile(join(dir, "src/a.ts"), "export const a = 1;\n");
+    await mkdir(join(dir, ".dev-framework"), { recursive: true });
+    await writeFile(join(dir, REVIEW_ARTIFACT_REL), REVIEW_BODY);
+    const config = resolve({
+      profile: "standard",
+      commands: { test: "npm test" },
+      gate: { run_typecheck: false },
+    });
+    const { calls, run } = stubRun((cmd) => (cmd[0] === "git" ? NO_GIT() : {}));
+    const passCache = createPassCache();
+    const deps = { run, config, directory: dir, trackerFiles: ["src/a.ts"], passCache };
+
+    const first = await inspectCompletion(deps);
+    expect(first.ok).toBe(true);
+    expect(nonGitCalls(calls)).toHaveLength(1);
+
+    await writeFile(
+      join(dir, REVIEW_ARTIFACT_REL),
+      `${REVIEW_BODY} Addendum: re-verified after a second read.`,
+    );
+
+    const second = await inspectCompletion(deps);
+    expect(second.ok).toBe(true);
     expect(nonGitCalls(calls)).toHaveLength(2);
   });
 
@@ -1886,6 +1961,99 @@ describe("passCache", () => {
     await writeFile(legacy, `${REVIEW_BODY}\nAdditional fresh review evidence.\n`);
     expect((await inspectCompletion(deps)).ok).toBe(true);
     expect(nonGitCalls(calls)).toHaveLength(2);
+  });
+});
+
+describe("gate-counters (plan 31 §10 observability)", () => {
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "df-counters-"));
+    await writeFile(join(dir, "a.ts"), "const x = 1;\n");
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const counterLines = (entries: LogEntry[]) =>
+    entries.filter((e) => e.level === "info" && e.message === "gate-counters");
+
+  function evalDeps(
+    raw: Config,
+    opts: {
+      resultFor?: (command: string[]) => Partial<CommandResult>;
+      trackerFiles?: string[];
+      sessionID?: string;
+      passCache?: PassCache;
+    } = {},
+  ) {
+    const { run } = stubRun(opts.resultFor ?? ((cmd) => (cmd[0] === "git" ? NO_GIT() : {})));
+    const { entries, log } = stubLog();
+    const tracker = createChangedFileTracker();
+    for (const f of opts.trackerFiles ?? []) tracker.add(f);
+    return {
+      deps: {
+        run,
+        config: resolve(raw),
+        directory: dir,
+        sessionID: opts.sessionID ?? "s1",
+        tracker,
+        blockCounts: createBlockStore(undefined),
+        stuckSnapshots: createStuckSnapshotStore(undefined),
+        log,
+        passCache: opts.passCache,
+      },
+      entries,
+    };
+  }
+
+  it("emits zero-command deferred counters on a review block", async () => {
+    const passCache = createPassCache();
+    const { deps, entries } = evalDeps(
+      { profile: "standard", commands: { typecheck: "true", test: "true" } },
+      { trackerFiles: ["src/a.ts"], passCache },
+    );
+    const verdict = await evaluateCompletion(deps);
+    expect(verdict.decision).toBe("blocked");
+    const lines = counterLines(entries);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.extra).toMatchObject({
+      outcome: "blocked",
+      reason: "review",
+      commandsExecuted: 0,
+      cache: "cleared",
+      review: "missing",
+    });
+  });
+
+  it("emits stored then hit counters across a clean pass and its replay", async () => {
+    const passCache = createPassCache();
+    const raw = {
+      profile: "standard",
+      commands: { typecheck: "true", test: "true" },
+      gate: { require_review: false },
+    } as const;
+    const first = evalDeps(raw, { trackerFiles: ["a.ts"], passCache });
+    expect((await evaluateCompletion(first.deps)).decision).toBe("pass");
+    const stored = counterLines(first.entries);
+    expect(stored).toHaveLength(1);
+    expect(stored[0]?.extra).toMatchObject({
+      outcome: "pass",
+      commandsExecuted: 2,
+      cache: "stored",
+      review: "not-required",
+    });
+
+    const second = evalDeps(raw, { trackerFiles: ["a.ts"], passCache });
+    expect((await evaluateCompletion(second.deps)).decision).toBe("pass");
+    const hit = counterLines(second.entries);
+    expect(hit).toHaveLength(1);
+    expect(hit[0]?.extra).toMatchObject({
+      outcome: "pass",
+      commandsExecuted: 0,
+      cache: "hit",
+    });
   });
 });
 

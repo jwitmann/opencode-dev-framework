@@ -1,9 +1,11 @@
 # Plan 31 — Session efficiency: verification and review churn
 
-**Status: analysis revised 2026-12-01; Proposals A and B since implemented
-(Proposal A: block-feedback prefill; Proposal B: review-first deferral).
-Proposals only otherwise; no other mechanism in §§5–8 is authorized or
-underway.** The already-landed wording changes are recorded in §2.
+**Status: analysis revised 2026-12-01; implementation complete 2026-12-01.
+Landed: Proposal A (block-feedback prefill), Proposal B (review-first
+deferral), §10 gate-counters observability, §8 content-hash hardening.
+Proposal C measured and declined (§7). Scoped verification stays deferred;
+addendum-reviews stay rejected (§9).** The already-landed wording changes are
+recorded in §2.
 The first draft proposed a tree-hash gate cache without accounting for the pass
 cache that already exists. This revision corrects that record, adds a DSH/OpenCode
 session survey, and separates direct agent reruns from automatic completion-gate
@@ -292,6 +294,21 @@ eligibility is explicit (for example, declared readable inputs with framework
 artifacts excluded); if that design is not worthwhile, retain B and the existing
 full-fingerprint cache instead.
 
+Measurement 2026-12-01 (post-B): a `/tmp/opencode/plan31_c_scan.py` pass over
+the §3 sessions finds 206 review rewrites with no intervening source edit
+across all 7 sessions (the loose upper bound on C-savable triggers: each one
+invalidates the pass-cache key, since the key fingerprints review mtime/size).
+Realized savings are strictly smaller: a trigger only costs commands when the
+prior state was a cached PASS (red trees rerun legitimately) and an automatic
+evaluation fires before the next source edit — both unobservable in
+transcripts, per the §3 evidence limits. Against this, the same scan finds
+1129 direct verify reruns on unchanged source, which no cache can touch (direct
+calls bypass it; agent-behavior territory per diagnosis item 1). Live post-B
+evidence is one evaluation (this session): deferred, zero commands. Verdict:
+the residual does not justify C's cost (proof-cache redesign plus the still
+missing eligibility design). Retain B and the existing full-fingerprint cache;
+revisit C only if review-rewrite-after-PASS patterns grow.
+
 Content identity still would not prove hermetic result equivalence. Dependencies,
 environment, out-of-tree state, time, and flakiness remain explicit limits; none may
 be described as "stale PASS by construction impossible."
@@ -327,14 +344,15 @@ remain iteration aids; the conclusive completion policy must be explicit.
 
 ### Content-hash hardening
 
-Treat this as independent cache-correctness hardening, not the first efficiency
-slice. A useful design would preserve Git's unchanged-HEAD identity, hash changed
-and non-ignored untracked content, and retain the existing race revalidation.
-Hashing the whole worktree on every idle may cost more than it saves.
-
-This can close the known `mtime/size` rewrite window. It cannot cover ignored
-dependencies or external state without additional input declarations, and it does
-not reduce direct shell reruns.
+Implemented 2026-12-01 (`fingerprintPath` in `src/core/harness.ts`): the
+pass-cache key hashes file contents (SHA-256) instead of mtime/size, so
+touches and same-tick identical rewrites hit while byte changes miss.
+Unchanged-HEAD files never enter the key (only tracker/Git-changed files are
+listed — no worktree walk), directories keep mtime/size so a shadowing
+directory never silently disables caching, and the existing race
+revalidation is unchanged. This was a cache-correctness change, not an
+efficiency slice: it does not cover ignored dependencies or external state,
+and it does not reduce direct shell reruns.
 
 ## 9. Rejected — addendum / "covers up to `<sha>`" reviews
 
@@ -350,7 +368,9 @@ recover much of the legitimate cost without a new bypass surface.
 The next measurement sample must contain comparable top-level sessions that start
 after the wording commits, with at least one session on each harness. Counts should
 be normalized per completed task or edit batch, not compared only as raw session
-totals.
+totals. Post-B sample: sessions starting after 2026-12-01 (B commit `d8e5a07`);
+reminder automation `aut_2305320f3001ARGUOwKpglo8UX` fires 2026-12-08.
+`gate-counters` log lines make items 3–4 directly observable in that sample.
 
 Measure separately:
 
@@ -366,9 +386,14 @@ Measure separately:
 Transcript counts alone cannot establish identical-tree redundancy. A future
 implementation of B or C should emit structured, content-free counters so command
 runs and cache decisions are observable instead of inferred from absent messages.
+Implemented 2026-12-01: `evaluateCompletion` logs one `gate-counters` info line
+per evaluated verdict (`outcome`, `reason`, `commandsExecuted`, `cache`,
+`review` — categories and counts only), driven by the new `CacheDecision`
+(`hit`/`stored`/`cleared`/`miss`/`unused`) on every inspection. Skipped and
+disabled evaluations stay silent.
 
 **Recommended order if implementation is later authorized:** A (feedback prefill),
 then B (review-first blocking idles), then measure. C is conditional on residual
-unchanged-input command runs after B. Scoped verification stays deferred;
-content-hash hardening is an independent correctness decision. No implementation
-is part of this planning-stage change.
+unchanged-input command runs after B (measured 2026-12-01: declined, §7).
+Scoped verification stays deferred; content-hash hardening landed as the
+independent correctness slice (§8).

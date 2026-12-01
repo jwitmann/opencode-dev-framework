@@ -17,6 +17,8 @@
  *   synthetic continuation) and the `session.idle` event net (re-prompt).
  */
 
+import { createHash } from "node:crypto";
+import type { Stats } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, normalize, relative } from "node:path";
 import type { BlockStore, StuckSnapshotStore } from "./block-store.js";
@@ -553,13 +555,13 @@ export interface InspectionDeps {
   lintLimiter?: LintLimiter;
   /**
    * Pass cache owned by the session state. When set and the working tree
-   * still matches the last clean pass (same files, same mtimes/sizes,
-   * same gate-relevant config, review artifact untouched — modulo the
-   * mtime/size same-tick rewrite window), inspection returns the cached
-   * pass without spawning any gate command. Any content change, config
-   * change, or review removal misses the cache and re-runs. Only
-   * genuinely clean passes are stored — advisory problems and failures
-   * never are, so loud reporting is preserved.
+   * still matches the last clean pass (same files, same content hashes,
+   * same gate-relevant config, review artifact untouched — content
+   * identity, so touches and same-tick rewrites with identical bytes hit),
+   * inspection returns the cached pass without spawning any gate command.
+   * Any content change, config change, or review removal misses the cache
+   * and re-runs. Only genuinely clean passes are stored — advisory
+   * problems and failures never are, so loud reporting is preserved.
    */
   passCache?: PassCache;
   /**
@@ -596,11 +598,57 @@ export function createPassCache(): PassCache {
 }
 
 /**
+ * Plan 31 §10 observability: what the pass cache decided during one
+ * inspection. Content-free by construction — categories only, never file
+ * names, contents, or summaries — so the counters are safe to log and
+ * grep. `unused` means no cache was wired (e.g. manual `/df-verify`);
+ * `miss` means the cache was consulted but neither hit nor stored nor
+ * cleared (e.g. a vacuous pass, or an unreadable input that forced a
+ * live run without touching the key).
+ */
+export type CacheDecision = "hit" | "stored" | "cleared" | "miss" | "unused";
+
+/**
+ * Content fingerprint of one path for cache comparison (plan 31 §8
+ * content-hash hardening). Files hash by content: a touch or same-tick
+ * rewrite with identical bytes hits the cache, and only byte changes miss
+ * it. Directories keep mtime/size (they have no content to hash, and entry
+ * changes still bump mtime) so a shadowing directory never silently
+ * disables caching. Deletions fingerprint the deletion itself. Any other
+ * unreadable state returns null — an unreadable input can never prove the
+ * tree unchanged, so null forces a re-run (the safe direction).
+ */
+async function fingerprintPath(directory: string, rel: string): Promise<string | null> {
+  const full = join(directory, rel);
+  let fileStat: Stats;
+  try {
+    fileStat = await stat(full);
+  } catch (error) {
+    if ((error as { code?: unknown })?.code === "ENOENT") {
+      return `${rel}:deleted`;
+    }
+    return null;
+  }
+  if (fileStat.isDirectory()) {
+    return `${rel}:dir:${fileStat.mtimeMs}:${fileStat.size}`;
+  }
+  let content: Buffer;
+  try {
+    content = await readFile(full);
+  } catch {
+    return null;
+  }
+  return `${rel}:sha256:${createHash("sha256").update(content).digest("hex")}`;
+}
+
+/**
  * Fingerprint the current tree state for cache comparison. Returns null
  * when any input is unreadable — an unreadable file can never prove the
  * tree unchanged, so null forces a re-run (the safe direction). Covers
  * every live input to `runGate` (commands, gate options, `exclude`) plus
- * the review artifact, so any behavior-changing config edit misses.
+ * the review artifact, so any behavior-changing config edit misses. Files
+ * hash by content (see `fingerprintPath`); unchanged-HEAD files never
+ * enter the key at all, since only tracker/Git-changed files are listed.
  */
 async function passCacheKey(
   config: ResolvedConfig,
@@ -618,20 +666,9 @@ async function passCacheKey(
   });
   const parts: string[] = [];
   for (const file of [...changedFiles].sort()) {
-    try {
-      const s = await stat(join(directory, file));
-      parts.push(`${file}:${s.mtimeMs}:${s.size}`);
-    } catch (error) {
-      // A deleted file is known state (gone), not unknown state: finger-
-      // print the deletion itself so a clean pass stays cacheable, and so
-      // a deletion vs. an empty list never share a key. Any other stat
-      // failure still bails — the tree may be unreadable.
-      if ((error as { code?: unknown })?.code === "ENOENT") {
-        parts.push(`${file}:deleted`);
-        continue;
-      }
-      return null;
-    }
+    const fingerprinted = await fingerprintPath(directory, file);
+    if (fingerprinted === null) return null;
+    parts.push(fingerprinted);
   }
   let review = "not-required";
   if (reviewRequired) {
@@ -652,10 +689,12 @@ async function passCacheKey(
 }
 
 /**
- * Fingerprint artifact candidate locations, including absence. Content
- * selection is first-readable; tracking only the first stat-able path
- * could fingerprint a directory while a legacy artifact supplied content,
- * and tracking only the selected path would miss creation of a new-path
+ * Fingerprint artifact candidate locations, including absence. Files hash
+ * by content (see `fingerprintPath`); directories keep mtime/size so a
+ * shadowing directory never silently disables caching. Content selection
+ * is first-readable; tracking only the first stat-able path could
+ * fingerprint a directory while a legacy artifact supplied content, and
+ * tracking only the selected path would miss creation of a new-path
  * artifact that takes precedence on the next evaluation.
  */
 async function fingerprintArtifactRels(
@@ -664,17 +703,12 @@ async function fingerprintArtifactRels(
 ): Promise<string | null> {
   const candidates: string[] = [];
   for (const rel of rels) {
-    try {
-      const s = await stat(join(directory, rel));
-      candidates.push(`${rel}:${s.mtimeMs}:${s.size}`);
-    } catch (error) {
-      if ((error as { code?: unknown })?.code === "ENOENT") {
-        candidates.push(`${rel}:missing`);
-        continue;
-      }
+    const fingerprinted = await fingerprintPath(directory, rel);
+    if (fingerprinted === null) {
       // An unknown artifact state cannot support a cached proof.
       return null;
     }
+    candidates.push(fingerprinted);
   }
   return candidates.join("\n");
 }
@@ -774,6 +808,7 @@ async function tryReviewFirstDeferral(args: {
     skipped: false,
     ok: false,
     summary,
+    cache: args.passCache !== undefined ? "cleared" : "unused",
   };
 }
 
@@ -805,6 +840,8 @@ export interface CompletionInspection {
   ok: boolean;
   /** Human- and transcript-readable summary (gate detail or review notice). */
   summary: string;
+  /** What the pass cache decided this inspection (plan 31 §10 counters). */
+  cache: CacheDecision;
 }
 
 /** Lead section for a weakened-contract summary; the live gate detail follows. */
@@ -844,6 +881,7 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
     weakenings: [],
     ok: true,
     summary: "completion gate disabled (profile off or no gate section)",
+    cache: "unused",
   };
   if (config.profile === "off" || !config.gate) {
     return disabled;
@@ -1001,6 +1039,7 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
           weakenings,
           ok: true,
           summary: cachedSummary,
+          cache: "hit",
         };
       }
       if (deps.passCache !== undefined) {
@@ -1018,6 +1057,7 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
         weakenings,
         ok: false,
         summary: staleSummary,
+        cache: "cleared",
       };
     }
   }
@@ -1088,6 +1128,15 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
       deps.passCache.summary = null;
     }
   }
+  // Mirror the branches above so the §10 counters report the decision.
+  const cache: CacheDecision =
+    deps.passCache === undefined
+      ? "unused"
+      : ok && effectiveReport.ran && fingerprint !== null
+        ? "stored"
+        : !stable || gateFailed || reviewMissing || preflightOpen || weakened
+          ? "cleared"
+          : "miss";
   return {
     changedFiles: currentFiles,
     report: effectiveReport,
@@ -1099,6 +1148,7 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
     skipped: false,
     ok,
     summary,
+    cache,
   };
 }
 
@@ -1138,10 +1188,44 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
   const preflightOpen = inspection.preflightOpen;
   const weakened = inspection.weakenings.length > 0;
 
+  // A weakened contract outranks the live gate outcome: the evidence was
+  // gathered against moved goalposts, so the verdict names that first.
+  const reason: "gate" | "review" | "preflight" | "weakened" = weakened
+    ? "weakened"
+    : gateFailed
+      ? "gate"
+      : preflightOpen
+        ? "preflight"
+        : "review";
+
+  // Plan 31 §10 observability: one content-free counter line per evaluated
+  // verdict. Skipped/disabled inspections return before this point and emit
+  // nothing — they ran no commands and consulted no cache. Grep the user
+  // log for `gate-counters` to measure command runs and cache decisions
+  // instead of inferring them from absent block messages. Categories and
+  // counts only: never file names, contents, or summaries.
+  const emitCounters = (
+    decision: "pass" | "blocked" | "standdown",
+    counterReason: string,
+  ): Promise<void> =>
+    deps.log("info", "gate-counters", {
+      outcome: decision,
+      reason: counterReason,
+      commandsExecuted: report.steps.filter((step) => step.result !== undefined).length,
+      cache: inspection.cache,
+      review: inspection.reviewRequired ? inspection.reviewState : "not-required",
+    });
+
   if (!gateFailed && !reviewMissing && !preflightOpen && !weakened) {
     tracker.clearChangedFiles();
     await blockCounts.clear(sessionID);
     await stuckSnapshots.clear(sessionID);
+    // Skipped evaluations stay silent: they ran no commands and consulted
+    // no cache, so there is nothing to count (and the skip path asserts
+    // zero log entries).
+    if (!inspection.skipped) {
+      await emitCounters("pass", "none");
+    }
     return {
       decision: "pass",
       changedFiles,
@@ -1154,24 +1238,18 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
   // Advisory: report loudly, never block. A weakened contract in advisory
   // lands here too — visible in the log and the pass note, never a block.
   if (!config.gate.block_on_failure) {
-    const summary = inspection.summary;
-    await deps.log("error", `completion gate (advisory — not blocking) saw problems:\n${summary}`);
+    const advisorySummary = inspection.summary;
+    await deps.log(
+      "error",
+      `completion gate (advisory — not blocking) saw problems:\n${advisorySummary}`,
+    );
+    await emitCounters("pass", reason);
     return {
       decision: "pass",
       changedFiles,
-      note: `completion gate (advisory — not blocking) saw problems:\n${summary}`,
+      note: `completion gate (advisory — not blocking) saw problems:\n${advisorySummary}`,
     };
   }
-
-  // A weakened contract outranks the live gate outcome: the evidence was
-  // gathered against moved goalposts, so the verdict names that first.
-  const reason: "gate" | "review" | "preflight" | "weakened" = weakened
-    ? "weakened"
-    : gateFailed
-      ? "gate"
-      : preflightOpen
-        ? "preflight"
-        : "review";
   // Proposal A (plan 31): review-reason blocks carry the prefilled skeleton.
   // Blocking-verdict boundary only — the advisory pass-through above and the
   // manual `verifyGate` path (raw `inspectCompletion`) never see this text.
@@ -1215,6 +1293,7 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
       `trapping you. The requirement is STILL unmet:\n\n${summary}\n\n` +
       `Do not claim the work is complete. Tell the user plainly what remains unmet and why.`;
     await deps.log("error", stuckSummary, { reason, sessionID });
+    await emitCounters("standdown", reason);
     return { decision: "standdown", reason, summary: stuckSummary, changedFiles };
   }
   await stuckSnapshots.record(sessionID, { signature, files, repeats });
@@ -1230,10 +1309,12 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
       `down to avoid trapping you. The requirement is STILL unmet:\n\n${summary}\n\n` +
       `Do not claim the work is complete. Tell the user plainly what remains unmet and why.`;
     await deps.log("error", standdownSummary, { reason, sessionID });
+    await emitCounters("standdown", reason);
     return { decision: "standdown", reason, summary: standdownSummary, changedFiles };
   }
 
   await deps.log("error", summary, { reason, sessionID, blockCount, maxBlocks });
+  await emitCounters("blocked", reason);
   return {
     decision: "blocked",
     reason,
