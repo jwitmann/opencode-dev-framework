@@ -145,23 +145,33 @@ Contract:
 
 - return the skeleton at the blocking-verdict boundary, not at
   `.dev-framework/review.md` or its legacy path;
-- include deleted files and exclude review, pre-flight, runtime-status, and other
-  framework bookkeeping from the prefilled scope;
+- prefill Scope with exactly the normalized `coverableChangedFiles` list: deleted
+  files stay in scope, and the pre-flight artifact stays in scope when present
+  (still coverable under the current freshness check). Only the review artifact
+  rels and runtime-status rels are excluded, matching `coverableChangedFiles`;
+  do not invent a narrower prefill list or the copied Scope will itself grade
+  `stale`;
 - label the paths as candidates: the coverable Git/session set is not always
   identical to the current task's scope;
 - the agent must confirm scope and supply findings, battery state, resolutions,
   and observed verification;
-- an unfinished copied skeleton remains invalid under the existing template and
-  substance checks, even when a long prefilled file list crosses ordinary length
-  thresholds.
+- the prefilled skeleton must carry a template tripwire the agent has to replace
+  (for example unchecked `[ ]` boxes with no `[x]`, or a scaffolding-shaped
+  placeholder token). A verbatim copy must still grade `template` under
+  `assessReviewContent` even when the prefilled file list crosses the substance
+  length floors — length alone must never satisfy review;
+- keep instructional prose in the skeleton free of accidental tripwires the agent
+  is told to retain (for example guidance text containing `TODO`), so a completed
+  review is not misgraded `template`.
 
 This removes blank-page friction without making the gate write, approve, or freshen
 its own review evidence.
 
 Future test contract: every review-block state gets the skeleton with its specific
-diagnostics intact; Scope names exactly the coverable candidates; no artifact is
-created or touched; advisory/manual output is unchanged; copied scaffolding never
-satisfies review.
+diagnostics intact; Scope names exactly the `coverableChangedFiles` candidates,
+pre-flight included when present; no artifact is created or touched;
+advisory/manual output is unchanged; a verbatim copy of the prefill grades
+`template` (never `present`), even with a long prefilled file list.
 
 ## 6. Proposal B — review-first evaluation for blocking idles (recommended first mechanism)
 
