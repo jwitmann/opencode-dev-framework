@@ -26,11 +26,21 @@ All 8 settlement tests failed at once:
  FAIL  tests/pi-adapter.test.ts > pi adapter slice 4: settlement gate > counts blocks per session independently
 ```
 
-First failure detail:
+First failure detail — the gate returned nothing where a settlement
+continuation was expected:
 
 ```text
  FAIL  tests/pi-adapter.test.ts > pi adapter slice 4: settlement gate > requests one continuation on a missing review
 AssertionError: expected undefined to deeply equal { entries: [ { …(4) } ], …(1) }
+
+- Expected:
+{
+  "continue": true,
+  "entries": [
+    {
+      "content": StringContaining "peer-review",
+      "customType": "odf-completion-gate",
+      "display": false,
 ```
 
 Two causes, both in the tests, not the gate: the gate had no tracked
@@ -51,7 +61,12 @@ changed-file fallback probe always spawns. The fix:
 +    trackFile("a.ts", dir);
 ```
 
-Then the suite passed:
+Then the suite passed — via an intermediate 2-failed step in the same
+session:
+
+```text
+Tests  2 failed | 58 passed (60)
+```
 
 ```text
 Tests  60 passed (60)
