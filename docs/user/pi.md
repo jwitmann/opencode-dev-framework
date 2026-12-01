@@ -130,11 +130,14 @@ shared [troubleshooting guide](troubleshooting.md).
 
 ### Gates silent
 
-Check stderr for `[odf]` lines — a config load failure disables
-everything by design (one loud error, no enforcement). Run with a valid
-`.dev-framework.yml` in the directory Pi starts in (`ctx.cwd`). A broken
-edit to the YAML (e.g. bad indentation) has the same effect: fix the
-file and start a new Pi process.
+A config load failure disables everything by design (one loud error, no
+enforcement). Where that error lands depends on the mode: in print/RPC
+mode check stderr for `[odf]` lines; in the interactive TUI the adapter
+never writes to the terminal (raw output would corrupt the input area),
+so the failure surfaces as a host notification instead. Either way, run
+with a valid `.dev-framework.yml` in the directory Pi starts in
+(`ctx.cwd`). A broken edit to the YAML (e.g. bad indentation) has the
+same effect: fix the file and start a new Pi process.
 
 ### Turn ends despite a failing gate
 
