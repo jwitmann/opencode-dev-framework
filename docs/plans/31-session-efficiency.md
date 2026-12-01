@@ -134,7 +134,7 @@ failed.
 
 **Scope:** feedback only; no gate-owned review file.
 
-When missing, thin, template, or stale review blocks, include the established
+When missing, empty, thin, template, or stale review blocks, include the established
 review skeleton in the continuation message with Scope prefilled from the
 normalized `coverableChangedFiles` list. Preserve each state's existing
 uncovered-file and `predatesChanges` diagnostics. The current messages already
@@ -169,7 +169,7 @@ its own review evidence.
 
 Future test contract: every review-block state gets the skeleton with its specific
 diagnostics intact; Scope names exactly the `coverableChangedFiles` candidates,
-pre-flight included when present; no artifact is created or touched;
+pre-flight included when present; no review artifact is created or touched;
 advisory/manual output is unchanged; a verbatim copy of the prefill grades
 `template` (never `present`), even with a long prefilled file list.
 
@@ -187,13 +187,15 @@ and is covered by that eventual run.
 
 Contract and trade-off:
 
-- enable deferral through an explicit inspection option supplied only by automatic
-  blocking idle evaluation. A global reorder inside `inspectCompletion` would
+- enable deferral through an explicit inspection option supplied by
+  `evaluateCompletion` only when `config.gate.block_on_failure` is true for an
+  automatic idle evaluation. A global reorder inside `inspectCompletion` would
   silently change advisory and manual behavior and is not acceptable;
 - the exact shortcut condition is `reviewMissing && !weakened && !preflightOpen`
-  under a blocking idle policy. If pre-flight is open, commands still run because
-  current precedence is weakening → gate failure → pre-flight → review. Only the
-  review-versus-command ordering changes;
+  under a blocking idle policy. Compute weakening first, then pre-flight, then
+  review; only the review-versus-command ordering changes. If pre-flight is open,
+  commands still run because current precedence is weakening → gate failure →
+  pre-flight → review;
 - advisory evaluations and every explicit manual verification caller still run and
   report the configured commands, even when review is also unmet;
 - when both review and commands would fail, review is reported first; after review
@@ -206,10 +208,11 @@ Contract and trade-off:
   verdict or advance no-progress detection from stale evidence. When commands do
   run, re-read review and stability afterward because arbitrary commands can modify
   either;
-- an early return must not bypass existing cache invalidation. A review rewrite or
-  deletion after an earlier clean PASS cannot replay the old summary or synthesize
-  `reviewState: "present"`; a later command run is required unless the existing
-  full fingerprint legitimately hits;
+- an early return must not bypass existing cache invalidation: clear any existing
+  pass-cache entry on this non-`ok` path, exactly as the full failure path does.
+  A review rewrite or deletion after an earlier clean PASS cannot replay the old
+  summary or synthesize `reviewState: "present"`; a later command run is required
+  unless the existing full fingerprint legitimately hits;
 - block counts and no-progress/max-block stand-down remain unchanged. This means
   repeated invalid reviews can stand down with zero repository command executions:
   the message must say command status is deferred/unknown, never imply a PASS.
@@ -218,9 +221,9 @@ Contract and trade-off:
 
 Future test contract:
 
-1. Standard/strict idle with missing, thin, template, stale, and uncovered review
-   produces the appropriate review block, `ran: false`, the deferral reason, and no
-   gate subprocess.
+1. Standard/strict idle with missing, empty, thin, template, stale, and uncovered
+   review produces the appropriate review block, `ran: false`, the deferral reason,
+   and no gate subprocess.
 2. A valid review then permits the full commands to run; PASS and command-FAIL both
    retain their current verdict behavior.
 3. When review and commands both fail, review appears first with no commands; after
@@ -228,7 +231,8 @@ Future test contract:
 4. Pre-flight-plus-review and weakening-plus-review cases, including an actual
    command failure, preserve the complete existing precedence.
 5. Advisory and every explicit verification caller still execute commands when
-   review is unmet.
+   review is unmet. Disabled and no-changed-files skipped inspections retain their
+   existing early returns and never acquire deferral behavior.
 6. Source/review/pre-flight mutation during cheap assessment, and review mutation
    during the subsequent command run, cannot settle or cache a stale verdict.
 7. An earlier cached PASS followed by review deletion/rewrite cannot replay its old
@@ -249,7 +253,8 @@ extend the **existing** cache rather than adding another one. This is a redesign
 `PassCache` as a command-proof cache, not retention of today's overall-verdict fast
 path:
 
-- store the successful `GateReport` plus provenance, never a cached overall summary,
+- store successful eligible command evidence that actually ran (`ran && ok` for the
+  cached portion) plus bounded provenance, never a cached overall summary,
   `reviewState`, pre-flight state, or final `ok` verdict;
 - rebuild review substance/freshness, pre-flight presence, weakening, precedence,
   and the final summary live on every inspection. Explicit `/df-verify` remains
@@ -258,10 +263,12 @@ path:
   and the exact expanded command/file inputs, including `{files}` substitution and
   changed-file lint coverage. Until content hashing lands, "observed" means the
   current file-set and `mtime/size` evidence, not every theoretically possible edit;
-- exclude framework-owned review, pre-flight, and runtime bookkeeping from both
-  command arguments/lint coverage and the command key. If a configuration makes
-  those paths command inputs, disable cross-review reuse for that evaluation rather
-  than replaying evidence produced for different arguments;
+- never remove framework-owned review, pre-flight, or runtime bookkeeping from
+  actual command arguments or lint coverage merely to make cache keys match. Cache
+  only eligible steps whose declared readable inputs exclude those artifacts;
+  artifact-consuming steps stay live. If an expanded argument set differs, that
+  step misses rather than replaying evidence produced for different arguments.
+  Per-step proofs can reuse independent eligible work while other steps run live;
 - command failure, unreadable inputs, or an unstable tree stores no proof and
   conservatively evicts prior proof. A review failure keeps a stable command PASS
   but still blocks the overall verdict;
@@ -275,7 +282,12 @@ path:
 Unlike B, C intentionally reuses an earlier execution after a review rewrite. It
 therefore needs this stronger input contract. Arbitrary acceptance commands and
 custom project commands must not silently be assumed independent of artifacts or
-external inputs; keep them live or fingerprint every input they can read.
+external inputs; keep them live or fingerprint every input they can read. Expanded
+arguments alone do not prove what a process reads: `{files}` substitution is not an
+input declaration. C is therefore not implementation-ready until command
+eligibility is explicit (for example, declared readable inputs with framework
+artifacts excluded); if that design is not worthwhile, retain B and the existing
+full-fingerprint cache instead.
 
 Content identity still would not prove hermetic result equivalence. Dependencies,
 environment, out-of-tree state, time, and flakiness remain explicit limits; none may
@@ -286,9 +298,11 @@ Future test contract:
 1. Missing/stale/template review → rewrite → PASS reuses one eligible command run;
    review removal after PASS blocks live without rerunning those commands.
 2. The same sequence with `test_changed`, acceptance `{files}`, and `lint_changed`
-   proves bookkeeping cannot make reused evidence describe different arguments.
+   proves actual argv/lint coverage never drop bookkeeping: changed inputs miss,
+   while only independently eligible steps may reuse declared-input proof.
 3. Observed source add/delete/edit and command-relevant config changes re-run;
-   excluded review/pre-flight/runtime-only changes do not.
+   review/pre-flight/runtime-only changes do not invalidate eligible steps that
+   declare those artifacts unreadable, while artifact-consuming steps stay live.
 4. Command failures and mid-run/cache-hit instability never store or replay proof;
    live review failures do not clear stable command proof.
 5. Cache hits return actual live review/pre-flight states, preserve precedence, and
