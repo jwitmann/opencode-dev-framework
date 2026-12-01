@@ -221,9 +221,10 @@ Contract and trade-off:
 
 Future test contract:
 
-1. Standard/strict idle with missing, empty, thin, template, stale, and uncovered
-   review produces the appropriate review block, `ran: false`, the deferral reason,
-   and no gate subprocess.
+1. Standard/strict idle with missing, empty, thin, template, and stale review
+   (including the uncovered-files and predates-changes sub-cases) produces the
+   appropriate review block, `ran: false`, the deferral reason, and no gate
+   subprocess.
 2. A valid review then permits the full commands to run; PASS and command-FAIL both
    retain their current verdict behavior.
 3. When review and commands both fail, review appears first with no commands; after
