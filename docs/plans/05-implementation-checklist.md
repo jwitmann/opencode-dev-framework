@@ -1172,6 +1172,6 @@ claimed or implemented yet.
   DSH/Pi cancellation with explicit cancelled semantics.
 - [x] 47.7 Slice 6: selective logging/small cleanups; cross-session coalescing
   and lifecycle work only after their measurement/capability gates.
-- [ ] 47.8 Final per-slice peer review, fresh review artifacts, full validation,
+- [x] 47.8 Final per-slice peer review, fresh review artifacts, full validation,
   before/after measurements, and accurate plan/status updates. Local commits
   only; no push or release without the user.

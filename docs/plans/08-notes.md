@@ -2179,6 +2179,48 @@ with a newer request generation, briefly regressing a parent's `"idle"`
 self-healing, and confined to the all-three-degraded corner; recorded so
 a future "stale armed during red gate" report is not a mystery.
 
+## Plan 33 final measurements and conditional dispositions (2026-12-02)
+
+Before/after from a scratch bench (deleted after the run; fixture and
+environment stated, not CI assertions). Environment: Linux checkout,
+Node v24.22.3, warm runs. Before tree: pre-plan commit `c0f1782`.
+After tree: Slice 6 tip.
+
+| Optimization | Before | After | Reading |
+|---|---|---|---|
+| Ghost-filter stats, 50 missing files, no `{files}` template | 50 stats | 0 stats | Deterministic counter; the whole win |
+| Ghost-filter stats, 50 missing files, `{files}` template | 50 stats | 50 stats | One memoized pass; laziness preserves the count |
+| `substituteFiles` no-token, 100k calls | 186 ms | 82 ms | ~2.2x; sub-microsecond absolute — simplification, not latency |
+| JSONL scan, 20 iters x 20k lines, tail verdict | 527 ms | 20.5 ms | ~26x; verdict byte-identical |
+| Roster render, 1000 renders, same object | 1.33 ms | 0.14 ms | ~10x; ~1 us absolute — negligible either way |
+| Reviewer prompt, 3-kind dispatch fixture | full message x 3 | brief x 3 (47% fewer chars) | New-tree characterization; old prompt embedded the full gate message per kind |
+
+Conditional/measure-first dispositions (go/no-go):
+
+- WP-17 cross-session coalescing: NO-GO — overlap frequency never measured;
+  the stop condition holds, per-session mechanism retained.
+- WP-18 lifecycle cleanup: DEFERRED — no verified host session-end/deleted
+  events and no demonstrated many-session cost.
+- Review-coverage regex/scan CPU: NO-GO — never profiled; optimization would
+  risk escaped-path matching for unknown gain.
+- DSH subprocess output materialization: NO-GO — no per-consumer diagnostics
+  contract; truncating gate failures to save memory is not justified.
+- Absent Pi goal-provider probing: LEAVE UNCHANGED per plan (supports
+  late-loading providers; only short negative backoff if ever measured).
+- WP-15 shell-redirect reuse / repeated shell parsing / parser allocations:
+  NOT LANDED — low-priority rows; guard cost measured at ~0.002–0.006 ms,
+  so this is simplification debt, not a hot path.
+- WP-16 null-constitution caching: NOT LANDED — caching null needs
+  file-input invalidation semantics the plan leaves open; repeated probes
+  stand.
+- WP-16 OpenCode child-ancestry lookup sharing: NOT LANDED — no measurement
+  of concurrent first-lookup cost.
+- WP-14 killed-path scratch dirs: documented choice — a kill proves neither
+  death nor winner (watchdog may outrun a live child; host may ignore
+  abort), so settled-failure cleanup skips the killed path by design.
+- WP-05 direct-command docs: verified — `docs/user/configuration.md`
+  carries the portability limits (entrypoint/POSIX/layout/verify-your-path).
+
 ## References
 
 - OpenCode plugin docs: <https://opencode.ai/docs/plugins>
