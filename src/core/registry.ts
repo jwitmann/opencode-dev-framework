@@ -124,7 +124,7 @@ const childSessionCache = new Map<string, ChildSessionResolution>();
  * Entries are promise-identity removed on settle, so a failed walk never
  * poisons later calls (retry). The walk generation below decides commits.
  */
-const childSessionInflight = new Map<string, Promise<ChildSessionResolution>>();
+const childSessionInFlight = new Map<string, Promise<ChildSessionResolution>>();
 
 /**
  * Walk generation per session, bumped by eviction. A walk commits its
@@ -164,19 +164,21 @@ export async function resolveChildSession(
   sessionID: string,
   getSession?: (id: string) => Promise<SessionParentInfo | null | undefined>,
 ): Promise<ChildSessionResolution> {
-  if (sessionID === "") return { isChild: false, depth: null };
+  if (sessionID === "") {
+    return { isChild: false, depth: null };
+  }
   const cached = childSessionCache.get(sessionID);
   if (cached !== undefined) return cached;
-  const inflight = childSessionInflight.get(sessionID);
+  const inflight = childSessionInFlight.get(sessionID);
   if (inflight !== undefined) return inflight;
   const gen = childSessionWalkGen.get(sessionID) ?? 0;
   const walk = walkChildSession(sessionID, getSession, gen).finally(() => {
     // Identity-guarded: a post-eviction newer walk must survive us.
-    if (childSessionInflight.get(sessionID) === walk) {
-      childSessionInflight.delete(sessionID);
+    if (childSessionInFlight.get(sessionID) === walk) {
+      childSessionInFlight.delete(sessionID);
     }
   });
-  childSessionInflight.set(sessionID, walk);
+  childSessionInFlight.set(sessionID, walk);
   return walk;
 }
 
@@ -281,7 +283,7 @@ export function clearSessionDirectory(sessionID: string): void {
   // Evict the in-flight walk and bump its generation: a deletion mid-walk
   // must neither be joined by post-eviction callers (they start fresh)
   // nor committed by the orphaned walk when it settles.
-  childSessionInflight.delete(sessionID);
+  childSessionInFlight.delete(sessionID);
   childSessionWalkGen.set(sessionID, (childSessionWalkGen.get(sessionID) ?? 0) + 1);
 }
 
@@ -300,7 +302,7 @@ export function resetRegistry(): void {
   sessionToDirectory.clear();
   sessionStartSeen.clear();
   childSessionCache.clear();
-  childSessionInflight.clear();
+  childSessionInFlight.clear();
   childSessionWalkGen.clear();
   hookRegistry.clear();
   activeDirectory = null;
