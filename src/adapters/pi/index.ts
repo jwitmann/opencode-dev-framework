@@ -1049,7 +1049,11 @@ export default function (pi: PiApi): void {
     // Runtime snapshot for status surfaces (fire-and-forget, never
     // throws): "armed" until a gate evaluation reports otherwise. Only
     // for live mounts — a failed config load stays snapshot-silent.
-    if (hook !== null) {
+    // Reviewer children never stamp (plan 33 WP-09.4): a child mount in
+    // another process stamping "armed" would replace the parent's newer
+    // in-flight snapshot. Unknown identity keeps the current behavior —
+    // only definitive identification suppresses.
+    if (hook !== null && !(await resolvePiChild(ctx))) {
       stampRuntimeStatus(directory, "settlement", "armed");
     }
     // Registration is event-driven, not load-time: the API listing

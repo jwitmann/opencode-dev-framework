@@ -1766,6 +1766,39 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     expect(second?.kind).toBe("enter");
   });
 
+  it("config-triggered reinjection does not repeat the startup drift mention (plan 33 WP-09.4)", async () => {
+    writeConfig(directory, "profile: standard\n");
+    const { installTemplates } = await import("../src/core/installer.js");
+    const installed = await installTemplates(directory, { skipExisting: true });
+    const first = installed.created[0] as string;
+    writeFileSync(join(directory, first), "customized", "utf8");
+    const { ctx, captured } = stubContext();
+    apply(ctx);
+    const agent = { session: { header: { id: "ses-drift" } } };
+    const next = async () => ({ kind: "enter", messages: [userMessage] });
+    const startup = (await captured.preStep?.({ agent, messages: [userMessage], turn: 1 }, next)) as {
+      kind: string;
+      messages: Array<{ content: Array<{ text: string }> }>;
+    };
+    expect(startup?.kind).toBe("enter");
+    expect(JSON.stringify(startup.messages)).toContain("have drifted");
+    // Outlast the 1s reload throttle, then touch the config: the next
+    // pre-step reinjects the constitution but must not mention drift
+    // a second time.
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    writeConfig(directory, "profile: standard\n# touch\n");
+    const reinjected = (await captured.preStep?.(
+      { agent, messages: [userMessage], turn: 2 },
+      next,
+    )) as {
+      kind: string;
+      messages: Array<{ content: Array<{ text: string }> }>;
+    };
+    expect(reinjected?.kind).toBe("enter");
+    expect(reinjected.messages.length).toBeGreaterThan(1);
+    expect(JSON.stringify(reinjected.messages)).not.toContain("have drifted");
+  });
+
   it("pre-step passes through untouched when the kill switch is set", async () => {
     writeConfig(directory, "profile: off\n");
     const { ctx, captured } = stubContext();

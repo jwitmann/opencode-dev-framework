@@ -1087,6 +1087,13 @@ export function apply(ctx: DshContext): void {
   // `sessionOf`: stable host ids in production, turn-number fallback in
   // id-less contexts (test stubs).
   const injectedSessions = new Map<string, number | undefined>();
+  /**
+   * Startup template-drift completion by session key (plan 33 WP-09.4):
+   * tracked independently from constitution reinjection, so a config
+   * edit that re-triggers injection does not repeat the once-per-session
+   * drift mention. A failed check stays unmarked and retries next time.
+   */
+  const driftMentioned = new Set<string>();
 
   // Continuity probe results (plan 27): one entry per session per
   // process, holding the in-flight promise so concurrent callers share
@@ -1648,21 +1655,27 @@ export function apply(ctx: DshContext): void {
         prepend.push(dshUserMessage(roster));
         await safeLog(state, "debug", "duty roster prepended at session start");
       }
-      // Startup template-drift mention — once per session, best-effort.
-      // First pre-step of a session is session startup (mount has no
-      // session to mention into). Never throws into step assembly.
-      try {
-        const line = driftMentionLine(
-          await checkTemplateUpdates(state.directory, DSH_SKILL_ROOTS[0]),
-        );
-        if (line !== null) {
-          prepend.push(dshUserMessage(line));
-          await safeLog(state, "debug", "template drift mentioned at session startup");
+      // Startup template-drift mention — once per session, best-effort,
+      // tracked independently from constitution reinjection (plan 33
+      // WP-09.4): a config revision that re-triggers injection must not
+      // repeat the drift notice. First pre-step of a session is session
+      // startup (mount has no session to mention into). Never throws
+      // into step assembly.
+      if (!driftMentioned.has(key)) {
+        try {
+          const line = driftMentionLine(
+            await checkTemplateUpdates(state.directory, DSH_SKILL_ROOTS[0]),
+          );
+          if (line !== null) {
+            prepend.push(dshUserMessage(line));
+            await safeLog(state, "debug", "template drift mentioned at session startup");
+          }
+          driftMentioned.add(key);
+        } catch (error) {
+          await safeLog(state, "debug", "startup drift check failed silently", {
+            error: String(error),
+          });
         }
-      } catch (error) {
-        await safeLog(state, "debug", "startup drift check failed silently", {
-          error: String(error),
-        });
       }
       if (prepend.length === 0) {
         return next();

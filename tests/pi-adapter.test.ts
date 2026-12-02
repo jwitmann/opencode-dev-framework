@@ -339,6 +339,31 @@ describe("pi adapter slice 1: lifecycle, constitution, duties", () => {
     expect(PI_DRIFT_SECTION in event.systemPromptOptions.sections).toBe(false);
   });
 
+  it("stamps a runtime snapshot for top-level mounts", async () => {
+    writeConfig(directory, "profile: standard\n");
+    await mount(directory, "s-1");
+    let snapshot = await readRuntimeStatus(directory);
+    for (let i = 0; i < 50 && snapshot === null; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      snapshot = await readRuntimeStatus(directory);
+    }
+    expect(snapshot?.idleHookVia).toBe("settlement");
+    expect(snapshot?.continuation).toBe("armed");
+  });
+
+  it("reviewer child mounts do not stamp the shared snapshot (plan 33 WP-09.4)", async () => {
+    writeConfig(directory, "profile: standard\n");
+    await mount(directory, `${PI_CHILD_SESSION_PREFIX}pattern-abc123`);
+    // A suppressed stamp never lands: poll the full window and require
+    // silence, so a slow stamp reads as a failure, not a pass.
+    let snapshot = await readRuntimeStatus(directory);
+    for (let i = 0; i < 50 && snapshot === null; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      snapshot = await readRuntimeStatus(directory);
+    }
+    expect(snapshot).toBeNull();
+  });
+
   it("stays dormant on config-load failure and never breaks run assembly", async () => {
     writeConfig(directory, "{ unbalanced: [\n");
     const { pi, handlers, notified } = stubApi();
