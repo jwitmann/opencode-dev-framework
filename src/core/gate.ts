@@ -13,7 +13,7 @@ import { existsSync } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
 import { splitCommand, toAbsolutePath } from "./command-utils.js";
 import type { CommandResult, RunCommand } from "./host.js";
-import { type LintLimiter, lintFile, MAX_CONCURRENT_LINTS } from "./lint.js";
+import { type LintLimiter, lintFile, mapBounded, MAX_CONCURRENT_LINTS } from "./lint.js";
 import type { ResolvedConfig } from "./types.js";
 
 /** Fallback per-command timeout (seconds) when `gate.timeout` is unset. */
@@ -150,31 +150,6 @@ export function substituteFiles(template: string, files: string[]): string[] {
   return splitCommand(template).flatMap((token) =>
     token === "{files}" ? files : [token.replaceAll("{files}", files.join(" "))],
   );
-}
-
-/**
- * Map items through an async function with at most `limit` in flight.
- * Output order matches input order regardless of completion order.
- */
-async function mapBounded<T, R>(
-  items: T[],
-  limit: number,
-  fn: (item: T, index: number) => Promise<R>,
-): Promise<R[]> {
-  const results = new Array<R>(items.length);
-  let next = 0;
-  const workers = Array.from({ length: Math.min(Math.max(limit, 1), items.length) }, async () => {
-    while (true) {
-      const index = next;
-      next += 1;
-      if (index >= items.length) {
-        return;
-      }
-      results[index] = await fn(items[index], index);
-    }
-  });
-  await Promise.all(workers);
-  return results;
 }
 
 /** Options for `runGate`. */

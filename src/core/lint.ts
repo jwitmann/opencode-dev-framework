@@ -29,6 +29,33 @@ export const DEFAULT_FORMAT_TIMEOUT_SECONDS = 60;
 /** Cap on concurrent linter subprocesses; per-edit and gate lints share one limiter per session. */
 export const MAX_CONCURRENT_LINTS = 4;
 
+/**
+ * Map items through an async function with at most `limit` in flight.
+ * Output order matches input order regardless of completion order.
+ * Shared by gate lint fan-out and post-edit batch scheduling (plan 33
+ * WP-10/WP-11): one bounded mapper, never a second implementation.
+ */
+export async function mapBounded<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(Math.max(limit, 1), items.length) }, async () => {
+    while (true) {
+      const index = next;
+      next += 1;
+      if (index >= items.length) {
+        return;
+      }
+      results[index] = await fn(items[index] as T, index);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
 /** FIFO semaphore bounding concurrent linter subprocesses, shared per session. */
 export interface LintLimiter {
   run<T>(fn: () => Promise<T>): Promise<T>;
@@ -106,6 +133,16 @@ export function matchExclude(
 }
 
 /**
+ * The raw lint template for a file: the per-extension override wins over
+ * the default (same selection as `resolveLintCommand`, before token
+ * substitution). Undefined when no lint command is configured at all.
+ */
+function lintTemplateFor(config: ResolvedConfig, filePath: string): string | undefined {
+  const { default: defaultCommand, byExtension } = normalizeCommandMap(config.commands.lint);
+  return byExtension[extname(filePath)] ?? defaultCommand;
+}
+
+/**
  * Resolve the lint command for a file: the per-extension override wins over
  * the default command. The `{file}` token is replaced with the file path and
  * `{dir}` with the file's directory (package context for tools like
@@ -114,8 +151,7 @@ export function matchExclude(
  * at all.
  */
 export function resolveLintCommand(config: ResolvedConfig, filePath: string): string[] | undefined {
-  const { default: defaultCommand, byExtension } = normalizeCommandMap(config.commands.lint);
-  const template = byExtension[extname(filePath)] ?? defaultCommand;
+  const template = lintTemplateFor(config, filePath);
   if (template === undefined) {
     return undefined;
   }
@@ -402,4 +438,127 @@ export function lintBlockLines(outcomes: LintOutcome[]): string[] {
     ...shown.map((fault) => fault.line),
     `(findings omitted for ${omitted.length} more files: ${omitted.join(", ")})`,
   ];
+}
+
+/**
+ * Whether one file's post-edit pipeline may run concurrently with other
+ * files' (plan 33 WP-10, first slice). Eligible means proven independent:
+ * lint runs, no formatter is configured to rewrite the file first, the
+ * lint template is a standalone `{file}` token (file-scoped argv, never
+ * a `{dir}` or project-wide shape), and the file does not go through
+ * pre-commit fan-out. Everything else — project-wide commands, `{dir}`
+ * commands, formatter-bearing files, pre-commit runs — stays sequential.
+ * A file with no lint command at all is trivially safe (its pipeline is
+ * a skip, never a spawn).
+ */
+export function isParallelLintEligible(
+  config: ResolvedConfig,
+  filePath: string,
+  options?: {
+    precommitAvailable?: boolean;
+  },
+): boolean {
+  if (config.on_edit.lint !== true) {
+    return false;
+  }
+  // Pre-commit fan-out stays sequential: one shared probe feeds one hook
+  // runner per file, in input order.
+  if (config.precommit === "auto" && options?.precommitAvailable === true) {
+    return false;
+  }
+  // Format-then-lint stays sequential per file: a formatter that rewrites
+  // must run before the linter reads, so the pair is one ordered unit.
+  if (config.on_edit.format === true && resolveFormatCommand(config, filePath) !== undefined) {
+    return false;
+  }
+  const template = lintTemplateFor(config, filePath);
+  if (template === undefined) {
+    return true;
+  }
+  const tokens = splitCommand(template);
+  // Standalone `{file}` scoping only: an embedded token is not proof of
+  // file independence, and directory/project-wide shapes stay serial.
+  if (!tokens.includes("{file}")) {
+    return false;
+  }
+  if (tokens.some((token) => token.includes("{dir}") || token.includes("{files}"))) {
+    return false;
+  }
+  // A literal pre-commit invocation is fan-out, not a file-scoped lint.
+  if (tokens[0] === "pre-commit") {
+    return false;
+  }
+  return true;
+}
+
+export interface PostEditBatchOptions {
+  /**
+   * Project directory for identity normalization. Aliases of one file
+   * (`a.ts` vs `./a.ts` vs absolute) share one slot: identity is the
+   * lexically normalized absolute path, the same rule the final-content
+   * drain keys on, so one file can never occupy duplicate slots.
+   */
+  directory?: string;
+  /** Identity override (e.g. a drain's bound `normalize`). Defaults to lexical normalization. */
+  keyOf?: (filePath: string) => string;
+  /** Per-file eligibility override. Defaults to `isParallelLintEligible`. */
+  isEligible?: (filePath: string) => boolean;
+  /** Concurrency bound for the parallel group. Defaults to `MAX_CONCURRENT_LINTS`. */
+  limit?: number;
+}
+
+/**
+ * Run one post-edit pipeline per file, batching the proven-independent
+ * ones through the shared bounded mapper while the rest stay sequential
+ * (plan 33 WP-10). Results return in input order regardless of completion
+ * order; same-file aliases collapse to one run (first spelling wins).
+ * Limiter acquisition stays inside `runOne` — the scheduler never holds
+ * a limiter slot itself, so a slot is taken only when a command actually
+ * runs. Every file settles before any error propagates: one rejection
+ * neither cancels its siblings (they run to completion) nor hides their
+ * side effects (their logging already landed); the first error then
+ * rethrows for the caller's fail-open path.
+ */
+export async function runPostEditBatch<T>(
+  files: string[],
+  runOne: (filePath: string) => Promise<T>,
+  options?: PostEditBatchOptions,
+): Promise<T[]> {
+  const keyOf =
+    options?.keyOf ?? ((filePath: string) => toAbsolutePath(filePath, options?.directory));
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const file of files) {
+    const key = keyOf(file);
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push(file);
+    }
+  }
+  const isEligible = options?.isEligible ?? (() => true);
+  const parallel: number[] = [];
+  const serial: number[] = [];
+  unique.forEach((file, index) => {
+    (isEligible(file) ? parallel : serial).push(index);
+  });
+  const results = new Array<T>(unique.length);
+  const errors: unknown[] = [];
+  const runGuarded = async (index: number): Promise<void> => {
+    try {
+      results[index] = await runOne(unique[index] as string);
+    } catch (error) {
+      errors.push(error);
+    }
+  };
+  // The parallel group first (the long pole starts early), bounded by the
+  // shared mapper; the serial remainder follows in input order.
+  const limit = options?.limit ?? MAX_CONCURRENT_LINTS;
+  await mapBounded(parallel, limit, runGuarded);
+  for (const index of serial) {
+    await runGuarded(index);
+  }
+  if (errors.length > 0) {
+    throw errors[0];
+  }
+  return results;
 }

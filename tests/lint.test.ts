@@ -9,10 +9,13 @@ import {
   DEFAULT_LINT_TIMEOUT_SECONDS,
   detectPreCommitAvailability,
   isLintFailure,
+  isParallelLintEligible,
   lintFile,
   matchExclude,
+  MAX_CONCURRENT_LINTS,
   resolveLintCommand,
   resolvePreCommitCommand,
+  runPostEditBatch,
   summarizeLint,
 } from "../src/core/lint";
 import type { Config } from "../src/core/types";
@@ -403,5 +406,206 @@ describe("lintFile deleted files (ghost entries)", () => {
     expect(outcome.skipped).toBe(true);
     expect(outcome.reason).toContain("no longer exists");
     expect(isLintFailure(outcome)).toBe(false);
+  });
+});
+
+describe("isParallelLintEligible (plan 33 WP-10)", () => {
+  const lintOnly = (lint: unknown) =>
+    resolve({
+      profile: "standard",
+      commands: { lint: lint as never },
+      on_edit: { format: false, lint: true },
+    });
+
+  it("admits a standalone {file} lint with no formatter", () => {
+    expect(isParallelLintEligible(lintOnly("biome lint {file}"), "a.ts")).toBe(true);
+  });
+
+  it("admits per-extension {file} commands", () => {
+    const config = lintOnly({ ".go": "golangci-lint run {file}", default: "eslint {file}" });
+    expect(isParallelLintEligible(config, "main.go")).toBe(true);
+  });
+
+  it("rejects project-wide commands with no {file} token", () => {
+    expect(isParallelLintEligible(lintOnly("tsc --noEmit"), "a.ts")).toBe(false);
+  });
+
+  it("rejects {dir} commands", () => {
+    expect(isParallelLintEligible(lintOnly("golangci-lint run {dir}"), "pkg/a.go")).toBe(false);
+  });
+
+  it("rejects mixed {file} plus {dir} commands", () => {
+    expect(isParallelLintEligible(lintOnly("echo {file} {dir}"), "a.ts")).toBe(false);
+  });
+
+  it("rejects formatter-bearing files when formatting is on", () => {
+    const config = resolve({
+      profile: "standard",
+      commands: { lint: "biome lint {file}", format: "biome format --write {file}" },
+      on_edit: { format: true, lint: true },
+    });
+    expect(isParallelLintEligible(config, "a.ts")).toBe(false);
+  });
+
+  it("admits lint when formatting is off despite a configured formatter", () => {
+    const config = resolve({
+      profile: "standard",
+      commands: { lint: "biome lint {file}", format: "biome format --write {file}" },
+      on_edit: { format: false, lint: true },
+    });
+    expect(isParallelLintEligible(config, "a.ts")).toBe(true);
+  });
+
+  it("rejects pre-commit fan-out while the probe is available", () => {
+    const config = resolve({
+      profile: "standard",
+      commands: { lint: "biome lint {file}" },
+      on_edit: { format: false, lint: true },
+      precommit: "auto",
+    });
+    expect(isParallelLintEligible(config, "a.ts", { precommitAvailable: true })).toBe(false);
+    expect(isParallelLintEligible(config, "a.ts", { precommitAvailable: false })).toBe(true);
+    expect(isParallelLintEligible(config, "a.ts")).toBe(true);
+  });
+
+  it("rejects literal pre-commit invocations", () => {
+    expect(isParallelLintEligible(lintOnly("pre-commit run --files {file}"), "a.ts")).toBe(false);
+  });
+
+  it("rejects when linting is off", () => {
+    const config = resolve({
+      profile: "standard",
+      commands: { lint: "biome lint {file}" },
+      on_edit: { format: false, lint: false },
+    });
+    expect(isParallelLintEligible(config, "a.ts")).toBe(false);
+  });
+
+  it("admits files with no lint command (a skip, never a spawn)", () => {
+    const config = resolve({ profile: "standard", on_edit: { format: false, lint: true } });
+    expect(isParallelLintEligible(config, "a.ts")).toBe(true);
+  });
+});
+
+describe("runPostEditBatch (plan 33 WP-10)", () => {
+  /** Deferred runners: each parks until released, reporting concurrency. */
+  function deferredRunners(count: number) {
+    let active = 0;
+    let maxActive = 0;
+    const releases = new Map<number, () => void>();
+    const started: string[] = [];
+    const runOne = (file: string) => {
+      started.push(file);
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      return new Promise<string>((resolve) => {
+        releases.set(started.length - 1, () => {
+          active -= 1;
+          resolve(`done:${file}`);
+        });
+      });
+    };
+    return { runOne, releases, started, maxActive: () => maxActive };
+  }
+
+  it("overlaps independent files with at most four active", async () => {
+    const runners = deferredRunners(6);
+    const files = ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts", "f.ts"];
+    const pending = runPostEditBatch(files, runners.runOne);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // Four workers started; the fifth and sixth wait for a free slot.
+    expect(runners.started).toHaveLength(4);
+    expect(runners.maxActive()).toBe(4);
+    for (let i = 0; i < 6; i++) {
+      runners.releases.get(i)?.();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    await expect(pending).resolves.toEqual(files.map((file) => `done:${file}`));
+    expect(runners.maxActive()).toBe(4);
+  });
+
+  it("returns input order when slow files finish last", async () => {
+    const order: string[] = [];
+    // Earlier files finish last: completion order is the reverse.
+    const delays: Record<string, number> = { "f1.ts": 30, "f2.ts": 20, "f3.ts": 0 };
+    const runOne = async (file: string) => {
+      await new Promise((resolve) => setTimeout(resolve, delays[file] ?? 0));
+      order.push(file);
+      return file.toUpperCase();
+    };
+    const files = ["f1.ts", "f2.ts", "f3.ts"];
+    await expect(runPostEditBatch(files, runOne)).resolves.toEqual(["F1.TS", "F2.TS", "F3.TS"]);
+    expect(order).toEqual(["f3.ts", "f2.ts", "f1.ts"]);
+  });
+
+  it("lets siblings finish and rethrows the first rejection after", async () => {
+    const finished: string[] = [];
+    const runOne = async (file: string) => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      finished.push(file);
+      if (file === "bad.ts") {
+        throw new Error("runner exploded");
+      }
+      return file;
+    };
+    await expect(runPostEditBatch(["a.ts", "bad.ts", "c.ts"], runOne)).rejects.toThrow(
+      "runner exploded",
+    );
+    // No sibling was cancelled: every pipeline ran to completion.
+    expect(finished.sort()).toEqual(["a.ts", "bad.ts", "c.ts"]);
+  });
+
+  it("collapses same-file aliases into one slot", async () => {
+    const seen: string[] = [];
+    const results = await runPostEditBatch(
+      ["a.ts", "./a.ts", "sub/../a.ts"],
+      async (file) => {
+        seen.push(file);
+        return file;
+      },
+      { directory: "/project" },
+    );
+    expect(seen).toEqual(["a.ts"]);
+    expect(results).toEqual(["a.ts"]);
+  });
+
+  it("runs ineligible files sequentially after the parallel group", async () => {
+    const events: string[] = [];
+    const runOne = async (file: string) => {
+      events.push(`start:${file}`);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      events.push(`end:${file}`);
+      return file;
+    };
+    const results = await runPostEditBatch(["p1.ts", "s1.ts", "p2.ts"], runOne, {
+      isEligible: (file) => file.startsWith("p"),
+    });
+    expect(results).toEqual(["p1.ts", "s1.ts", "p2.ts"]);
+    // The serial file never overlaps the parallel group.
+    const serialStart = events.indexOf("start:s1.ts");
+    expect(events.slice(0, serialStart)).toContain("end:p1.ts");
+    expect(events.slice(0, serialStart)).toContain("end:p2.ts");
+  });
+
+  it("honors a custom limit", async () => {
+    let active = 0;
+    let maxActive = 0;
+    const runOne = async (file: string) => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      active -= 1;
+      return file;
+    };
+    await runPostEditBatch(["a.ts", "b.ts", "c.ts"], runOne, { limit: 2 });
+    expect(maxActive).toBe(2);
+  });
+
+  it("resolves empty input without work", async () => {
+    await expect(runPostEditBatch([], async () => "never")).resolves.toEqual([]);
+  });
+
+  it("uses at most MAX_CONCURRENT_LINTS workers by default", () => {
+    expect(MAX_CONCURRENT_LINTS).toBe(4);
   });
 });
