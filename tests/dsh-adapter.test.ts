@@ -1250,7 +1250,7 @@ describe("DSH adapter (plan 25 slice 4)", () => {
       }
     ).additionalContexts;
     expect(contexts?.length).toBe(1);
-    expect(contexts?.[0].source.kind).toBe("runtime-context");
+    expect(contexts?.[0].source.kind).toBe("user");
     expect(contexts?.[0].content[0].text).toContain("format passed for greet.ts");
     expect(contexts?.[0].content[0].text).toContain("lint passed for greet.ts");
     // Format ran before lint (formatter rewrites must land first).
@@ -2192,7 +2192,7 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     expect(decision.messages[decision.messages.length - 1]).toEqual(userMessage);
   });
 
-  it("pre-step collapses the constitution behind a visible summary", async () => {
+  it("prepends the constitution as plain text (no markup wrapper)", async () => {
     writeFileSync(join(directory, "TEAM.md"), "# Team Rules\nDo the thing.");
     writeConfig(directory, 'profile: standard\nrules:\n  - "TEAM.md"\n');
     const { ctx, captured } = stubContext();
@@ -2206,13 +2206,15 @@ describe("DSH adapter (plan 25 slice 4)", () => {
       messages: Array<{ content: Array<{ text: string }>; source: { kind: string } }>;
     };
     const first = decision.messages[0].content[0].text;
-    expect(first).toContain("constitution applies");
-    expect(first).toContain("<details><summary>Constitution — click to expand</summary>");
+    // Full rules text, no HTML wrapper: DSH renders raw HTML literally.
     expect(first).toContain("Team Rules");
-    // Constitution uses `<details>` collapse (rendering-only: the model
-    // still receives the full raw text) but keeps the default "user"
-    // source kind so it survives compaction — it is injected once per
-    // session and never re-injected.
+    expect(first).not.toContain("<details>");
+    expect(first).not.toContain("</details>");
+    // Durable instructions keep the default "user" kind so they survive
+    // compaction — injected once per session, never re-injected.
+    for (const message of decision.messages.slice(0, -1)) {
+      expect(message.source.kind).toBe("user");
+    }
   });
 
   it("pre-step passes through once the session already received it", async () => {
@@ -2777,17 +2779,18 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
     expect(steerText(agent)).not.toContain("Specialist review dispatched");
   });
 
-  it("collapses the gate steer behind a visible first line", async () => {
+  it("steers the full gate text as plain visible text", async () => {
     writeConfig(directory, "profile: standard\n");
     const { ctx, captured } = stubContext();
     apply(ctx);
     const agent = await blockOnce(captured);
     const text = steerText(agent);
-    // First line stays visible; full detail collapses but remains present.
+    // No markup wrapper: DSH renders raw HTML literally, so `<details>`
+    // would show as tag litter. The steer is plain visible text.
     expect(text.startsWith("opencode-dev-framework completion gate blocked you")).toBe(true);
-    expect(text).toContain("<details><summary>Gate details — click to expand</summary>");
     expect(text).toContain("Suggested review skeleton");
-    expect(text).toContain("</details>");
+    expect(text).not.toContain("<details>");
+    expect(text).not.toContain("</details>");
   });
 
   it("never spawns in advisory, even with the seam present", async () => {
