@@ -1426,10 +1426,10 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     });
   });
 
-  it("turn-stopping drops the steer when the turn already aborted", async () => {
+  it("pre-aborted turn-stopping performs no work or state mutation (plan 33 WP-08)", async () => {
     writeConfig(directory, "profile: standard\n");
     writeFileSync(join(directory, "work.ts"), "export const y = 2;\n");
-    const { ctx, captured } = stubContext();
+    const { ctx, captured, spawned } = stubContext();
     apply(ctx);
     const postNext = async () => ({ kind: "accept" as const });
     await captured.post?.(
@@ -1437,12 +1437,73 @@ describe("DSH adapter (plan 25 slice 4)", () => {
       { isError: false },
       postNext,
     );
-    // Gate blocks (missing review) but the turn is dead: steering would wake
-    // a *new* turn with stale feedback, so neither seam fires.
+    expect(spawned).toEqual([]);
+    const runtimeRel = join(".dev-framework", "runtime-status.json");
+    // The mount stamp is fire-and-forget: wait for it to land.
+    const deadline = Date.now() + 5000;
+    while (!existsSync(join(directory, runtimeRel)) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    const armedSnapshot = readFileSync(join(directory, runtimeRel), "utf8");
+    expect(armedSnapshot).toContain("armed");
+    // Gate blocks (missing review) but the turn is dead: no gate spawn,
+    // no block accounting, no stamp, and no steer/followup that would
+    // wake a *new* turn with stale feedback.
     const dead = { steer: vi.fn(), followup: vi.fn() };
     await captured.stopping?.({ agent: dead, turn: 1, signal: AbortSignal.abort() });
     expect(dead.steer).not.toHaveBeenCalled();
     expect(dead.followup).not.toHaveBeenCalled();
+    expect(spawned).toEqual([]);
+    expect(readFileSync(join(directory, runtimeRel), "utf8")).toBe(armedSnapshot);
+    // The dead turn recorded nothing: the next live turn blocks as the
+    // first block, not the second.
+    const live = { steer: vi.fn(), followup: vi.fn() };
+    await captured.stopping?.({ agent: live, turn: 2 });
+    expect(live.steer).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(live.steer.mock.calls[0]?.[0] ?? "")).toContain("block 1/3");
+  });
+
+  it("abort landing mid-gate skips stamp, specialists, and steer (plan 33 WP-08)", async () => {
+    writeConfig(directory, "profile: standard\n");
+    writeFileSync(join(directory, "work.ts"), "export const y = 2;\n");
+    const activations: unknown[] = [];
+    const controller = new AbortController();
+    const { ctx, captured } = stubContext(undefined, ["goal"], (argv) => {
+      // Abort as soon as gate work spawns: the entry check sees a live
+      // turn, the post-await check must see the dead one.
+      if (argv[0] === "git") {
+        controller.abort();
+      }
+      return undefined;
+    });
+    apply({
+      ...ctx,
+      subagents: {
+        getProvider: () => ({ capabilities: { outputSchema: true } }),
+        startActivation: async (request: unknown) => {
+          activations.push(request);
+          return { name: "spec-review-1" };
+        },
+      },
+    } as unknown as DshContext);
+    const postNext = async () => ({ kind: "accept" as const });
+    await captured.post?.(
+      { name: "write", arguments: { file_path: "work.ts" } },
+      { isError: false },
+      postNext,
+    );
+    const runtimeRel = join(".dev-framework", "runtime-status.json");
+    const deadline = Date.now() + 5000;
+    while (!existsSync(join(directory, runtimeRel)) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    const armedSnapshot = readFileSync(join(directory, runtimeRel), "utf8");
+    const agent = { steer: vi.fn(), followup: vi.fn() };
+    await captured.stopping?.({ agent, turn: 1, signal: controller.signal });
+    expect(agent.steer).not.toHaveBeenCalled();
+    expect(agent.followup).not.toHaveBeenCalled();
+    expect(activations).toEqual([]);
+    expect(readFileSync(join(directory, runtimeRel), "utf8")).toBe(armedSnapshot);
   });
 
   it("turn-stopping blocks termination on red and stays silent on pass", async () => {

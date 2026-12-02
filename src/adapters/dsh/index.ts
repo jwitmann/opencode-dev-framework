@@ -1665,6 +1665,14 @@ export function apply(ctx: DshContext): void {
 
   ctx.on("agent/turn-stopping", async ({ agent, turn, signal }) => {
     try {
+      // Already-aborted turns exit before any work (plan 33 WP-08): no
+      // config reload, continuity probe, gate spawn, block update,
+      // runtime stamp, specialist start, steer, or followup. Fresh reads
+      // (not one top-level boolean): an abort landing mid-gate must be
+      // visible to the post-await check below.
+      if (signal?.aborted ?? false) {
+        return;
+      }
       // Children owe no review duty: the artifact belongs to the
       // top-level session, so a child idling on a dirty tree must never
       // be steered into the review loop. Skip before any gate work — no
@@ -1698,6 +1706,15 @@ export function apply(ctx: DshContext): void {
         verdict = await runCompletion(state, sessionID);
       } finally {
         state.inFlightGate.delete(sessionID);
+      }
+      // An abort landing mid-gate exits before block accounting, runtime
+      // stamping, and specialist dispatch (plan 33 WP-08): a dead turn
+      // records nothing and steers nothing. The signal is re-read here
+      // (not reused from entry) so an abort that arrived during the gate
+      // evaluation is honored. Mid-gate process cancellation itself
+      // stays WP-13 work.
+      if (signal?.aborted ?? false) {
+        return;
       }
       const message = await actOnVerdict(state, verdict);
       // Refresh the `df-runtime` snapshot: a block prevents termination and
