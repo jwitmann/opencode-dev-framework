@@ -1,9 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  clearSessionDirectory,
-  resetRegistry,
-  resolveChildSession,
-} from "../src/core/registry";
+import { clearSessionDirectory, resetRegistry, resolveChildSession } from "../src/core/registry";
 
 describe("resolveChildSession in-flight sharing (plan 33 WP-16)", () => {
   beforeEach(() => {
