@@ -30,7 +30,12 @@ import {
   parseIgnoreToolInput,
   verifyGate,
 } from "../../core/commands.js";
-import { CONFIG_FILE_PRECEDENCE, clearConfigCache, configMtimeMs, loadConfig } from "../../core/config.js";
+import {
+  CONFIG_FILE_PRECEDENCE,
+  clearConfigCache,
+  configMtimeMs,
+  loadConfig,
+} from "../../core/config.js";
 import { FileEditDrain } from "../../core/edit-drain.js";
 import { renderHelp, renderRuntimeStatus, renderStatus } from "../../core/format-status.js";
 import { createChangedFileTracker } from "../../core/gate.js";
@@ -52,7 +57,6 @@ import { runInitCommand, runInitScaffold, scaffoldReportLines } from "../../core
 import { DSH_SKILL_ROOTS } from "../../core/installer.js";
 import {
   createLintLimiter,
-  detectPreCommitAvailability,
   formatFile,
   isFormatFailure,
   isLintFailure,
@@ -77,6 +81,7 @@ import { renderDutyRoster } from "../../core/roster.js";
 import { loadConstitution } from "../../core/rules.js";
 import {
   actOnVerdict,
+  ensurePrecommitProbed,
   getActiveState,
   getFallbackLog,
   type HookState,
@@ -1287,7 +1292,11 @@ export function apply(ctx: DshContext): void {
       // the DSH `apply_patch` → core `patch` normalization. The artifact is
       // read at most once per pre-execute call, and only when at least one
       // path is eligible (plan 33 WP-06.1).
-      if (paths.some((filePath) => preflightCheckNeeded(state.config, exec.name, filePath, state.directory))) {
+      if (
+        paths.some((filePath) =>
+          preflightCheckNeeded(state.config, exec.name, filePath, state.directory),
+        )
+      ) {
         const artifact = await artifactStateFirst(state.directory, PREFLIGHT_RELS);
         for (const filePath of paths) {
           const reason = preflightBlockReason(
@@ -1410,9 +1419,10 @@ export function apply(ctx: DshContext): void {
           ? (execArgs as Record<string, unknown>).input
           : undefined;
       warnApplyPatchSkip(state, exec, rawInput, paths);
-      if (state.config.precommit === "auto" && state.precommitAvailable === undefined) {
-        state.precommitAvailable = await detectPreCommitAvailability(run, state.directory);
-      }
+      // Pre-commit capability single-flight (plan 33 WP-07): concurrent
+      // post-executes share one probe on the mount state, then lint
+      // separately. Skipped entirely when linting is off.
+      await ensurePrecommitProbed(state, run, state.directory);
       const timeout = state.config.gate?.timeout;
       const reports: string[] = [];
       const lintOutcomes: LintOutcome[] = [];

@@ -71,6 +71,15 @@ export interface HookState {
    */
   stuckSnapshots: StuckSnapshotStore;
   precommitAvailable?: boolean;
+  /**
+   * In-flight `pre-commit --version` probe shared by concurrent per-edit
+   * lints (plan 33 WP-07): all waiters await the same operation and retain
+   * the same boolean result, then run their own lint. Cleared on settle;
+   * a rejection clears without caching so a later call retries. Lives on
+   * the per-project generation state (DSH mount state, OpenCode directory
+   * state, Pi factory base) so sessions sharing a generation spawn once.
+   */
+  precommitProbe?: Promise<boolean>;
   configMtime?: number;
   /** Latest started config reload; only that generation may commit after an await. */
   configReloadGeneration?: number;
@@ -253,6 +262,49 @@ export async function actOnVerdict(
 }
 
 /**
+ * Ensure the `pre-commit` availability probe has run for this project
+ * generation, single-flighting concurrent callers onto one operation
+ * (plan 33 WP-07). The in-flight promise lives on the per-project slot
+ * (DSH mount state, OpenCode directory state, Pi factory base) so sessions
+ * sharing a generation spawn once; the runner stays caller-supplied and is
+ * never cached beyond the probe itself. No probe runs when linting is off.
+ * A rejected probe clears without caching so a later call retries; an
+ * ordinary nonzero result caches as `false`, exactly as before.
+ */
+export async function ensurePrecommitProbed(
+  slot: HookState,
+  run: RunCommand,
+  directory?: string,
+): Promise<void> {
+  if (slot.config.precommit !== "auto" || slot.precommitAvailable !== undefined) {
+    return;
+  }
+  if (!slot.config.on_edit.lint) {
+    return;
+  }
+  const inFlight = slot.precommitProbe;
+  if (inFlight === undefined) {
+    const probe = detectPreCommitAvailability(run, directory);
+    slot.precommitProbe = probe;
+    try {
+      slot.precommitAvailable = await probe;
+    } catch (error) {
+      // Never pin a probe failure: clear and rethrow so the caller fails
+      // open exactly as today and the next call retries with a fresh
+      // operation.
+      slot.precommitAvailable = undefined;
+      throw error;
+    } finally {
+      if (slot.precommitProbe === probe) {
+        slot.precommitProbe = undefined;
+      }
+    }
+    return;
+  }
+  slot.precommitAvailable = await inFlight;
+}
+
+/**
  * Per-edit lint flow, shared by the `execute.after` hook (primary) and the
  * `filesystem.changed` fallback. Skipped files log at debug; passes at info;
  * failures log loudly at error (the edit already landed, so unlike
@@ -260,9 +312,7 @@ export async function actOnVerdict(
  */
 export async function runPerEditLint(state: HookState, filePath: string): Promise<void> {
   if (!state.config.on_edit.lint) return;
-  if (state.config.precommit === "auto" && state.precommitAvailable === undefined) {
-    state.precommitAvailable = await detectPreCommitAvailability(state.run, state.directory);
-  }
+  await ensurePrecommitProbed(state, state.run, state.directory);
   const outcome: LintOutcome = await state.lintLimiter.run(() =>
     lintFile(state.run, state.config, filePath, {
       cwd: state.directory,

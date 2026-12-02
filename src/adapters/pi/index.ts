@@ -68,7 +68,6 @@ import { runInitCommand, runInitScaffold, scaffoldReportLines } from "../../core
 import { TEMPLATES_DIR } from "../../core/installer.js";
 import {
   createLintLimiter,
-  detectPreCommitAvailability,
   formatFile,
   isFormatFailure,
   isLintFailure,
@@ -89,6 +88,7 @@ import { renderDutyRoster } from "../../core/roster.js";
 import { loadConstitution } from "../../core/rules.js";
 import {
   actOnVerdict,
+  ensurePrecommitProbed,
   getActiveState,
   type HookState,
   reloadConfigIfChanged,
@@ -1380,15 +1380,13 @@ export default function (pi: PiApi): void {
       if (event.isError) {
         return undefined;
       }
-      if (current.config.precommit === "auto" && current.precommitAvailable === undefined) {
-        current.precommitAvailable = await detectPreCommitAvailability(
-          current.run,
-          current.directory,
-        );
-        // This probe is project-shared; retain it on the base so the next
-        // sync does not reset every session to undefined and probe again.
-        base.precommitAvailable = current.precommitAvailable;
-      }
+      // Pre-commit capability single-flight (plan 33 WP-07): concurrent
+      // results share one probe on the factory base, then lint separately.
+      // The runner stays caller-supplied (rebound per event); only the
+      // boolean result is retained on the shared generation. Skipped
+      // entirely when linting is off.
+      await ensurePrecommitProbed(base, current.run, current.directory);
+      current.precommitAvailable = base.precommitAvailable;
       const timeout = current.config.gate?.timeout;
       const reports: string[] = [];
       const lintOutcomes: LintOutcome[] = [];

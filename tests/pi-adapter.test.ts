@@ -752,10 +752,7 @@ describe("pi adapter slice 2: pre-flight and guardrails", () => {
     await handlers.session_start?.(startEvent(), ctx);
     // Read-only tools never reach the pre-flight read.
     artifactReadCounts.count = 0;
-    const read = await handlers.tool_call?.(
-      toolCallEvent("read", { path: "src/a.ts" }),
-      ctx,
-    );
+    const read = await handlers.tool_call?.(toolCallEvent("read", { path: "src/a.ts" }), ctx);
     expect(read).toBeUndefined();
     expect(artifactReadCounts.count).toBe(0);
     // The artifact itself stays writable without reading the old artifact.
@@ -814,6 +811,63 @@ describe("pi adapter slice 2: pre-flight and guardrails", () => {
     const off = await handlers.tool_result?.(writeResult, ctx);
     expect(vi.mocked(reloadConfigIfChanged).mock.calls.length).toBeGreaterThan(0);
     expect(off).toBeUndefined();
+  });
+
+  it("concurrent sessions share one pre-commit probe (plan 33 WP-07)", async () => {
+    const dir = isolatedDir("profile: standard\nprecommit: auto\n");
+    writeFileSync(join(dir, "a.txt"), "a\n", "utf8");
+    writeFileSync(join(dir, "b.txt"), "b\n", "utf8");
+    let versionSpawns = 0;
+    const linted: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const execImpl: ExecImpl = async (command, args) => {
+      if (command === "pre-commit" && args[0] === "--version") {
+        versionSpawns += 1;
+        await gate;
+        return { stdout: "3.7.0", stderr: "", code: 0, killed: false };
+      }
+      if (command === "pre-commit") {
+        linted.push(args[args.length - 1]);
+      }
+      return { stdout: "", stderr: "", code: 0, killed: false };
+    };
+    const { pi, handlers, notified } = stubApi();
+    piFactory(pi);
+    const ctxA = stubCtx(dir, "s-1", notified, false, execImpl);
+    const ctxB = stubCtx(dir, "s-2", notified, false, execImpl);
+    await handlers.session_start?.(startEvent(), ctxA);
+    await handlers.session_start?.(startEvent(), ctxB);
+    const writeA = {
+      type: "tool_result",
+      toolCallId: "tool_1",
+      toolName: "write",
+      input: { path: "a.txt", content: "a" },
+      content: [{ type: "text", text: "ok" }],
+      isError: false,
+    } as const;
+    const writeB = {
+      type: "tool_result",
+      toolCallId: "tool_2",
+      toolName: "write",
+      input: { path: "b.txt", content: "b" },
+      content: [{ type: "text", text: "ok" }],
+      isError: false,
+    } as const;
+    const first = handlers.tool_result?.(writeA, ctxA);
+    const second = handlers.tool_result?.(writeB, ctxB);
+    // Both sessions park on the single factory-base probe.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(versionSpawns).toBe(1);
+    release();
+    await first;
+    await second;
+    expect(versionSpawns).toBe(1);
+    // No waiter lint is dropped: each file still runs its own lint.
+    expect(linted).toContain("a.txt");
+    expect(linted).toContain("b.txt");
   });
 
   it("ignores malformed and unknown envelopes without throwing", async () => {

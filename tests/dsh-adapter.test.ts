@@ -604,22 +604,57 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     const { ctx, captured } = stubContext();
     apply(ctx);
     const next = async (): Promise<DshPreDecision> => ({ kind: "allow" });
-    const denied = await captured.pre(
-      { name: "write", arguments: { file_path: ".env" } },
-      next,
-    );
+    const denied = await captured.pre({ name: "write", arguments: { file_path: ".env" } }, next);
     expect(denied).not.toEqual({ kind: "allow" });
     // Outlast the 1s reload throttle, then switch to advisory: the next
     // guard must observe the edit and warn instead of denying.
     await new Promise((resolve) => setTimeout(resolve, 1100));
     writeConfig(directory, 'profile: advisory\nprotect:\n  - ".env*"\n');
     configLoadCounts.count = 0;
-    const warned = await captured.pre(
-      { name: "write", arguments: { file_path: ".env" } },
-      next,
-    );
+    const warned = await captured.pre({ name: "write", arguments: { file_path: ".env" } }, next);
     expect(warned).toEqual({ kind: "allow" });
     expect(configLoadCounts.count).toBe(1);
+  });
+
+  it("concurrent post-executes share one pre-commit probe (plan 33 WP-07)", async () => {
+    writeConfig(directory, "profile: standard\nprecommit: auto\n");
+    writeFileSync(join(directory, "a.txt"), "a\n");
+    writeFileSync(join(directory, "b.txt"), "b\n");
+    let versionSpawns = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { ctx, captured, spawned } = stubContext(undefined, ["goal"], (argv) => {
+      if (argv[0] === "pre-commit" && argv[1] === "--version") {
+        versionSpawns += 1;
+        return gate;
+      }
+      return undefined;
+    });
+    apply(ctx);
+    const postNext = async () => ({ kind: "accept" as const });
+    const first = captured.post?.(
+      { name: "write", arguments: { file_path: "a.txt" } },
+      { isError: false },
+      postNext,
+    );
+    const second = captured.post?.(
+      { name: "write", arguments: { file_path: "b.txt" } },
+      { isError: false },
+      postNext,
+    );
+    // Both are parked on the probe: only one --version operation exists.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(versionSpawns).toBe(1);
+    release();
+    expect((await first)?.kind).toBe("accept");
+    expect((await second)?.kind).toBe("accept");
+    expect(versionSpawns).toBe(1);
+    // No waiter lint is dropped: each file still runs its own lint.
+    const runs = spawned.filter((argv) => argv[1] === "run").map((argv) => argv[argv.length - 1]);
+    expect(runs).toContain("a.txt");
+    expect(runs).toContain("b.txt");
   });
 
   it("isChildAgent reads the host header: subagent origin plus creator only", () => {
