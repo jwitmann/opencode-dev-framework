@@ -158,8 +158,11 @@ export async function loadConstitution(
     warnings.push(...rulesResult.warnings);
     if (config.rules.mode === "append") {
       const local = await readLocalRules(cwd);
-      const bundled = await readRuleDir(BUNDLED_CONSTITUTION_DIR);
-      const base = local ?? bundled;
+      // Lazy bundled read (plan 33 WP-15): a local override wins, so the
+      // bundled directory is only touched when no local rules exist. This
+      // runs only on load/reload; equivalence with the old eager read is
+      // pinned by the append replace/append/local-override tests.
+      const base = local ?? (await readRuleDir(BUNDLED_CONSTITUTION_DIR));
       if (base !== null) {
         parts.unshift(base);
         source = local !== null ? "custom" : "bundled";

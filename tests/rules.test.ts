@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resolveConfig } from "../src/core/config";
 import {
   BUNDLED_CONSTITUTION_DIR,
@@ -14,6 +14,34 @@ import {
 import type { Config, ResolvedConfig } from "../src/core/types";
 
 const CONFIG_PATH = "/project/.opencode-dev-framework.yml";
+
+const bundledReads = vi.hoisted(() => ({ count: 0 }));
+
+// Count reads under the packaged `rules/` directory without changing
+// filesystem behavior: every other call delegates to the original, so
+// temp-dir fixtures stay real. The packaged dir lives under the
+// `opencode-dev-framework` package root; project-local rule dirs
+// (`.dev-framework/rules`, `odf-rules-*` temp fixtures) never match.
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const original = await importOriginal<typeof import("node:fs/promises")>();
+  const touchesBundled = (target: unknown): boolean =>
+    typeof target === "string" && target.includes("opencode-dev-framework/rules");
+  return {
+    ...original,
+    readdir: (async (...args: Parameters<typeof original.readdir>) => {
+      if (touchesBundled(args[0])) {
+        bundledReads.count += 1;
+      }
+      return original.readdir(...args);
+    }) as typeof original.readdir,
+    readFile: (async (...args: Parameters<typeof original.readFile>) => {
+      if (touchesBundled(args[0])) {
+        bundledReads.count += 1;
+      }
+      return original.readFile(...args);
+    }) as typeof original.readFile,
+  };
+});
 
 function resolve(raw: Config): ResolvedConfig {
   return resolveConfig(raw, CONFIG_PATH);
@@ -84,6 +112,36 @@ describe("loadConstitution", () => {
     expect(result.constitution?.indexOf("Quality Bar")).toBeLessThan(
       result.constitution?.indexOf("Team Rules") ?? 0,
     );
+  });
+
+  it("skips the bundled read when append mode has a local override (plan 33 WP-15)", async () => {
+    await writeFile(join(dir, "TEAM.md"), "# Team Rules\nDo the thing.");
+    const localDir = join(dir, LOCAL_RULES_DIR);
+    await mkdir(localDir, { recursive: true });
+    await writeFile(join(localDir, "99-local.md"), "# Local Rule");
+    bundledReads.count = 0;
+    const result = await loadConstitution(
+      resolve({ profile: "standard", rules: { mode: "append", files: ["TEAM.md"] } }),
+      dir,
+    );
+    expect(result.source).toBe("custom");
+    expect(result.constitution).toContain("Local Rule");
+    expect(result.constitution).toContain("Team Rules");
+    expect(result.constitution).not.toContain("Quality Bar");
+    // The winning local override makes the bundled directory unread.
+    expect(bundledReads.count).toBe(0);
+  });
+
+  it("still reads the bundled constitution when append mode has no local override", async () => {
+    await writeFile(join(dir, "TEAM.md"), "# Team Rules\nDo the thing.");
+    bundledReads.count = 0;
+    const result = await loadConstitution(
+      resolve({ profile: "standard", rules: { mode: "append", files: ["TEAM.md"] } }),
+      dir,
+    );
+    expect(result.source).toBe("bundled");
+    expect(result.constitution).toContain("Quality Bar");
+    expect(bundledReads.count).toBeGreaterThan(0);
   });
 
   it("discovers local .dev-framework/rules/*.md overrides", async () => {
