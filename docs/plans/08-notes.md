@@ -2218,9 +2218,15 @@ Conditional/measure-first dispositions (go/no-go):
   regex-only, so there is no internal re-parse for the seam to skip, and
   routing Pi through `checkToolCall` would mean synthesizing fake args —
   worse design. Pinned by a per-`tool_call` count test.
-- WP-16 null-constitution caching: NOT LANDED — caching null needs
-  file-input invalidation semantics the plan leaves open; repeated probes
-  stand.
+- WP-16 null-constitution caching: VERIFIED CLEAN, no change — the
+  per-step/turn re-probe (DSH pre-step, Pi `before_agent_start`) fires only
+  while constitution is null and is the late-discovery mechanism: a rule
+  file created mid-session is picked up next step with zero invalidation
+  machinery. Cost is a few local FS ops on events seconds apart
+  (unmeasured, negligible by inspection). Caching the null would trade
+  that for rules-dir mtime watching — a new staleness input of the class
+  plan 33 removes elsewhere. Concurrent-first-turn coalescing races events
+  seconds apart: theoretical contention, no live duplicate work shown.
 - WP-16 OpenCode child-ancestry lookup sharing: LANDED — concurrent
   first-walks share one in-flight promise (identity-guarded settle
   cleanup); generation-guarded commit so a `session.deleted` eviction
