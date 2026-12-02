@@ -1163,7 +1163,7 @@ claimed or implemented yet.
   specialist identity foundation.
 - [x] 47.3 Slice 2: direct-local-command guidance, eligibility/initialization
   early-outs, pre-commit probe single-flight, and DSH pre-abort early exits.
-- [ ] 47.4 Slice 3: concurrent drift coalescing, package-owned data reuse,
+- [x] 47.4 Slice 3: concurrent drift coalescing, package-owned data reuse,
   latest-state runtime writes, DSH mirror/startup cleanup, and known Pi child
   stamp suppression.
 - [ ] 47.5 Slice 4: restricted independent multi-file lint scheduling and
