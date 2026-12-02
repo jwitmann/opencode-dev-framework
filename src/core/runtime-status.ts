@@ -54,6 +54,36 @@ export function snapshotPath(directory: string): string {
 }
 
 /**
+ * Per-directory snapshot write state (plan 33 WP-09.3). `tail` serializes
+ * the file writes so concurrent stamps land in request order; `generation`
+ * is a monotonically increasing request counter claimed synchronously at
+ * stamp time, so an older scan that finishes late can recognize itself
+ * as stale and skip its write instead of overwriting newer state.
+ * Entries are removed when the tail drains; per-directory chains never
+ * block each other.
+ */
+interface DirectoryWriteState {
+  generation: number;
+  tail: Promise<void>;
+}
+
+const directoryWrites = new Map<string, DirectoryWriteState>();
+
+/**
+ * Claim the next snapshot request generation for a directory. Runs
+ * synchronously at stamp time so the order reflects request order even
+ * when the scans themselves complete out of order. Pair every claim
+ * with a `writeRuntimeStatus` carrying the same generation; an
+ * unclaimed (legacy) write chains without the staleness guard.
+ */
+export function claimSnapshotGeneration(directory: string): number {
+  const entry = directoryWrites.get(directory);
+  const generation = (entry?.generation ?? 0) + 1;
+  directoryWrites.set(directory, { generation, tail: entry?.tail ?? Promise.resolve() });
+  return generation;
+}
+
+/**
  * Package-owned framework version (plan 33 WP-09.2): the installed
  * package.json is immutable for a loaded package, so it reads once per
  * process instead of on every snapshot write. A writable development
@@ -98,17 +128,52 @@ async function resolveFrameworkVersionUncached(): Promise<string> {
 export async function writeRuntimeStatus(
   directory: string,
   partial: { idleHookVia: IdleHookVia; continuation: ContinuationState; templates?: TemplateState },
+  generation?: number,
 ): Promise<void> {
+  const entry = directoryWrites.get(directory);
+  const previous = entry?.tail ?? Promise.resolve();
+  let release!: () => void;
+  const tail = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  directoryWrites.set(directory, {
+    generation: generation ?? entry?.generation ?? 0,
+    tail,
+  });
   try {
-    const status: RuntimeStatus = {
-      frameworkVersion: await resolveFrameworkVersion(),
-      ...partial,
-      updatedAt: new Date().toISOString(),
-    };
-    await mkdir(join(directory, RUNTIME_STATUS_DIR), { recursive: true });
-    await writeFile(snapshotPath(directory), `${JSON.stringify(status, null, 2)}\n`, "utf8");
-  } catch {
-    // Best-effort only: runtime reporting must never break the gate.
+    // Only the file write serializes: scans stay concurrent upstream
+    // (sharing one operation via the WP-09.1 single-flight) while the
+    // writes land in turn order.
+    await previous;
+    // Latest-requested-state-wins: a newer stamp claimed a higher
+    // generation while this request was queued, so it will write fresher
+    // state on a later turn — landing this older write now would briefly
+    // (or, under a failed successor, durably) regress the snapshot.
+    // NOTE: this orders sibling top-level stamps. A specialist-child
+    // mount claims a newer generation like any other stamp, so keeping
+    // child snapshots out of the parent's file is a stamping decision
+    // (WP-09.4 suppression), not something the generation can see.
+    const latest = directoryWrites.get(directory);
+    if (generation !== undefined && latest !== undefined && latest.generation !== generation) {
+      return;
+    }
+    try {
+      const status: RuntimeStatus = {
+        frameworkVersion: await resolveFrameworkVersion(),
+        ...partial,
+        updatedAt: new Date().toISOString(),
+      };
+      await mkdir(join(directory, RUNTIME_STATUS_DIR), { recursive: true });
+      await writeFile(snapshotPath(directory), `${JSON.stringify(status, null, 2)}\n`, "utf8");
+    } catch {
+      // Best-effort only: runtime reporting must never break the gate.
+    }
+  } finally {
+    const current = directoryWrites.get(directory);
+    if (current !== undefined && current.tail === tail) {
+      directoryWrites.delete(directory);
+    }
+    release();
   }
 }
 

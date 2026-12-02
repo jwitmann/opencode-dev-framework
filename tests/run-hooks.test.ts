@@ -8,7 +8,13 @@ import { createChangedFileTracker } from "../src/core/gate";
 import { createPassCache } from "../src/core/harness";
 import type { RunCommand } from "../src/core/host";
 import { createLintLimiter } from "../src/core/lint";
-import { ensurePrecommitProbed, type HookState, runPerEditLint } from "../src/core/run-hooks";
+import {
+  ensurePrecommitProbed,
+  type HookState,
+  runPerEditLint,
+  stampRuntimeStatus,
+} from "../src/core/run-hooks";
+import { readRuntimeStatus } from "../src/core/runtime-status";
 import { snapshotEnforceable } from "../src/core/weakening";
 
 /**
@@ -175,5 +181,48 @@ describe("ensurePrecommitProbed", () => {
     // One probe, but each edit still runs its own (skipped) lint.
     expect(probe.spawns()).toBe(1);
     expect(state.precommitAvailable).toBe(true);
+  });
+});
+
+describe("stampRuntimeStatus ordering (plan 33 WP-09.3)", () => {
+  let directory: string;
+
+  beforeEach(() => {
+    directory = mkdtempSync(join(tmpdir(), "odf-stamp-"));
+  });
+
+  afterEach(() => {
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  /** Poll a fire-and-forget stamp until its snapshot lands (or time out). */
+  async function awaitSnapshot(): Promise<void> {
+    const started = Date.now();
+    for (;;) {
+      if ((await readRuntimeStatus(directory)) !== null) {
+        return;
+      }
+      if (Date.now() - started > 5000) {
+        throw new Error("runtime snapshot never landed");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  }
+
+  it("lands concurrent stamps newest-last", async () => {
+    stampRuntimeStatus(directory, "experimental.idle", "armed");
+    stampRuntimeStatus(directory, "experimental.idle", "idle");
+    await awaitSnapshot();
+    // Let a trailing write (if any) settle, then read the final state.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect((await readRuntimeStatus(directory))?.continuation).toBe("idle");
+  });
+
+  it("lands concurrent stamps newest-last in reverse order", async () => {
+    stampRuntimeStatus(directory, "experimental.idle", "idle");
+    stampRuntimeStatus(directory, "experimental.idle", "armed");
+    await awaitSnapshot();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect((await readRuntimeStatus(directory))?.continuation).toBe("armed");
   });
 });

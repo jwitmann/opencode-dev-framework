@@ -4,14 +4,20 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderRuntimeStatus } from "../src/core/format-status";
 import {
-  type RuntimeStatus,
+  claimSnapshotGeneration,
   invalidateFrameworkVersionCache,
+  type RuntimeStatus,
   readRuntimeStatus,
   snapshotPath,
   writeRuntimeStatus,
 } from "../src/core/runtime-status";
 
 const packageJsonReads = vi.hoisted(() => ({ count: 0 }));
+
+const fileWrites = vi.hoisted(() => ({
+  count: 0,
+  gate: null as null | ((path: unknown) => Promise<void>),
+}));
 
 // Counting call-through wrapper (plan 33 WP-09.2): every other fs
 // operation behaves identically; only package.json reads are counted,
@@ -26,6 +32,14 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       }
       return (original.readFile as (...args: unknown[]) => Promise<unknown>)(path, ...rest);
     }) as typeof original.readFile,
+    writeFile: (async (...args: unknown[]) => {
+      fileWrites.count += 1;
+      const gate = fileWrites.gate;
+      if (gate !== null) {
+        await gate(args[0]);
+      }
+      return (original.writeFile as (...args: unknown[]) => Promise<unknown>)(...args);
+    }) as typeof original.writeFile,
   };
 });
 
@@ -192,6 +206,75 @@ describe("runtime status snapshot", () => {
     invalidateFrameworkVersionCache();
     await writeRuntimeStatus(dir, partial);
     expect(packageJsonReads.count).toBe(cold * 2);
+  });
+
+  it("drops a superseded write so the newest request wins", async () => {
+    const armed = { idleHookVia: "experimental.idle", continuation: "armed" } as const;
+    const idle = { idleHookVia: "experimental.idle", continuation: "idle" } as const;
+    fileWrites.count = 0;
+    // Claim order is request order (both synchronous): the older armed
+    // request must skip its file write once the newer idle request
+    // exists, so only one snapshot lands and it reads idle.
+    const older = writeRuntimeStatus(dir, armed, claimSnapshotGeneration(dir));
+    const newer = writeRuntimeStatus(dir, idle, claimSnapshotGeneration(dir));
+    await Promise.all([older, newer]);
+    expect((await readRuntimeStatus(dir))?.continuation).toBe("idle");
+    expect(fileWrites.count).toBe(1);
+  });
+
+  it("keeps newest-wins when the older request is armed-last", async () => {
+    const armed = { idleHookVia: "experimental.idle", continuation: "armed" } as const;
+    const idle = { idleHookVia: "experimental.idle", continuation: "idle" } as const;
+    fileWrites.count = 0;
+    const older = writeRuntimeStatus(dir, idle, claimSnapshotGeneration(dir));
+    const newer = writeRuntimeStatus(dir, armed, claimSnapshotGeneration(dir));
+    await Promise.all([older, newer]);
+    expect((await readRuntimeStatus(dir))?.continuation).toBe("armed");
+    expect(fileWrites.count).toBe(1);
+  });
+
+  it("still chains unclaimed writes in call order", async () => {
+    const first = { idleHookVia: "experimental.idle", continuation: "armed" } as const;
+    const second = { idleHookVia: "experimental.idle", continuation: "idle" } as const;
+    fileWrites.count = 0;
+    await Promise.all([writeRuntimeStatus(dir, first), writeRuntimeStatus(dir, second)]);
+    expect((await readRuntimeStatus(dir))?.continuation).toBe("idle");
+    expect(fileWrites.count).toBe(2);
+  });
+
+  it("serializes per directory without blocking other directories", async () => {
+    const other = mkdtempSync(join(tmpdir(), "df-runtime-other-"));
+    try {
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      // Hold only this directory's snapshot file: every other
+      // directory's write must flow through while it is held.
+      fileWrites.gate = async (path) => {
+        if (typeof path === "string" && path.startsWith(dir)) {
+          await held;
+        }
+      };
+      const partial = { idleHookVia: "experimental.idle", continuation: "armed" } as const;
+      const gated = writeRuntimeStatus(dir, partial, claimSnapshotGeneration(dir));
+      // The gated write has started once its file write is attempted.
+      const started = Date.now();
+      while (fileWrites.count === 0) {
+        if (Date.now() - started > 5000) {
+          throw new Error("gated write never started");
+        }
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      await writeRuntimeStatus(other, partial, claimSnapshotGeneration(other));
+      expect((await readRuntimeStatus(other))?.continuation).toBe("armed");
+      release();
+      await gated;
+      expect((await readRuntimeStatus(dir))?.continuation).toBe("armed");
+    } finally {
+      fileWrites.gate = null;
+      rmSync(other, { recursive: true, force: true });
+    }
   });
 });
 

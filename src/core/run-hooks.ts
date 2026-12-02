@@ -26,7 +26,12 @@ import {
 } from "./lint.js";
 import type { LogFn, LogLevel } from "./logger.js";
 import { loadConstitution } from "./rules.js";
-import { type IdleHookVia, type TemplateState, writeRuntimeStatus } from "./runtime-status.js";
+import {
+  claimSnapshotGeneration,
+  type IdleHookVia,
+  type TemplateState,
+  writeRuntimeStatus,
+} from "./runtime-status.js";
 import type { HostSeams, ResolvedConfig } from "./types.js";
 import { checkTemplateUpdates, summarizeDrift } from "./update.js";
 import type { EnforceableSnapshot } from "./weakening.js";
@@ -368,7 +373,11 @@ export function stampIdleHandled(state: HookState, sessionID: string): void {
 
 /**
  * Best-effort runtime snapshot for `/df-runtime`: hook state plus template
- * drift, fire-and-forget (never throws, never blocks the caller).
+ * drift, fire-and-forget (never throws, never blocks the caller). The
+ * request generation is claimed synchronously so concurrent stamps keep
+ * request order even when their scans finish out of order; the writer
+ * serializes per directory and drops writes superseded by a newer stamp
+ * (plan 33 WP-09.3).
  */
 export function stampRuntimeStatus(
   directory: string,
@@ -376,6 +385,7 @@ export function stampRuntimeStatus(
   continuation: "idle" | "fallback" | "armed",
   skillMirrorRoot?: string,
 ): void {
+  const generation = claimSnapshotGeneration(directory);
   void (async () => {
     let templates: TemplateState | undefined;
     try {
@@ -383,7 +393,7 @@ export function stampRuntimeStatus(
     } catch {
       // Best-effort: the snapshot renders without template state.
     }
-    await writeRuntimeStatus(directory, { idleHookVia, continuation, templates });
+    await writeRuntimeStatus(directory, { idleHookVia, continuation, templates }, generation);
   })();
 }
 
