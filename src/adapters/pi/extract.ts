@@ -202,17 +202,8 @@ export function extractPiShellTargets(toolName: string, command: string): string
 }
 
 /**
- * Pi's only in-process parentage signal: a tool call made by another
- * tool carries `parentToolCallId` (`<calling id>/<n>`). Named `has*`
- * (not `isChild*` like DSH's `isChildAgent`) because it reports the
- * presence of a parent id, not child status — out-of-process Pi
- * subagents share no session with the parent, so dispatched reviewers
- * carry an explicit role instead (session id, opt-in env flag); this
- * nested-call signal remains the parent evidence the review-artifact
- * guard acts on.
+ * Assistant text of the last assistant message in one JSON-mode stdout.
  */
-
-/** Assistant text of the last assistant message in one JSON-mode stdout. */
 export function extractPiAssistantText(stdout: string): string | null {
   // Backward scan (plan 33 WP-15): large outputs parse only the tail —
   // the verdict is the last qualifying assistant `message_end`, and raw
@@ -259,6 +250,16 @@ export function extractPiAssistantText(stdout: string): string | null {
   return null;
 }
 
+/**
+ * Pi's only in-process parentage signal: a tool call made by another
+ * tool carries `parentToolCallId` (`<calling id>/<n>`). Named `has*`
+ * (not `isChild*` like DSH's `isChildAgent`) because it reports the
+ * presence of a parent id, not child status — out-of-process Pi
+ * subagents share no session with the parent, so dispatched reviewers
+ * carry an explicit role instead (session id, opt-in env flag); this
+ * nested-call signal remains the parent evidence the review-artifact
+ * guard acts on.
+ */
 export function hasParentToolCall(event: { parentToolCallId?: unknown }): boolean {
   return typeof event.parentToolCallId === "string" && event.parentToolCallId !== "";
 }

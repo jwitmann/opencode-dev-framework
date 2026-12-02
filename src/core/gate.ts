@@ -267,6 +267,20 @@ export async function runGate(
       existsSync(toAbsolutePath(file, options?.cwd)),
     ));
 
+  // Timing parity (plan 33 review hardening): when any configured template
+  // (test or acceptance) consumes `{files}`, snapshot existence up front —
+  // the same point the old eager filter ran — so a mid-run deletion lands
+  // in `ghostRace` instead of silently narrowing argv. When nothing
+  // consumes `{files}`, the stat never runs at all.
+  const testTemplateForScope =
+    config.gate.scope === "changed" ? config.commands.test_changed : config.commands.test;
+  if (
+    (config.gate.run_tests && (testTemplateForScope?.includes("{files}") ?? false)) ||
+    config.gate.acceptance.some((check) => check.command.includes("{files}"))
+  ) {
+    getExistingFiles();
+  }
+
   if (config.gate.run_tests) {
     const template =
       config.gate.scope === "changed" ? config.commands.test_changed : config.commands.test;

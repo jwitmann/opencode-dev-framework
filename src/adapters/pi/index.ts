@@ -2161,6 +2161,12 @@ export default function (pi: PiApi): void {
       await safeLog(state, "warn", `specialist timed out or aborted (${kind})`, {
         sessionID: sessionId,
       });
+      // Deliberately no cleanup (plan 33 review hardening): a kill proves
+      // neither death nor whose arm won. The watchdog may have fired while
+      // the host-owned child is still alive, and a host transport may
+      // ignore the abort signal entirely — removing a live child's session
+      // dir is never worth the reclaimed temp space. OS temp reclamation
+      // is the backstop; the killed-keeps-dir test pins this choice.
       return {
         line: `- [${kind}] unavailable (timed out or aborted): perform this review inline.`,
         ok: false,
