@@ -457,7 +457,6 @@ describe("Plan 33 WP-02: FileEditDrain core", () => {
       expect(Object.keys(event).sort()).toEqual(["keyKind", "outcome", "trailing"]);
     }
   });
-});
 
   it("runs a trailing cycle after a failing cycle with a parked arrival", async () => {
     const events: EditDrainEvent[] = [];
@@ -483,9 +482,9 @@ describe("Plan 33 WP-02: FileEditDrain core", () => {
     };
     const firstP = drain.run({ filePath: "a.ts", generation: 0, work });
     // Let the first cycle start before the concurrent arrival lands.
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await sleep(10);
     const secondP = drain.run({ filePath: "a.ts", generation: 0, work });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await sleep(10);
     release();
     // Both participants receive the trailing cycle's result: the final
     // bytes are always linted, and the parked arrival is never rejected
@@ -493,11 +492,7 @@ describe("Plan 33 WP-02: FileEditDrain core", () => {
     await expect(firstP).resolves.toBe("trailing-ok");
     await expect(secondP).resolves.toBe("trailing-ok");
     expect(calls).toBe(2);
-    expect(events.map((event) => event.outcome)).toEqual([
-      "coalesced",
-      "error",
-      "ok",
-    ]);
+    expect(events.map((event) => event.outcome)).toEqual(["coalesced", "error", "ok"]);
   });
 
   it("rejects quiescent waiters when the only cycle fails", async () => {
@@ -510,3 +505,4 @@ describe("Plan 33 WP-02: FileEditDrain core", () => {
     });
     await expect(firstP).rejects.toBe(failure);
   });
+});
