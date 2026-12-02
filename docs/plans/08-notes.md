@@ -2207,13 +2207,13 @@ Conditional/measure-first dispositions (go/no-go):
   contract; truncating gate failures to save memory is not justified.
 - Absent Pi goal-provider probing: LEAVE UNCHANGED per plan (supports
   late-loading providers; only short negative backoff if ever measured).
-- WP-15 shell-redirect reuse / repeated shell parsing / parser allocations:
-  LANDED after user review (parse-once pairs + module-scope hoists): one
-  tokenization per hook shared across artifact duty and guard tiers via the
-  `PreparsedShell` seam; pure parser predicates and arg-writer sets hoisted
-  to module scope. Pi still parses via its own locals (pre-existing
-  per-adapter wiring) — remaining coverage gap if a future slice wants
-  parse-once everywhere.
+- Pi parse-once gap: VERIFIED CLEAN, no change — the pre-hook already
+  parses once per `tool_call` (shared by artifact duty and guard tiers)
+  and the post-hook parses once for tracking; pre/post sharing would need
+  cross-call memoization, which the plan forbids. `decideShellGuard` is
+  regex-only, so there is no internal re-parse for the seam to skip, and
+  routing Pi through `checkToolCall` would mean synthesizing fake args —
+  worse design. Pinned by a per-`tool_call` count test.
 - WP-16 null-constitution caching: NOT LANDED — caching null needs
   file-input invalidation semantics the plan leaves open; repeated probes
   stand.

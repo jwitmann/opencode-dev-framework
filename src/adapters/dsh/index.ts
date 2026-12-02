@@ -446,7 +446,7 @@ function runOverSubprocess(ctx: DshContext, directory: string) {
       timedOut = true;
       controller.abort();
     }, timeoutMs);
-    // An outer abort (turnDEV dead mid-command) kills the child through
+    // An outer abort (turn dead mid-command) kills the child through
     // the same controller; only the flag records which side fired, so a
     // timeout still reports timeout and an abort reports cancelled.
     let outerAborted = false;

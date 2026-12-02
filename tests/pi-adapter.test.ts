@@ -81,6 +81,7 @@ vi.mock("../src/core/rules", async (importOriginal) => {
 });
 
 const artifactReadCounts = vi.hoisted(() => ({ count: 0 }));
+const shellTargetParseCounts = vi.hoisted(() => ({ count: 0 }));
 
 // Counts pre-flight artifact-state reads (plan 33 WP-06.1): the wrapper
 // calls through to the real implementation, so behavior is unchanged and
@@ -92,6 +93,20 @@ vi.mock("../src/core/harness", async (importOriginal) => {
     artifactStateFirst: async (...args: Parameters<typeof original.artifactStateFirst>) => {
       artifactReadCounts.count += 1;
       return original.artifactStateFirst(...args);
+    },
+  };
+});
+
+// Counts shell-target parses per hook (plan 33 WP-15): passthrough, so
+// verdicts are unchanged; the parse-once test proves one tokenization per
+// tool_call instead of one per guard tier.
+vi.mock("../src/adapters/pi/extract", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../src/adapters/pi/extract")>();
+  return {
+    ...original,
+    extractPiShellTargets: (...args: Parameters<typeof original.extractPiShellTargets>) => {
+      shellTargetParseCounts.count += 1;
+      return original.extractPiShellTargets(...args);
     },
   };
 });
@@ -673,6 +688,17 @@ describe("pi adapter slice 2: pre-flight and guardrails", () => {
       toolCallEvent("write", { path: "src/app.ts", content: "x" }),
     );
     expect(result).toBeUndefined();
+  });
+
+  it("parses shell redirect targets once per tool_call (plan 33 WP-15)", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    shellTargetParseCounts.count = 0;
+    // Benign redirect: the artifact duty and the guard tiers share the
+    // one parse. tool_call/tool_result sharing stays out by design —
+    // separate invocations, and cross-call memoization is forbidden.
+    const result = await guard(dir, "s-1", toolCallEvent("bash", { command: "echo hi > out.txt" }));
+    expect(result).toBeUndefined();
+    expect(shellTargetParseCounts.count).toBe(1);
   });
 
   it("denies protected relative and absolute paths", async () => {
