@@ -291,11 +291,7 @@ describe("runGate", () => {
     expect(report.ok).toBe(true);
     const testCall = calls.find((c) => c.command[0] === "vitest");
     expect(testCall?.command).toEqual(["vitest", "related", "a.ts", "b.ts"]);
-    expect(calls.find((c) => c.command[0] === "audit")?.command).toEqual([
-      "audit",
-      "a.ts",
-      "b.ts",
-    ]);
+    expect(calls.find((c) => c.command[0] === "audit")?.command).toEqual(["audit", "a.ts", "b.ts"]);
     // One memoized pass, shared by the test step and the acceptance check.
     expect(statCount.count).toBe(2);
   });

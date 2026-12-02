@@ -263,7 +263,9 @@ export async function runGate(
   // consumes it.
   let existingCache: string[] | undefined;
   const getExistingFiles = (): string[] =>
-    (existingCache ??= changedFiles.filter((file) => existsSync(toAbsolutePath(file, options?.cwd))));
+    (existingCache ??= changedFiles.filter((file) =>
+      existsSync(toAbsolutePath(file, options?.cwd)),
+    ));
 
   if (config.gate.run_tests) {
     const template =

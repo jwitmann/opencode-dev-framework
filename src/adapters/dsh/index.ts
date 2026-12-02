@@ -1545,12 +1545,9 @@ export function apply(ctx: DshContext): void {
                     cycleOutcomes.push(linted);
                   }
                   if (!linted.skipped) {
-                    await safeLog(
-                      state,
-                      isLintFailure(linted) ? "error" : "info",
-                      lintSummary,
-                      { filePath },
-                    );
+                    await safeLog(state, isLintFailure(linted) ? "error" : "info", lintSummary, {
+                      filePath,
+                    });
                   }
                 }
                 return { reports: cycleReports, lintOutcomes: cycleOutcomes };
