@@ -1938,6 +1938,7 @@ export default function (pi: PiApi): void {
       args: string[],
       signal: AbortSignal | undefined,
     ) => Promise<PiExecResult>;
+    invocation: { command: string; prefixArgs: string[] };
   }): Promise<{ line: string; ok: boolean }> {
     const { state, kind, brief, sessionId, changedFiles, gateSummary, modelRef, signal, exec } =
       input;
@@ -1970,7 +1971,7 @@ export default function (pi: PiApi): void {
       "and do not invoke dev_framework_* tools (they refuse child sessions).\n\n" +
       `Changed files under review:\n${changedFiles.map((file) => `- ${file}`).join("\n")}\n\n` +
       `Gate summary for this block:\n${reviewerGateBrief(gateSummary)}`;
-    const { command, prefixArgs } = resolvePiInvocation();
+    const { command, prefixArgs } = input.invocation;
     const argv = [
       ...prefixArgs,
       "--mode",
@@ -2143,6 +2144,10 @@ export default function (pi: PiApi): void {
     const briefTexts = await Promise.all(
       SPECIALIST_KINDS.map((kind) => loadSpecialistBrief(kind, directory)),
     );
+    // One `pi` invocation for the whole dispatch (plan 33 WP-12.3): the
+    // runtime probe performs a filesystem check, so resolve it once, not
+    // once per reviewer child.
+    const invocation = resolvePiInvocation();
     const signature = await computeSpecialistSignature({
       reason,
       changedFiles,
@@ -2185,6 +2190,7 @@ export default function (pi: PiApi): void {
           directory,
           signal,
           exec,
+          invocation,
         }),
       ),
     );

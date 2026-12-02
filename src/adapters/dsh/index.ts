@@ -1213,26 +1213,14 @@ export function apply(ctx: DshContext): void {
     gateSummary: string,
     signal?: AbortSignal,
     briefOverride?: string,
+    // Batch setup shared by one dispatch (plan 33 WP-12.3): the caller
+    // probed the provider once and loaded every kind's brief up front, so
+    // per-child setup performs no extra I/O or capability lookups.
+    spawnSeam?: DshSubagents,
+    structuredCapable = false,
   ): Promise<string | null> {
-    let subagents: DshSubagents | undefined;
-    try {
-      subagents = ctx.subagents;
-    } catch {
-      subagents = undefined;
-    }
-    if (typeof subagents?.startActivation !== "function") {
+    if (typeof spawnSeam?.startActivation !== "function") {
       return null;
-    }
-    // Capability probe (plan 27): `outputSchema` is per-provider — the
-    // host rejects a start that needs an unsupported capability, so probe
-    // the exact provider this start will use and degrade to the
-    // closing-text path on any doubt (absent seam, unknown provider,
-    // throwing probe). Never throws out of dispatch.
-    let structuredCapable = false;
-    try {
-      structuredCapable = subagents.getProvider("spawn")?.capabilities?.outputSchema === true;
-    } catch {
-      structuredCapable = false;
     }
     try {
       specialistCounter += 1;
@@ -1249,7 +1237,7 @@ export function apply(ctx: DshContext): void {
           ? `\n\nAlso report each finding with the structured-output tool ` +
             `(one entry per finding), then close with a short text summary as usual.`
           : "");
-      const activation = await subagents.startActivation({
+      const activation = await spawnSeam.startActivation({
         provider: "spawn",
         label: `odf specialist review (${kind})`,
         name,
@@ -1822,9 +1810,24 @@ export function apply(ctx: DshContext): void {
       ) {
         // Briefs feed both the content-aware signature and every child
         // prompt: the same bytes identify the dispatch and instruct it.
-        const briefTexts: string[] = [];
-        for (const kind of SPECIALIST_KINDS) {
-          briefTexts.push(await loadSpecialistBrief(kind, state.directory));
+        // Loaded with bounded concurrency (one small read per kind) and
+        // the provider capability probed once per dispatch, not once per
+        // child (plan 33 WP-12.3 batch setup).
+        const briefTexts = await Promise.all(
+          SPECIALIST_KINDS.map((kind) => loadSpecialistBrief(kind, state.directory)),
+        );
+        let spawnSeam: DshSubagents | undefined;
+        try {
+          spawnSeam = ctx.subagents;
+        } catch {
+          spawnSeam = undefined;
+        }
+        let structuredCapable = false;
+        try {
+          structuredCapable =
+            spawnSeam?.getProvider("spawn")?.capabilities?.outputSchema === true;
+        } catch {
+          structuredCapable = false;
         }
         // Live revalidation (plan 33 WP-12.1): the signature fingerprints
         // current scope bytes, config, and briefs right now. Equality with
@@ -1856,6 +1859,8 @@ export function apply(ctx: DshContext): void {
               message,
               signal,
               briefTexts[index],
+              spawnSeam,
+              structuredCapable,
             );
             if (name !== null) {
               dispatched.push(name);

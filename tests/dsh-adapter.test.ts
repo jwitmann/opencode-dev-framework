@@ -3049,8 +3049,7 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
     expect(started).toHaveLength(6);
   });
 
-  it("a partial dispatch never records the reuse key (plan 33 WP-12)", async () => {
-    writeConfig(directory, "profile: standard\n");
+  it("a partial dispatch never records the reuse key (plan 33 WP-12)", async () => {    writeConfig(directory, "profile: standard\n");
     const { ctx, captured } = stubContext();
     const started: Array<Record<string, unknown>> = [];
     (ctx as unknown as Record<string, unknown>).subagents = {
@@ -3079,6 +3078,24 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
     // Two kinds still pending: only the failed kind retries.
     expect(started).toHaveLength(4);
     expect((started[3].label as string).includes("style-enforcer")).toBe(true);
+  });
+
+  it("probes the provider once per dispatch, not once per child (plan 33 WP-12)", async () => {
+    writeConfig(directory, "profile: standard\n");
+    const { ctx, captured } = stubContext();
+    let probes = 0;
+    (ctx as unknown as Record<string, unknown>).subagents = {
+      getProvider: (name: string) => {
+        probes += 1;
+        return { name };
+      },
+      startActivation: async (request: Record<string, unknown>) => ({
+        name: request.name,
+      }),
+    };
+    apply(ctx);
+    await blockOnce(captured);
+    expect(probes).toBe(1);
   });
 });
 

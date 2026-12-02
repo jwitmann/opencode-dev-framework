@@ -2799,6 +2799,10 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
       // the lead-facing continuation, not in each child prompt.
       expect(task).not.toContain("Suggested review skeleton");
     }
+    // One invocation resolved per dispatch (plan 33 WP-12.3 batch setup):
+    // every reviewer child launches through the same resolved command.
+    const commands = piCalls.map((call) => call.command);
+    expect(new Set(commands).size).toBe(1);
     expect(result?.continue).toBe(true);
     const body = String(
       (result?.entries?.at(-1) as { content?: unknown } | undefined)?.content ?? "",
