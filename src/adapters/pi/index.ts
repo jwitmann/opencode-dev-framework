@@ -1067,12 +1067,14 @@ export default function (pi: PiApi): void {
       unknownScope = null;
     } else {
       sessions.delete(sessionId);
-      // Factory-level phase tag for the `settlement-singleflight`
-      // counter: the ownership `finally` clears it on every evaluated
-      // path, but a shutdown landing mid-settlement would otherwise
-      // orphan the entry and mislabel a later same-id overlap rejection.
-      settlementPhase.delete(sessionId);
     }
+    // Factory-level phase tag for the `settlement-singleflight`
+    // counter: the ownership `finally` clears it on every evaluated
+    // path, but a shutdown landing mid-settlement would otherwise
+    // orphan the entry and mislabel a later same-key overlap rejection.
+    // Unconditional: the unknown-identity path can hold the "unknown"
+    // key mid-settlement exactly like a known session.
+    settlementPhase.delete(sessionId);
     // The active state is only a status projection. Clear it when this
     // exact session owns it; a sibling shutting down must not clear it.
     if (scope !== undefined && scope !== null && getActiveState() === scope.state) {
