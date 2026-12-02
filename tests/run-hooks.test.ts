@@ -2,10 +2,14 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createBlockStore, createStuckSnapshotStore } from "../src/core/block-store";
 import { clearConfigCache, loadConfig } from "../src/core/config";
+import { createChangedFileTracker } from "../src/core/gate";
+import { createPassCache } from "../src/core/harness";
 import type { RunCommand } from "../src/core/host";
 import { createLintLimiter } from "../src/core/lint";
 import { ensurePrecommitProbed, type HookState, runPerEditLint } from "../src/core/run-hooks";
+import { snapshotEnforceable } from "../src/core/weakening";
 
 /**
  * Plan 33 WP-07: the pre-commit capability probe is single-flighted on the
@@ -22,19 +26,20 @@ describe("ensurePrecommitProbed", () => {
 
   function stubState(overrides: { run: RunCommand }): HookState {
     writeProfile("profile: standard\nprecommit: auto\n");
+    const config = loadConfig(directory);
     return {
       directory,
-      config: loadConfig(directory),
+      config,
       log: (async () => {}) as HookState["log"],
       run: overrides.run,
-      tracker: undefined as unknown as HookState["tracker"],
+      tracker: createChangedFileTracker(),
       constitution: null,
-      initialEnforceable: undefined as unknown as HookState["initialEnforceable"],
+      initialEnforceable: snapshotEnforceable(config),
       blockCounts: new Map(),
-      blocks: undefined as unknown as HookState["blocks"],
-      stuckSnapshots: undefined as unknown as HookState["stuckSnapshots"],
-      lintLimiter: undefined as unknown as HookState["lintLimiter"],
-      passCache: undefined as unknown as HookState["passCache"],
+      blocks: createBlockStore(undefined),
+      stuckSnapshots: createStuckSnapshotStore(undefined),
+      lintLimiter: createLintLimiter(),
+      passCache: createPassCache(),
       sessionIgnores: [],
       lastConfigCheck: 0,
       lastIdleHandled: new Map(),
@@ -156,7 +161,6 @@ describe("ensurePrecommitProbed", () => {
     const logged: string[] = [];
     const state = {
       ...stubState({ run: probe.run }),
-      lintLimiter: createLintLimiter(),
       log: (async (_level: unknown, message: unknown) => {
         logged.push(String(message));
       }) as HookState["log"],

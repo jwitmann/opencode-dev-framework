@@ -752,6 +752,17 @@ function isProfileOff(state: HookState): boolean {
 }
 
 /**
+ * Abort predicate for turn-stopping checks (plan 33 WP-08). Spells the
+ * file's established `signal?.aborted === true` idiom in one place; call
+ * sites stay function-boundary reads so an abort landing mid-gate is
+ * visible to later checks (an inline `=== true` at entry would narrow the
+ * signal type and break the post-await comparisons under `tsc`).
+ */
+function isTurnAborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true;
+}
+
+/**
  * Child-session predicate for the review-duty guard. DSH-native shape:
  * the host attaches the session header to the agent, so parentage is a
  * synchronous header read — no session lookup, no cache, no walk (all of
@@ -1396,6 +1407,18 @@ export function apply(ctx: DshContext): void {
       const command = extractDshCommand(exec);
       const redirectTargets = command !== undefined ? extractRedirectTargets(command) : [];
       const paths = [...new Set([...extractDshPaths(exec), ...redirectTargets])];
+      // Header-less apply_patch diagnostic (plan 33 WP-06.4 review): this
+      // helper only fires when `paths` is empty, so it must run before the
+      // early return below — mirroring the pre-execute call order.
+      const execArgs = exec.arguments;
+      warnApplyPatchSkip(
+        state,
+        exec,
+        typeof execArgs === "object" && execArgs !== null
+          ? (execArgs as Record<string, unknown>).input
+          : undefined,
+        paths,
+      );
       if (paths.length === 0) {
         return next();
       }
@@ -1415,12 +1438,6 @@ export function apply(ctx: DshContext): void {
       if (result.isError) {
         return next();
       }
-      const execArgs = exec.arguments;
-      const rawInput =
-        typeof execArgs === "object" && execArgs !== null
-          ? (execArgs as Record<string, unknown>).input
-          : undefined;
-      warnApplyPatchSkip(state, exec, rawInput, paths);
       // Pre-commit capability single-flight (plan 33 WP-07): concurrent
       // post-executes share one probe on the mount state, then lint
       // separately. Skipped entirely when linting is off.
@@ -1672,7 +1689,7 @@ export function apply(ctx: DshContext): void {
       // runtime stamp, specialist start, steer, or followup. Fresh reads
       // (not one top-level boolean): an abort landing mid-gate must be
       // visible to the post-await check below.
-      if (signal?.aborted ?? false) {
+      if (isTurnAborted(signal)) {
         return;
       }
       // Children owe no review duty: the artifact belongs to the
@@ -1715,7 +1732,7 @@ export function apply(ctx: DshContext): void {
       // (not reused from entry) so an abort that arrived during the gate
       // evaluation is honored. Mid-gate process cancellation itself
       // stays WP-13 work.
-      if (signal?.aborted ?? false) {
+      if (isTurnAborted(signal)) {
         return;
       }
       const message = await actOnVerdict(state, verdict);

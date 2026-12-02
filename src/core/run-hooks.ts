@@ -264,7 +264,7 @@ export async function actOnVerdict(
 /**
  * Ensure the `pre-commit` availability probe has run for this project
  * generation, single-flighting concurrent callers onto one operation
- * (plan 33 WP-07). The in-flight promise lives on the per-project slot
+ * (plan 33 WP-07). The in-flight promise lives on the per-project state
  * (DSH mount state, OpenCode directory state, Pi factory base) so sessions
  * sharing a generation spawn once; the runner stays caller-supplied and is
  * never cached beyond the probe itself. No probe runs when linting is off.
@@ -272,36 +272,36 @@ export async function actOnVerdict(
  * ordinary nonzero result caches as `false`, exactly as before.
  */
 export async function ensurePrecommitProbed(
-  slot: HookState,
+  state: HookState,
   run: RunCommand,
   directory?: string,
 ): Promise<void> {
-  if (slot.config.precommit !== "auto" || slot.precommitAvailable !== undefined) {
+  if (state.config.precommit !== "auto" || state.precommitAvailable !== undefined) {
     return;
   }
-  if (!slot.config.on_edit.lint) {
+  if (!state.config.on_edit.lint) {
     return;
   }
-  const inFlight = slot.precommitProbe;
+  const inFlight = state.precommitProbe;
   if (inFlight === undefined) {
     const probe = detectPreCommitAvailability(run, directory);
-    slot.precommitProbe = probe;
+    state.precommitProbe = probe;
     try {
-      slot.precommitAvailable = await probe;
+      state.precommitAvailable = await probe;
     } catch (error) {
       // Never pin a probe failure: clear and rethrow so the caller fails
       // open exactly as today and the next call retries with a fresh
       // operation.
-      slot.precommitAvailable = undefined;
+      state.precommitAvailable = undefined;
       throw error;
     } finally {
-      if (slot.precommitProbe === probe) {
-        slot.precommitProbe = undefined;
+      if (state.precommitProbe === probe) {
+        state.precommitProbe = undefined;
       }
     }
     return;
   }
-  slot.precommitAvailable = await inFlight;
+  state.precommitAvailable = await inFlight;
 }
 
 /**

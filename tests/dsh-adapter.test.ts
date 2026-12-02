@@ -35,8 +35,8 @@ const artifactReadCounts = vi.hoisted(() => ({ count: 0 }));
 // Counts pre-flight artifact-state reads (plan 33 WP-06.1): the wrapper
 // calls through to the real implementation, so behavior is unchanged and
 // the count proves eligible calls read once while ineligible calls skip.
-vi.mock("../src/core/harness.js", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../src/core/harness.js")>();
+vi.mock("../src/core/harness", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../src/core/harness")>();
   return {
     ...original,
     artifactStateFirst: async (...args: Parameters<typeof original.artifactStateFirst>) => {

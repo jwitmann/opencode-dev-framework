@@ -1161,7 +1161,7 @@ claimed or implemented yet.
 - [x] 47.2 Slice 1: WP-01 ignore-cache invalidation, WP-02 final-content lint
   drain/identity, WP-03 whole-settlement Pi single-flight, and WP-04 fresh
   specialist identity foundation.
-- [ ] 47.3 Slice 2: direct-local-command guidance, eligibility/initialization
+- [x] 47.3 Slice 2: direct-local-command guidance, eligibility/initialization
   early-outs, pre-commit probe single-flight, and DSH pre-abort early exits.
 - [ ] 47.4 Slice 3: concurrent drift coalescing, package-owned data reuse,
   latest-state runtime writes, DSH mirror/startup cleanup, and known Pi child
