@@ -1348,19 +1348,20 @@ export default function (pi: PiApi): void {
     if (base === null) {
       return undefined;
     }
-    // Pure command/path extraction first (plan 33 WP-06.2): results with
-    // no mutation paths return before config reload and session setup.
-    // Path-bearing results keep reload-first behavior below, and the
-    // off-profile check still runs against the reloaded config, never a
-    // stale in-memory one.
-    const command = extractPiCommand(event.toolName, event.input);
-    const shellTargets =
-      command === undefined ? [] : extractPiShellTargets(event.toolName, command);
-    const paths = [...new Set([...extractPiPaths(event.toolName, event.input), ...shellTargets])];
-    if (paths.length === 0) {
-      return undefined;
-    }
     try {
+      // Pure command/path extraction first (plan 33 WP-06.2): results
+      // with no mutation paths return before config reload and session
+      // setup. Path-bearing results keep reload-first behavior below,
+      // and the off-profile check still runs against the reloaded
+      // config, never a stale in-memory one. Extraction stays inside
+      // the fail-open try so a throwing envelope degrades as before.
+      const command = extractPiCommand(event.toolName, event.input);
+      const shellTargets =
+        command === undefined ? [] : extractPiShellTargets(event.toolName, command);
+      const paths = [...new Set([...extractPiPaths(event.toolName, event.input), ...shellTargets])];
+      if (paths.length === 0) {
+        return undefined;
+      }
       await reloadConfigIfChanged(base);
       const current = stateFor(ctx);
       if (current === null) {

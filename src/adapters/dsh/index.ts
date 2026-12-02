@@ -1386,17 +1386,19 @@ export function apply(ctx: DshContext): void {
   });
 
   ctx.on("tools/post-execute", async (exec, result, next) => {
-    // Pure command/path extraction first (plan 33 WP-06.2): results with
-    // no mutation paths return before config reload. Path-bearing results
-    // keep reload-first behavior below, and the off-profile check still
-    // runs against the reloaded config, never a stale in-memory one.
-    const command = extractDshCommand(exec);
-    const redirectTargets = command !== undefined ? extractRedirectTargets(command) : [];
-    const paths = [...new Set([...extractDshPaths(exec), ...redirectTargets])];
-    if (paths.length === 0) {
-      return next();
-    }
     try {
+      // Pure command/path extraction first (plan 33 WP-06.2): results
+      // with no mutation paths return before config reload.
+      // Path-bearing results keep reload-first behavior below, and the
+      // off-profile check still runs against the reloaded config, never
+      // a stale in-memory one. Extraction stays inside the fail-open
+      // try so a throwing envelope degrades as before.
+      const command = extractDshCommand(exec);
+      const redirectTargets = command !== undefined ? extractRedirectTargets(command) : [];
+      const paths = [...new Set([...extractDshPaths(exec), ...redirectTargets])];
+      if (paths.length === 0) {
+        return next();
+      }
       await reloadConfigIfChanged(state);
       // Only a fully-off profile skips tracking and lint: `protect_off`
       // stands down guardrails, not the per-edit evidence the gate reads —
