@@ -4,7 +4,8 @@
 > enforcement live-proven on stock `headless` (guard-deny, lint
 > `block`, pre-terminal completion block) and on `dsh-tui` (warn→ask, human
 > `df-goal`, review-block dispatch). Instruction pillar
-> (`agent/pre-step` constitution prepend), all nine `df-*`
+> (hidden `systemPrompt` constitution section, pre-step prepend
+> only as fallback), all nine `df-*`
 > commands (host-native, text-returning), and the `dev_framework_*`
 > agent tools are wired and live-proven; review
 > children dispatch with the read-only `odf-reviewer` preset where
@@ -145,11 +146,13 @@ profile, budget, review, and weakening semantics are in
 Command semantics are shared in the [command reference](commands.md). The
 following covers DSH registration, host services, and rendering only.
 
-- **Constitution**: `agent/pre-step` prepends the constitution, the
+- **Constitution**: a hidden `systemPrompt` section carries the constitution, the
   duty roster, and any startup drift mention once per session, so the
-  agent works under the contract from its first step (mirror of the
-  OpenCode context-hook injection; refreshes when the config
-  changes). Advisory-warn on load failure — the gates still enforce.
+  agent works under the contract from its first step without transcript
+  noise (mirror of the OpenCode system-prompt injection; refreshes when
+  the config changes). Where the host withholds the `systemPrompt`
+  seam, a pre-step prepend keeps the same contract visible but
+  functional. Advisory-warn on load failure — the gates still enforce.
 - **`df-goal <objective>`**: checks native `/goal` and the profile,
   wraps the objective with the verification contract exactly once,
   and creates the host goal — the DSH-native shape of `/df-goal`.
