@@ -1,14 +1,33 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderRuntimeStatus } from "../src/core/format-status";
 import {
   type RuntimeStatus,
+  invalidateFrameworkVersionCache,
   readRuntimeStatus,
   snapshotPath,
   writeRuntimeStatus,
 } from "../src/core/runtime-status";
+
+const packageJsonReads = vi.hoisted(() => ({ count: 0 }));
+
+// Counting call-through wrapper (plan 33 WP-09.2): every other fs
+// operation behaves identically; only package.json reads are counted,
+// proving the framework version resolves once per process.
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const original = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...original,
+    readFile: (async (path: unknown, ...rest: unknown[]) => {
+      if (typeof path === "string" && path.endsWith("package.json")) {
+        packageJsonReads.count += 1;
+      }
+      return (original.readFile as (...args: unknown[]) => Promise<unknown>)(path, ...rest);
+    }) as typeof original.readFile,
+  };
+});
 
 describe("runtime status snapshot", () => {
   let dir: string;
@@ -150,6 +169,29 @@ describe("runtime status snapshot", () => {
     );
     await writeRuntimeStatus(dir, { idleHookVia: "experimental.idle", continuation: "armed" });
     expect((await readRuntimeStatus(dir))?.idleHookVia).toBe("experimental.idle");
+  });
+
+  it("resolves the framework version once per process, not per write", async () => {
+    invalidateFrameworkVersionCache();
+    packageJsonReads.count = 0;
+    const partial = { idleHookVia: "experimental.idle", continuation: "armed" } as const;
+    await writeRuntimeStatus(dir, partial);
+    const cold = packageJsonReads.count;
+    expect(cold).toBeGreaterThan(0);
+    await writeRuntimeStatus(dir, partial);
+    await writeRuntimeStatus(dir, partial);
+    expect(packageJsonReads.count).toBe(cold);
+  });
+
+  it("re-reads the framework version after invalidation", async () => {
+    invalidateFrameworkVersionCache();
+    packageJsonReads.count = 0;
+    const partial = { idleHookVia: "none", continuation: "armed" } as const;
+    await writeRuntimeStatus(dir, partial);
+    const cold = packageJsonReads.count;
+    invalidateFrameworkVersionCache();
+    await writeRuntimeStatus(dir, partial);
+    expect(packageJsonReads.count).toBe(cold * 2);
   });
 });
 

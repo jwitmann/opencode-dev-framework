@@ -53,10 +53,30 @@ export function snapshotPath(directory: string): string {
   return join(directory, RUNTIME_STATUS_DIR, RUNTIME_STATUS_FILE);
 }
 
-/** Resolve the plugin version from the installed package.json. Works from
- * both `dist/` (production) and `src/` (vitest) layouts; "unknown" when
- * neither candidate parses. */
+/**
+ * Package-owned framework version (plan 33 WP-09.2): the installed
+ * package.json is immutable for a loaded package, so it reads once per
+ * process instead of on every snapshot write. A writable development
+ * checkout that edits its own version mid-process stays stale until
+ * `invalidateFrameworkVersionCache()` runs — same contract as the
+ * template caches in `installer.ts` (`invalidatePackageCaches`).
+ */
+let cachedFrameworkVersion: string | undefined;
+
+/** Drop the memoized framework version so the next write re-reads. */
+export function invalidateFrameworkVersionCache(): void {
+  cachedFrameworkVersion = undefined;
+}
+
 async function resolveFrameworkVersion(): Promise<string> {
+  if (cachedFrameworkVersion === undefined) {
+    cachedFrameworkVersion = await resolveFrameworkVersionUncached();
+  }
+  return cachedFrameworkVersion;
+}
+
+/** Uncached package.json version read (see above for the memo contract). */
+async function resolveFrameworkVersionUncached(): Promise<string> {
   const here = dirname(fileURLToPath(import.meta.url));
   const candidates = [join(here, "..", "package.json"), join(here, "..", "..", "package.json")];
   for (const candidate of candidates) {

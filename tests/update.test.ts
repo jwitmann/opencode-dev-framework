@@ -2,7 +2,13 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { installTemplates, listTemplateFiles, mirrorSkillsToDsh } from "../src/core/installer";
+import {
+  TEMPLATES_DIR,
+  installTemplates,
+  invalidatePackageCaches,
+  listTemplateFiles,
+  mirrorSkillsToDsh,
+} from "../src/core/installer";
 import {
   checkTemplateUpdates,
   composeUpdatePrompt,
@@ -19,6 +25,8 @@ const scanState = vi.hoisted(() => ({
   mirrorCalls: 0,
   failTemplatesNext: false,
 }));
+
+const packagedReads = vi.hoisted(() => ({ count: 0, root: "" }));
 
 // Counting call-through wrapper (plan 33 WP-09.1): behavior is unchanged
 // and the counts prove concurrent identical scans share one underlying
@@ -39,6 +47,29 @@ vi.mock("../src/core/installer", async (importOriginal) => {
     statusMirror: async (...args: Parameters<typeof original.statusMirror>) => {
       scanState.mirrorCalls += 1;
       return original.statusMirror(...args);
+    },
+  };
+});
+
+// Counting call-through wrapper for packaged source reads (plan 33
+// WP-09.2): every other fs operation behaves identically; only reads
+// under the shipment's templates directory are counted, proving the
+// mirror comparison reuses the sources the template scan loaded.
+vi.mock("node:fs", async (importOriginal) => {
+  const original = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...original,
+    promises: {
+      ...original.promises,
+      readFile: (async (path: unknown, ...rest: unknown[]) => {
+        if (typeof path === "string" && packagedReads.root !== "" && path.startsWith(packagedReads.root)) {
+          packagedReads.count += 1;
+        }
+        return (original.promises.readFile as (...args: unknown[]) => Promise<unknown>)(
+          path,
+          ...rest,
+        );
+      }) as typeof original.promises.readFile,
     },
   };
 });
@@ -140,6 +171,50 @@ describe("shipped template set", () => {
     const shipped = await listTemplateFiles();
     expect(shipped).not.toContain(".opencode-dev-framework.yml");
     expect(shipped).not.toContain(".dev-framework.yml");
+  });
+});
+
+describe("package-owned template caches (plan 33 WP-09.2)", () => {
+  beforeEach(() => {
+    packagedReads.count = 0;
+    packagedReads.root = TEMPLATES_DIR;
+  });
+
+  it("memoizes the template enumeration until invalidated", async () => {
+    const first = await listTemplateFiles();
+    expect(first.length).toBeGreaterThan(0);
+    expect(await listTemplateFiles()).toBe(first);
+    invalidatePackageCaches();
+    const rewalked = await listTemplateFiles();
+    expect(rewalked).not.toBe(first);
+    expect(rewalked).toEqual(first);
+  });
+
+  it("mirror comparison reuses the template scan's source reads", async () => {
+    await installAll();
+    await mirrorSkillsToDsh(dir, ".dsh/skills", { skipExisting: true });
+    // Fresh package generation: the next scan loads every shipped
+    // source exactly once for both the template and mirror halves.
+    invalidatePackageCaches();
+    packagedReads.count = 0;
+    const drift = await checkTemplateUpdates(dir, ".dsh/skills");
+    expect(drift.refresh).toEqual([]);
+    const afterFirst = packagedReads.count;
+    expect(afterFirst).toBeGreaterThan(0);
+    // A sequential scan still re-reads live project destinations but
+    // performs zero new packaged-source reads.
+    await checkTemplateUpdates(dir, ".dsh/skills");
+    expect(packagedReads.count).toBe(afterFirst);
+  });
+
+  it("sequential scans still see live project edits under the cache", async () => {
+    const all = await installAll();
+    invalidatePackageCaches();
+    const current = await checkTemplateUpdates(dir);
+    expect(current.refresh).toEqual([]);
+    await writeFile(join(dir, all[0] as string), "customized", "utf8");
+    const edited = await checkTemplateUpdates(dir);
+    expect(edited.refresh).toEqual([all[0]]);
   });
 });
 

@@ -157,17 +157,27 @@ export async function mirrorSkillsToDsh(
   return result;
 }
 
-/** List the bundled skill names (subdirectories of `.opencode/skills`). */
-export async function listSkillNames(): Promise<string[]> {
-  const skillsDir = join(TEMPLATES_DIR, ".opencode", "skills");
-  return (await fs.readdir(skillsDir, { withFileTypes: true }))
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name)
-    .sort();
-}
-
 /** List all template files relative to TEMPLATES_DIR. */
 export async function listTemplateFiles(): Promise<string[]> {
+  if (packageFileList === undefined) {
+    packageFileList = await walkTemplateFiles();
+  }
+  return packageFileList;
+}
+
+/** List the bundled skill names (subdirectories of `.opencode/skills`). */
+export async function listSkillNames(): Promise<string[]> {
+  if (packageSkillNames === undefined) {
+    const skillsDir = join(TEMPLATES_DIR, ".opencode", "skills");
+    packageSkillNames = (await fs.readdir(skillsDir, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort();
+  }
+  return packageSkillNames;
+}
+
+async function walkTemplateFiles(): Promise<string[]> {
   const files: string[] = [];
 
   async function walk(dir: string, prefix: string): Promise<void> {
@@ -193,6 +203,52 @@ async function fileExists(path: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/**
+ * Package-owned template caches (plan 33 WP-09.2). The bundled template
+ * enumeration, skill-name enumeration, and every shipped source content
+ * are immutable for a loaded package: production `dist/` never changes
+ * at runtime, so one load per process is exact and every drift scan
+ * reuses it instead of re-reading the same bytes (in particular,
+ * `statusMirror` reuses the skill sources the template scan already
+ * loaded rather than reading them again).
+ *
+ * A writable development checkout breaks that immutability: editing
+ * `templates/` and re-running init/status flows in the SAME long-lived
+ * process (a dev server, a watch-mode test run) keeps serving the old
+ * bytes until `invalidatePackageCaches()` runs. Call it after editing
+ * the shipment, or restart the process. A process-lifetime source cache
+ * never claims to see live template edits — that staleness is the
+ * documented price of skipping the re-read, and it only bites checkouts
+ * that mutate the package under a running process.
+ */
+let packageFileList: string[] | undefined;
+let packageSkillNames: string[] | undefined;
+let packageSourceContents: Map<string, string | null> | undefined;
+
+/** Drop every package-owned template cache (see above). */
+export function invalidatePackageCaches(): void {
+  packageFileList = undefined;
+  packageSkillNames = undefined;
+  packageSourceContents = undefined;
+}
+
+/**
+ * Read one shipped source file, loading each relative path at most once
+ * per package generation. Project destination files always read live —
+ * only the immutable shipment side is cached.
+ */
+async function readPackagedSource(relative: string): Promise<string | null> {
+  let cache = packageSourceContents;
+  if (cache === undefined) {
+    cache = new Map<string, string | null>();
+    packageSourceContents = cache;
+  }
+  if (!cache.has(relative)) {
+    cache.set(relative, await readFileSafe(join(TEMPLATES_DIR, relative)));
+  }
+  return cache.get(relative) ?? null;
 }
 
 async function readFileSafe(path: string): Promise<string | null> {
@@ -290,9 +346,8 @@ export async function statusMirror(
   root: string = DSH_SKILL_ROOTS[0],
 ): Promise<TemplateStatus> {
   const drift: TemplateStatus = { present: [], different: [], missing: [] };
-  const skillsDir = join(TEMPLATES_DIR, ".opencode", "skills");
   for (const name of await listSkillNames()) {
-    const sourceContent = await readFileSafe(join(skillsDir, name, "SKILL.md"));
+    const sourceContent = await readPackagedSource(join(".opencode", "skills", name, "SKILL.md"));
     if (sourceContent === null) {
       continue;
     }
@@ -317,10 +372,11 @@ export async function statusTemplates(targetDir: string): Promise<TemplateStatus
   const status: TemplateStatus = { missing: [], present: [], different: [] };
 
   for (const relative of files) {
-    const source = join(TEMPLATES_DIR, relative);
-    const destination = join(targetDir, relative);
-    const sourceContent = await readFileSafe(source);
-    const existing = await readFileSafe(destination);
+    // Shipped side comes from the package cache (loaded once per package
+    // generation); the project destination always reads live so a later
+    // sequential scan sees real edits.
+    const sourceContent = await readPackagedSource(relative);
+    const existing = await readFileSafe(join(targetDir, relative));
 
     if (existing === null) {
       status.missing.push(relative);
