@@ -125,6 +125,16 @@ async function resolveFrameworkVersionUncached(): Promise<string> {
   return "unknown";
 }
 
+/**
+ * Write the runtime snapshot, serialized per directory with
+ * latest-requested-state-wins semantics (plan 33 WP-09.3). Every
+ * in-product caller goes through `stampRuntimeStatus`, which claims a
+ * generation via `claimSnapshotGeneration` — always pair a generation
+ * the same way: an unclaimed (legacy) write chains without the
+ * staleness guard and can land older state over a newer claimed
+ * snapshot. Only the file write serializes; scans stay concurrent
+ * upstream. Never throws.
+ */
 export async function writeRuntimeStatus(
   directory: string,
   partial: { idleHookVia: IdleHookVia; continuation: ContinuationState; templates?: TemplateState },

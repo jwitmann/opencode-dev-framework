@@ -126,11 +126,12 @@ export async function mirrorSkillsToDsh(
   // packaging breakage, and silence would present a clean init whose brief
   // names a skill the host can never catalog.
   const names = await listSkillNames();
-  const skillsDir = join(TEMPLATES_DIR, ".opencode", "skills");
 
   for (const name of names) {
-    const source = join(skillsDir, name, "SKILL.md");
-    const sourceContent = await readFileSafe(source);
+    // Shipped side comes from the package cache (plan 33 WP-09.2), same
+    // bytes the drift scan compares against — a mid-process package edit
+    // installs what status reports, never phantom drift.
+    const sourceContent = await readPackagedSource(join(".opencode", "skills", name, "SKILL.md"));
     if (sourceContent === null) {
       continue;
     }
@@ -305,9 +306,10 @@ export async function installTemplates(
   let stickyDecision: "overwrite" | "skip" | null = null;
 
   for (const relative of files) {
-    const source = join(TEMPLATES_DIR, relative);
     const destination = join(targetDir, relative);
-    const sourceContent = await readFileSafe(source);
+    // Shipped side comes from the package cache (plan 33 WP-09.2): install
+    // and status agree on the same bytes within a package generation.
+    const sourceContent = await readPackagedSource(relative);
     if (sourceContent === null) {
       continue;
     }

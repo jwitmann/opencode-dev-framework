@@ -3,11 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  TEMPLATES_DIR,
   installTemplates,
   invalidatePackageCaches,
   listTemplateFiles,
   mirrorSkillsToDsh,
+  TEMPLATES_DIR,
 } from "../src/core/installer";
 import {
   checkTemplateUpdates,
@@ -62,7 +62,11 @@ vi.mock("node:fs", async (importOriginal) => {
     promises: {
       ...original.promises,
       readFile: (async (path: unknown, ...rest: unknown[]) => {
-        if (typeof path === "string" && packagedReads.root !== "" && path.startsWith(packagedReads.root)) {
+        if (
+          typeof path === "string" &&
+          packagedReads.root !== "" &&
+          path.startsWith(packagedReads.root)
+        ) {
           packagedReads.count += 1;
         }
         return (original.promises.readFile as (...args: unknown[]) => Promise<unknown>)(

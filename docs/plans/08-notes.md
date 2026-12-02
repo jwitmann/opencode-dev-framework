@@ -2155,7 +2155,6 @@ Deferred: unifying project-wide touches many files for zero behavior
 change, so it stays a standalone cleanup, not part of the dedup change.
 
 ## Dual `opencode.json` + `tui.json` registration obsolete (2026-12-01)
-
 The v0.1.23 note above ("TUI module requires a `tui.json` entry") was correct
 for OpenCode 1.18.18, where a local-path server entry did not auto-load the
 `./tui` companion. On current v2 builds the companion auto-resolves from the
@@ -2167,6 +2166,17 @@ active `server+tui` entry plus a second `server`-only entry stuck at
 Fix: keep the single root entry in `opencode.json[c]`, remove the `tui.json`
 entry (empty the array, don't delete the file), and restart the serve backend.
 `docs/user/opencode.md` now documents this under "Duplicate plugin ID".
+
+## WP-09 residual: triple-degraded Pi child stamps as top-level (2026-12-02)
+
+Pi `session_start` suppresses the `armed` snapshot for definitively
+identified reviewer children (env flag, dispatched session-id prefix, or
+session-dir marker). A child that loses all three signals reads as
+top-level — correctly fail-open for gating — but then stamps `"armed"`
+with a newer request generation, briefly regressing a parent's `"idle"`
+(red gate) snapshot until the next parent boundary re-stamps. Transient,
+self-healing, and confined to the all-three-degraded corner; recorded so
+a future "stale armed during red gate" report is not a mystery.
 
 ## References
 

@@ -1658,10 +1658,12 @@ export function apply(ctx: DshContext): void {
       // Startup template-drift mention — once per session, best-effort,
       // tracked independently from constitution reinjection (plan 33
       // WP-09.4): a config revision that re-triggers injection must not
-      // repeat the drift notice. First pre-step of a session is session
-      // startup (mount has no session to mention into). Never throws
-      // into step assembly.
-      if (!driftMentioned.has(key)) {
+      // repeat the drift notice. Fallback identities name no session
+      // (mirroring `ensureContinuity`): report without memoizing, so
+      // id-less sessions neither share a mention nor accumulate entries.
+      // First pre-step of a session is session startup (mount has no
+      // session to mention into). Never throws into step assembly.
+      if (!key.startsWith("turn-") && !driftMentioned.has(key)) {
         try {
           const line = driftMentionLine(
             await checkTemplateUpdates(state.directory, DSH_SKILL_ROOTS[0]),

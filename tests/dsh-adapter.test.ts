@@ -1776,7 +1776,10 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     apply(ctx);
     const agent = { session: { header: { id: "ses-drift" } } };
     const next = async () => ({ kind: "enter", messages: [userMessage] });
-    const startup = (await captured.preStep?.({ agent, messages: [userMessage], turn: 1 }, next)) as {
+    const startup = (await captured.preStep?.(
+      { agent, messages: [userMessage], turn: 1 },
+      next,
+    )) as {
       kind: string;
       messages: Array<{ content: Array<{ text: string }> }>;
     };
