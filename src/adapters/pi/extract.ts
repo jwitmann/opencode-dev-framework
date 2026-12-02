@@ -214,8 +214,14 @@ export function extractPiShellTargets(toolName: string, command: string): string
 
 /** Assistant text of the last assistant message in one JSON-mode stdout. */
 export function extractPiAssistantText(stdout: string): string | null {
-  const texts: string[] = [];
-  for (const line of stdout.split("\n")) {
+  // Backward scan (plan 33 WP-15): large outputs parse only the tail —
+  // the verdict is the last qualifying assistant `message_end`, and raw
+  // stdout is never truncated before it is found. Trailing non-JSON
+  // lines, non-assistant events, and empty-text messages are skipped, so
+  // the result matches the old collect-all-and-take-last exactly.
+  const lines = stdout.split("\n");
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = lines[index] as string;
     if (line.trim() === "") {
       continue;
     }
@@ -247,13 +253,10 @@ export function extractPiAssistantText(stdout: string): string | null {
       .map((part) => part.text)
       .join("");
     if (text.trim() !== "") {
-      texts.push(text);
+      return text;
     }
   }
-  if (texts.length === 0) {
-    return null;
-  }
-  return texts[texts.length - 1] as string;
+  return null;
 }
 
 export function hasParentToolCall(event: { parentToolCallId?: unknown }): boolean {

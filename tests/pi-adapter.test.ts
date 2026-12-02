@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -2977,6 +2985,50 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
     expect(spawned.filter((call) => call.args.includes("--mode"))).toHaveLength(6);
   });
 
+  it("cleans the scratch dir on settled nonzero/unparseable failures (plan 33 WP-15)", async () => {
+    const before = new Set(readdirSync(tmpdir()));
+    const leaked = () =>
+      readdirSync(tmpdir()).filter((name) => name.startsWith("odf-pi-child-") && !before.has(name));
+    // Nonzero exit: the child reaped, so its disposable dir goes too.
+    const failingDir = isolatedDir("profile: standard\n");
+    const failing = await mountSlice6(failingDir, "s-1", {
+      model: { provider: "kimi-coding", id: "kimi-for-coding" },
+      piResult: { stdout: "", stderr: "boom", code: 1, killed: false },
+    });
+    trackFile("a.ts", failingDir);
+    expect((await failing.settle(settleEvent()))?.continue).toBe(true);
+    expect(leaked()).toEqual([]);
+    // Unparseable output: settled (nothing to wait for), so clean too.
+    const garbledDir = isolatedDir("profile: standard\n");
+    const garbled = await mountSlice6(garbledDir, "s-1", {
+      model: { provider: "kimi-coding", id: "kimi-for-coding" },
+      piResult: { stdout: "not json\n", stderr: "", code: 0, killed: false },
+    });
+    trackFile("a.ts", garbledDir);
+    expect((await garbled.settle(settleEvent()))?.continue).toBe(true);
+    expect(leaked()).toEqual([]);
+  });
+
+  it("keeps the scratch dir on killed runs (watchdog may outrun a live child)", async () => {
+    const before = new Set(readdirSync(tmpdir()));
+    const dir = isolatedDir("profile: standard\n");
+    const harness = await mountSlice6(dir, "s-1", {
+      model: { provider: "kimi-coding", id: "kimi-for-coding" },
+      piResult: { stdout: "", stderr: "", code: 0, killed: true },
+    });
+    trackFile("a.ts", dir);
+    await harness.settle(settleEvent());
+    const leaked = readdirSync(tmpdir()).filter(
+      (name) => name.startsWith("odf-pi-child-") && !before.has(name),
+    );
+    // Pinned constraint: a kill may be the watchdog firing while the
+    // host-owned child is still alive — never remove a live child's dir.
+    expect(leaked).toHaveLength(3);
+    for (const name of leaked) {
+      rmSync(join(tmpdir(), name), { recursive: true, force: true });
+    }
+  });
+
   it("releases ownership when specialist dispatch fails, so the next block retries", async () => {
     const dir = isolatedDir("profile: standard\n");
     const harness = await mountSlice6(dir, "s-1", {
@@ -3178,6 +3230,16 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
           `${JSON.stringify({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "second" }] } })}\n`,
       ),
     ).toBe("second");
+    // Backward scan (plan 33 WP-15): trailing non-JSON lines and an empty
+    // trailing assistant message fall through to the last real finding.
+    expect(
+      extractPiAssistantText(
+        `${JSON.stringify({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "real" }] } })}\n` +
+          "trailing garbage without structure\n" +
+          `${JSON.stringify({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "   " }] } })}\n` +
+          "\n",
+      ),
+    ).toBe("real");
   });
 
   it("recognizes dispatched child sessions by id prefix", () => {

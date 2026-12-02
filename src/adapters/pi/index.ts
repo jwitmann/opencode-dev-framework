@@ -2065,6 +2065,18 @@ export default function (pi: PiApi): void {
     const stamp = `${Date.now().toString(36)}-${process.pid.toString(36)}-${childCounter++}`;
     const childSessionId = `${PI_CHILD_SESSION_PREFIX}${kind}-${stamp}`;
     const childSessionDir = join(tmpdir(), `odf-pi-child-${stamp}`);
+    // Disposable session dir (plan 33 WP-15): every settled path removes
+    // it — success and settled failures alike. The killed path deliberately
+    // skips cleanup: the adapter-side watchdog may have fired while the
+    // host-owned child is still alive, and removing a live child's dir is
+    // never worth the reclaimed temp space.
+    const cleanupChildDir = async (): Promise<void> => {
+      try {
+        await fsPromises.rm(childSessionDir, { recursive: true, force: true });
+      } catch {
+        // Disposable by design; the OS temp cleaner reclaims strays.
+      }
+    };
     // Role marker for the child to recognize itself with (see
     // `resolvePiChild`): the session id is the primary channel, this
     // file the backup for hosts that mangle it. Best-effort — a
@@ -2135,6 +2147,8 @@ export default function (pi: PiApi): void {
       await safeLog(state, "warn", `specialist spawn failed (${kind}): ${String(error)}`, {
         sessionID: sessionId,
       });
+      // No child started, but the session dir was already created.
+      await cleanupChildDir();
       return {
         line: `- [${kind}] unavailable (spawn failed): perform this review inline.`,
         ok: false,
@@ -2158,6 +2172,7 @@ export default function (pi: PiApi): void {
         sessionID: sessionId,
         stderr: detail,
       });
+      await cleanupChildDir();
       return {
         line: `- [${kind}] unavailable (exit ${result.code}${detail !== "" ? `: ${detail}` : ""}): perform this review inline.`,
         ok: false,
@@ -2170,19 +2185,14 @@ export default function (pi: PiApi): void {
         sessionID: sessionId,
         stdout: excerpt,
       });
+      await cleanupChildDir();
       return {
         line: `- [${kind}] finished with no parseable findings: perform this review inline.`,
         ok: false,
       };
     }
     const folded = `- [${kind}] ${capFinding(findings)}`;
-    // Best-effort cleanup of the disposable session dir; the finding is
-    // already folded, so a failed removal only leaks an empty scratch dir.
-    try {
-      await fsPromises.rm(childSessionDir, { recursive: true, force: true });
-    } catch {
-      // Disposable by design; the OS temp cleaner reclaims strays.
-    }
+    await cleanupChildDir();
     return { line: folded, ok: true };
   }
 
