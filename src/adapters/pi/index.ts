@@ -63,7 +63,7 @@ import {
   preflightBlockReason,
   preflightCheckNeeded,
 } from "../../core/harness.js";
-import { runCommand } from "../../core/host.js";
+import { isAbortedSignal, runCommand } from "../../core/host.js";
 import { runInitCommand, runInitScaffold, scaffoldReportLines } from "../../core/init.js";
 import { TEMPLATES_DIR } from "../../core/installer.js";
 import {
@@ -462,6 +462,14 @@ interface PiSessionScope {
    * stores stay shared with the factory through references.
    */
   state: HookState;
+  /**
+   * Session-owned abort controller (plan 33 WP-13.1): aborted on session
+   * shutdown and when this scope is replaced. Shutdown/replacement win
+   * over in-flight gate, lint, and reviewer processes through the
+   * combined settlement/post-edit signal below. Existing generation
+   * checks remain defense in depth behind it.
+   */
+  abort: AbortController;
 }
 
 function freshScope(state: HookState): PiSessionScope {
@@ -472,6 +480,7 @@ function freshScope(state: HookState): PiSessionScope {
     settlementDispatched: false,
     lastDispatchedSignature: null,
     state,
+    abort: new AbortController(),
   };
 }
 
@@ -821,7 +830,13 @@ export default function (pi: PiApi): void {
       }
       const exec = resolveExec(ctx);
       if (exec === undefined) {
-        return runCommand(command, { cwd: options.cwd ?? dir, timeout: options.timeout ?? 60 });
+        // Fallback path (plan 33 WP-13.2): the core runner honors the
+        // same signal the host exec would have received.
+        return runCommand(command, {
+          cwd: options.cwd ?? dir,
+          timeout: options.timeout ?? 60,
+          signal: options.signal ?? signal,
+        });
       }
       try {
         const result = await exec(head, rest, {
@@ -910,6 +925,21 @@ export default function (pi: PiApi): void {
 
   let unknownScope: PiSessionScope | null = null;
 
+  /**
+   * Abort every live session scope, then drop them (plan 33 WP-13.2):
+   * project teardown invalidates all in-flight gate, lint, and reviewer
+   * work. Listener-free: each scope owns exactly one controller, aborted
+   * at most once per site (abort is idempotent; re-abort is a no-op).
+   */
+  function abortAllScopes(): void {
+    for (const scope of sessions.values()) {
+      scope.abort.abort();
+    }
+    sessions.clear();
+    unknownScope?.abort.abort();
+    unknownScope = null;
+  }
+
   /** Whether a state still belongs to the mounted project generation. */
   function isLiveState(state: HookState, base: HookState): boolean {
     if (hook !== base) {
@@ -969,8 +999,7 @@ export default function (pi: PiApi): void {
       // of the same directory: stale in-flight work keeps the old
       // generation, new arrivals drain independently.
       projectGeneration += 1;
-      sessions.clear();
-      unknownScope = null;
+      abortAllScopes();
       return;
     }
     const sessionId = sessionIdOf(ctx);
@@ -990,8 +1019,7 @@ export default function (pi: PiApi): void {
       hook = null;
       directory = dir;
       projectGeneration += 1;
-      sessions.clear();
-      unknownScope = null;
+      abortAllScopes();
       return;
     }
     const startedAt = Date.now();
@@ -1022,8 +1050,7 @@ export default function (pi: PiApi): void {
         inFlightGate: new Set<string>(),
       };
       directory = dir;
-      sessions.clear();
-      unknownScope = null;
+      abortAllScopes();
       // New project, new drain generation: in-flight work for the replaced
       // project keeps its keys, and identical relative names in the new
       // project neither suppress old work nor inherit its feedback.
@@ -1044,8 +1071,14 @@ export default function (pi: PiApi): void {
     // re-verifies from scratch, never reusing another session's PASS.
     const scope = freshScope(newSessionState(ctx));
     if (sessionId === "unknown") {
+      // A degraded identity gets one persistent fallback scope: a second
+      // unknown start replaces it, aborting the first one's work first.
+      unknownScope?.abort.abort();
       unknownScope = scope;
     } else {
+      // Replacement aborts the previous scope's in-flight work: a resumed
+      // or forked session re-verifies from scratch (plan 33 WP-13.2).
+      sessions.get(sessionId)?.abort.abort();
       sessions.set(sessionId, scope);
     }
     setActiveState(scope.state);
@@ -1071,6 +1104,11 @@ export default function (pi: PiApi): void {
   pi.on("session_shutdown", async (event, ctx) => {
     const sessionId = sessionIdOf(ctx);
     const scope = sessionId === "unknown" ? unknownScope : sessions.get(sessionId);
+    // Shutdown wins over in-flight work first: gate, lint, and reviewer
+    // processes die through the scope signal before the scope is dropped
+    // (plan 33 WP-13.2). The settlement and post-edit paths hold a linked
+    // controller, so this abort propagates without touching live scopes.
+    scope?.abort.abort();
     if (sessionId === "unknown") {
       unknownScope = null;
     } else {
@@ -1398,21 +1436,38 @@ export default function (pi: PiApi): void {
       const timeout = current.config.gate?.timeout;
       const reports: string[] = [];
       const lintOutcomes: LintOutcome[] = [];
-      // Shared bounded post-edit scheduler (plan 33 WP-10; see
-      // runPostEditBatch): the drain still coalesces same-file work
-      // across concurrent results (WP-02); the generation separates
-      // replaced projects sharing this factory.
-      const perFile = await runPostEditBatch(
-        paths,
-        (filePath) =>
-          editDrain.run({
-            filePath,
-            generation: projectGeneration,
-            directory: current.directory,
-            work: () =>
-              current.lintLimiter.run(async () => {
-                const cycleReports: string[] = [];
-                const cycleOutcomes: LintOutcome[] = [];
+      // Post-edit lint dies with the event or the session (plan 33
+      // WP-13.2): shutdown/replacement abort the formatter/linter through
+      // the same host exec the gate uses. Listeners detach once the batch
+      // settles, so completed results leave nothing on the scope.
+      // Pipelines share the bounded post-edit scheduler (plan 33 WP-10;
+      // see runPostEditBatch): the drain still coalesces same-file work
+      // (WP-02); the generation separates replaced projects.
+      const postEditScope = scopeFor(ctx);
+      const postEditAbort = new AbortController();
+      const firePostEdit = () => postEditAbort.abort();
+      if (
+        isAbortedSignal(ctx.signal) ||
+        isAbortedSignal(postEditScope.abort.signal)
+      ) {
+        postEditAbort.abort();
+      } else {
+        ctx.signal?.addEventListener("abort", firePostEdit, { once: true });
+        postEditScope.abort.signal.addEventListener("abort", firePostEdit, { once: true });
+      }
+      let perFile: Array<{ reports: string[]; lintOutcomes: LintOutcome[] }>;
+      try {
+        perFile = await runPostEditBatch(
+          paths,
+          (filePath) =>
+            editDrain.run({
+              filePath,
+              generation: projectGeneration,
+              directory: current.directory,
+              work: () =>
+                current.lintLimiter.run(async () => {
+                  const cycleReports: string[] = [];
+                  const cycleOutcomes: LintOutcome[] = [];
                 // Format-then-lint: a formatter that rewrites must run before
                 // the linter reads, so the linter never flags what the
                 // formatter fixes. Skips stay at debug — only real outcomes
@@ -1421,8 +1476,15 @@ export default function (pi: PiApi): void {
                   const formatted = await formatFile(current.run, current.config, filePath, {
                     cwd: current.directory,
                     timeout,
+                    signal: postEditAbort.signal,
                   });
-                  if (formatted.skipped) {
+                  if (formatted.result?.cancelled === true) {
+                    // An aborted formatter proves nothing: no positive
+                    // feedback, no fault — the gate re-verifies (WP-13.2).
+                    await safeLog(current, "debug", `format cancelled for ${filePath}`, {
+                      filePath,
+                    });
+                  } else if (formatted.skipped) {
                     await safeLog(current, "debug", summarizeFormat(formatted), { filePath });
                   } else {
                     cycleReports.push(summarizeFormat(formatted));
@@ -1441,14 +1503,22 @@ export default function (pi: PiApi): void {
                     cwd: current.directory,
                     timeout,
                     precommitAvailable: current.precommitAvailable,
+                    signal: postEditAbort.signal,
                   });
-                  if (linted.skipped) {
+                  if (linted.result?.cancelled === true) {
+                    // An aborted lint proves nothing: never the only lint
+                    // evidence (the gate backstop still runs), never
+                    // positive same-turn feedback (WP-13.2).
+                    await safeLog(current, "debug", `lint cancelled for ${filePath}`, {
+                      filePath,
+                    });
+                  } else if (linted.skipped) {
                     await safeLog(current, "debug", summarizeLint(linted), { filePath });
                   } else {
                     cycleReports.push(summarizeLint(linted));
                     cycleOutcomes.push(linted);
                   }
-                  if (!linted.skipped) {
+                  if (!linted.skipped && linted.result?.cancelled !== true) {
                     await safeLog(
                       current,
                       isLintFailure(linted) ? "error" : "info",
@@ -1469,6 +1539,10 @@ export default function (pi: PiApi): void {
             }),
         },
       );
+      } finally {
+        ctx.signal?.removeEventListener("abort", firePostEdit);
+        postEditScope.abort.signal.removeEventListener("abort", firePostEdit);
+      }
       for (const outcome of perFile) {
         reports.push(...outcome.reports);
         lintOutcomes.push(...outcome.lintOutcomes);
@@ -1596,8 +1670,25 @@ export default function (pi: PiApi): void {
       current.inFlightGate.add(sessionId);
       settlementPhase.set(sessionId, "evaluating");
       let phase = "evaluating";
+      // One evaluation-owned abort signal (plan 33 WP-13.2): the stream
+      // abort and the session-scope abort (shutdown/replacement) both
+      // terminate this settlement's gate, lint, and reviewer processes.
+      // Listeners detach in the ownership finally below, so a completed
+      // evaluation leaves nothing on the long-lived scope controller.
+      const combinedAbort = new AbortController();
+      const fireCombined = () => combinedAbort.abort();
+      if (isAborted() || isAbortedSignal(scope.abort.signal)) {
+        combinedAbort.abort();
+      } else {
+        ctx.signal?.addEventListener("abort", fireCombined, { once: true });
+        scope.abort.signal.addEventListener("abort", fireCombined, { once: true });
+      }
+      const unlinkCombined = () => {
+        ctx.signal?.removeEventListener("abort", fireCombined);
+        scope.abort.signal.removeEventListener("abort", fireCombined);
+      };
       try {
-        const verdict = await runCompletion(current, sessionId);
+        const verdict = await runCompletion(current, sessionId, combinedAbort.signal);
         // Shutdown/restart/project replacement and abort all invalidate
         // the generation that started this evaluation. Never look
         // up-and-create a replacement scope after an await.
@@ -1670,7 +1761,7 @@ export default function (pi: PiApi): void {
             gateSummary: message,
             modelRef,
             directory: current.directory,
-            signal: ctx.signal ?? undefined,
+            signal: combinedAbort.signal,
             scope,
             exec: (command, args, signal) => {
               const hostExec = resolveExec(ctx);
@@ -1734,7 +1825,9 @@ export default function (pi: PiApi): void {
         // Whole-settlement ownership ends here: every exit above (pass,
         // stand-down, abort, stale generation, degraded message,
         // continuation, dispatch throw, or unexpected throw) releases the
-        // session before the outer fail-open handler runs.
+        // session before the outer fail-open handler runs. Listener
+        // cleanup pairs with the combined abort above.
+        unlinkCombined();
         current.inFlightGate.delete(sessionId);
         settlementPhase.delete(sessionId);
         await safeLog(current, "debug", "settlement-singleflight", {

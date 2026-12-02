@@ -53,6 +53,7 @@ import {
   preflightBlockReason,
   preflightCheckNeeded,
 } from "../../core/harness.js";
+import { isAbortedSignal } from "../../core/host.js";
 import { runInitCommand, runInitScaffold, scaffoldReportLines } from "../../core/init.js";
 import { DSH_SKILL_ROOTS } from "../../core/installer.js";
 import {
@@ -430,7 +431,15 @@ export function resolveDshDirectory(env: NodeJS.ProcessEnv = process.env): strin
 
 /** `RunCommand` over `ctx.subprocess`: the `(string[], {cwd, timeout})` shape core expects. */
 function runOverSubprocess(ctx: DshContext, directory: string) {
-  return async (command: string[], options: { cwd?: string; timeout?: number } = {}) => {
+  return async (
+    command: string[],
+    options: { cwd?: string; timeout?: number; signal?: AbortSignal } = {},
+  ) => {
+    // A pre-aborted signal spawns nothing (plan 33 WP-08/WP-13): the
+    // turn is already dead, so no subprocess may start for it.
+    if (isAbortedSignal(options.signal)) {
+      return { stdout: "", stderr: "", exitCode: 0, timedOut: false, cancelled: true };
+    }
     const controller = new AbortController();
     const timeoutMs = (options.timeout ?? 60) * 1000;
     let timedOut = false;
@@ -438,6 +447,17 @@ function runOverSubprocess(ctx: DshContext, directory: string) {
       timedOut = true;
       controller.abort();
     }, timeoutMs);
+    // An outer abort (turnDEV dead mid-command) kills the child through
+    // the same controller; only the flag records which side fired, so a
+    // timeout still reports timeout and an abort reports cancelled.
+    let outerAborted = false;
+    const onOuterAbort = () => {
+      outerAborted = true;
+      controller.abort();
+    };
+    if (options.signal !== undefined) {
+      options.signal.addEventListener("abort", onOuterAbort, { once: true });
+    }
     const collect = (maxBytes: number) => ({ maxBytes, spill: { maxBytes } });
     try {
       const handle = ctx.subprocess.spawn({
@@ -454,8 +474,17 @@ function runOverSubprocess(ctx: DshContext, directory: string) {
       const outcome = await handle.done;
       const stdout = handle.collected.stdout?.readFrom(0).text ?? "";
       const stderr = handle.collected.stderr?.readFrom(0).text ?? "";
-      return { stdout, stderr, exitCode: outcome.exitCode ?? 1, timedOut };
+      return {
+        stdout,
+        stderr,
+        exitCode: outcome.exitCode ?? 1,
+        timedOut,
+        cancelled: outerAborted || undefined,
+      };
     } catch (error) {
+      if (outerAborted) {
+        return { stdout: "", stderr: "", exitCode: 0, timedOut: false, cancelled: true };
+      }
       return {
         stdout: "",
         stderr: String((error as Error)?.message ?? error),
@@ -464,6 +493,9 @@ function runOverSubprocess(ctx: DshContext, directory: string) {
       };
     } finally {
       clearTimeout(timer);
+      if (options.signal !== undefined) {
+        options.signal.removeEventListener("abort", onOuterAbort);
+      }
     }
   };
 }
@@ -1752,7 +1784,12 @@ export function apply(ctx: DshContext): void {
       state.inFlightGate.add(sessionID);
       let verdict: CompletionVerdict;
       try {
-        verdict = await runCompletion(state, sessionID);
+        // The turn's own signal threads through Git and gate command
+        // execution (plan 33 WP-13.2): an abort mid-gate kills the
+        // subprocesses and the evaluation resolves `cancelled`, which
+        // exits silently below. Never stored: the next turn carries its
+        // own signal, so project-global state must not retain this one.
+        verdict = await runCompletion(state, sessionID, signal);
       } finally {
         state.inFlightGate.delete(sessionID);
       }

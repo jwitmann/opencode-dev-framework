@@ -1687,6 +1687,54 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     expect(JSON.stringify(live.steer.mock.calls[0]?.[0] ?? "")).toContain("block 1/3");
   });
 
+  it("an abort mid-git terminates the parked subprocess and records nothing (plan 33 WP-13)", async () => {
+    writeConfig(directory, "profile: standard\n");
+    writeFileSync(join(directory, "work.ts"), "export const y = 2;\n");
+    const controller = new AbortController();
+    const { ctx, captured, spawned } = stubContext(undefined, ["goal"], (argv) => {
+      if (argv[0] === "git" && !controller.signal.aborted) {
+        // Park discovery until the abort lands, like a real child killed
+        // mid-command. Later turns (already aborted) run through.
+        return new Promise<void>((resolve) => {
+          controller.signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+      }
+      return undefined;
+    });
+    apply(ctx);
+    const postNext = async () => ({ kind: "accept" as const });
+    await captured.post?.(
+      { name: "write", arguments: { file_path: "work.ts" } },
+      { isError: false },
+      postNext,
+    );
+    const dead = {
+      steer: vi.fn(),
+      followup: vi.fn(),
+      session: { header: { id: "ses-abort" } },
+    };
+    const pending = captured.stopping?.({ agent: dead, turn: 1, signal: controller.signal });
+    for (let i = 0; i < 500 && !spawned.some((argv) => argv[0] === "git"); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(spawned.some((argv) => argv[0] === "git")).toBe(true);
+    controller.abort();
+    await pending;
+    // The killed discovery ends the evaluation: no verdict, no steer,
+    // no followup — and nothing recorded against the session.
+    expect(dead.steer).not.toHaveBeenCalled();
+    expect(dead.followup).not.toHaveBeenCalled();
+    expect(spawned.every((argv) => argv[0] === "git")).toBe(true);
+    const live = {
+      steer: vi.fn(),
+      followup: vi.fn(),
+      session: { header: { id: "ses-abort" } },
+    };
+    await captured.stopping?.({ agent: live, turn: 2 });
+    expect(live.steer).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(live.steer.mock.calls[0]?.[0] ?? "")).toContain("block 1/3");
+  });
+
   it("abort landing mid-gate skips stamp, specialists, and steer (plan 33 WP-08)", async () => {
     writeConfig(directory, "profile: standard\n");
     writeFileSync(join(directory, "work.ts"), "export const y = 2;\n");

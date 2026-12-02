@@ -1451,6 +1451,7 @@ describe("pi adapter slice 3: tracking and post-edit format/lint", () => {
     const dir = isolatedDir(FORMAT_LINT_CONFIG);
     writeProjectFile(dir, "a.ts");
     const controller = new AbortController();
+    controller.abort();
     const captured: Array<{
       command: string;
       args: string[];
@@ -1468,7 +1469,10 @@ describe("pi adapter slice 3: tracking and post-edit format/lint", () => {
     };
     await handlers.session_start?.(startEvent(), ctx);
     await handlers.tool_result?.(resultEvent("edit", { path: "a.ts", edits: [] }), ctx);
-    expect(captured.some((call) => call.options?.signal === controller.signal)).toBe(true);
+    // A pre-aborted event reaches the linter already aborted: the combined
+    // post-edit signal tracks the event signal (plan 33 WP-13.2).
+    expect(captured.length).toBeGreaterThan(0);
+    expect(captured.some((call) => call.options?.signal?.aborted === true)).toBe(true);
   });
 
   it("ignores unknown tools and stays dormant before any session start", async () => {
@@ -2787,10 +2791,11 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
         `^${PI_CHILD_SESSION_PREFIX}(pattern-guardian|style-enforcer|code-reviewer)-`,
       );
       expect(String(call.args[idIndex + 1])).toMatch(idPattern);
-      // Wall-clock budget and abort signal travel with every spawn.
+      // Wall-clock budget travels with every spawn; the combined
+      // settlement signal (plan 33 WP-13.2) is live, not pre-aborted.
       expect(call.options?.cwd).toBe(dir);
       expect(call.options?.timeout).toBe(120000);
-      expect(call.options?.signal).toBeUndefined();
+      expect(call.options?.signal?.aborted).toBe(false);
       const task = String(call.args[call.args.length - 1] ?? "");
       expect(task.startsWith("Task: ")).toBe(true);
       expect(task.toLowerCase()).toContain("do not edit");
@@ -3214,19 +3219,87 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
     const harness = await mountSlice6(dir, "s-1", {
       model: { provider: "kimi-coding", id: "kimi-for-coding" },
       signal: controller.signal,
+      onPiSpawn: () => controller.abort(),
     });
     trackFile("a.ts", dir);
-    const result = await harness.settle(settleEvent());
-    expect(result?.continue).toBe(true);
+    await harness.settle(settleEvent());
     const piCalls = harness.spawned.filter((call) => call.args.includes("--mode"));
     expect(piCalls).toHaveLength(3);
+    // The combined settlement signal tracks the event signal: aborting
+    // the event aborts every reviewer child launch (plan 33 WP-13.2).
     for (const call of piCalls) {
-      expect(call.options?.signal).toBe(controller.signal);
+      expect(call.options?.signal?.aborted).toBe(true);
     }
   });
 
-  it("drops the continuation when an abort lands during specialist dispatch", async () => {
+  it("shutdown aborts parked reviewers and drops the continuation (plan 33 WP-13)", async () => {
     const dir = isolatedDir("profile: standard\n");
+    let markParked!: () => void;
+    const parked = new Promise<void>((resolve) => {
+      markParked = resolve;
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const harness = await mountSlice6(dir, "s-1", {
+      model: { provider: "kimi-coding", id: "kimi-for-coding" },
+      gatePiSpawn: async () => {
+        markParked();
+        await gate;
+      },
+    });
+    trackFile("a.ts", dir);
+    const pending = harness.settle(settleEvent());
+    await parked;
+    await harness.handlers.session_shutdown?.(
+      { type: "session_shutdown", reason: "quit" },
+      harness.ctx,
+    );
+    release();
+    expect(await pending).toBeUndefined();
+    // Shutdown propagated through the scope into the combined signal:
+    // every parked reviewer launch observes the abort (plan 33 WP-13.2).
+    const piCalls = harness.spawned.filter((call) => call.args.includes("--mode"));
+    expect(piCalls).toHaveLength(3);
+    for (const call of piCalls) {
+      expect(call.options?.signal?.aborted).toBe(true);
+    }
+  });
+
+  it("replacement aborts the previous scope's parked reviewers (plan 33 WP-13)", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    let markParked!: () => void;
+    const parked = new Promise<void>((resolve) => {
+      markParked = resolve;
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const harness = await mountSlice6(dir, "s-1", {
+      model: { provider: "kimi-coding", id: "kimi-for-coding" },
+      gatePiSpawn: async () => {
+        markParked();
+        await gate;
+      },
+    });
+    trackFile("a.ts", dir);
+    const pending = harness.settle(settleEvent());
+    await parked;
+    // Same session starts again (resume): the previous scope's in-flight
+    // work dies before the replacement scope is installed.
+    await harness.handlers.session_start?.(startEvent("resume"), harness.ctx);
+    release();
+    expect(await pending).toBeUndefined();
+    const piCalls = harness.spawned.filter((call) => call.args.includes("--mode"));
+    expect(piCalls).toHaveLength(3);
+    for (const call of piCalls) {
+      expect(call.options?.signal?.aborted).toBe(true);
+    }
+  });
+
+  it("drops the continuation when an abort lands during specialist dispatch", async () => {    const dir = isolatedDir("profile: standard\n");
     const controller = new AbortController();
     const harness = await mountSlice6(dir, "s-1", {
       model: { provider: "kimi-coding", id: "kimi-for-coding" },
