@@ -2155,6 +2155,7 @@ Deferred: unifying project-wide touches many files for zero behavior
 change, so it stays a standalone cleanup, not part of the dedup change.
 
 ## Dual `opencode.json` + `tui.json` registration obsolete (2026-12-01)
+
 The v0.1.23 note above ("TUI module requires a `tui.json` entry") was correct
 for OpenCode 1.18.18, where a local-path server entry did not auto-load the
 `./tui` companion. On current v2 builds the companion auto-resolves from the
