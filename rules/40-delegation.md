@@ -61,6 +61,15 @@ does. Use judgment, but never skip the test-grounding and review steps for behav
 changes. If specialist agents or DSH dispatch are unavailable, perform the same
 checks yourself with the skills in this section (see the harness rule above).
 
+## Background delegation receipts
+
+- A `subagent` result with a child `sessionID` and `status: running` is the
+  receipt; the completed tool call means launched, not finished.
+- Parent idle or no completion result yet does not mean nothing is running. At
+  handoff, name each pending scope and session ID.
+- If challenged, reconcile receipts before agreeing. Never claim to be waiting
+  without a receipt or duplicate a running child's scope.
+
 ## Battery ledger (in the review artifact)
 
 Track reviewer state in the artifact as reports land — never reconstruct it
