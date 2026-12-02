@@ -391,6 +391,123 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     expect(ok).toEqual({ kind: "allow" });
   });
 
+  describe("dispose (DSH teardown)", () => {
+    const allowNext = async (): Promise<DshPreDecision> => ({ kind: "allow" });
+    const postNext = async () => ({ kind: "accept" as const });
+
+    it("a disposed mount fails open: stale listeners pass everything through", async () => {
+      writeConfig(directory, 'profile: standard\nprotect:\n  - ".env*"\n');
+      const { ctx, captured, spawned } = stubContext();
+      const dispose = apply(ctx);
+      // Sanity: live mount denies.
+      const live = await captured.pre(
+        { name: "bash", arguments: { command: "rm -rf /tmp/x" } },
+        allowNext,
+      );
+      expect(live.kind).toBe("deny");
+      dispose();
+      // Every listener passes through instead of enforcing with dead state.
+      const pre = await captured.pre(
+        { name: "bash", arguments: { command: "rm -rf /tmp/x" } },
+        allowNext,
+      );
+      expect(pre).toEqual({ kind: "allow" });
+      const post = await captured.post?.(
+        { name: "write", arguments: { file_path: ".env" } },
+        { isError: false },
+        postNext,
+      );
+      expect(post).toEqual({ kind: "accept" });
+      const step = await captured.preStep?.(
+        { agent: {}, messages: [{ role: "user", content: [] }], turn: 1 },
+        async () => ({ kind: "enter", messages: [] }),
+      );
+      expect(step).toEqual({ kind: "enter", messages: [] });
+      await captured.stopping?.({ agent: {}, turn: 1 });
+      expect(spawned).toEqual([]);
+    });
+
+    it("re-apply supersedes: old listeners pass through, new listeners enforce", async () => {
+      writeConfig(directory, 'profile: standard\nprotect:\n  - ".env*"\n');
+      const first = stubContext();
+      apply(first.ctx);
+      const second = stubContext();
+      apply(second.ctx);
+      const stale = await first.captured.pre(
+        { name: "bash", arguments: { command: "rm -rf /tmp/x" } },
+        allowNext,
+      );
+      expect(stale).toEqual({ kind: "allow" });
+      const live = await second.captured.pre(
+        { name: "bash", arguments: { command: "rm -rf /tmp/x" } },
+        allowNext,
+      );
+      expect(live.kind).toBe("deny");
+    });
+
+    it("dispose is ownership-guarded: disposing a superseded mount keeps the live one", async () => {
+      writeConfig(directory, 'profile: standard\nprotect:\n  - ".env*"\n');
+      const first = stubContext();
+      const disposeFirst = apply(first.ctx);
+      const second = stubContext();
+      apply(second.ctx);
+      disposeFirst();
+      const live = await second.captured.pre(
+        { name: "bash", arguments: { command: "rm -rf /tmp/x" } },
+        allowNext,
+      );
+      expect(live.kind).toBe("deny");
+    });
+
+    it("dispose landing mid-gate drops the dead generation's steer", async () => {
+      writeConfig(directory, "profile: standard\n");
+      writeFileSync(join(directory, "work.ts"), "export const y = 2;\n");
+      const activations: unknown[] = [];
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const { ctx, captured, spawned } = stubContext(undefined, ["goal"], (argv) => {
+        // Park gate work mid-flight so dispose lands inside the evaluation.
+        if (argv[0] === "git") {
+          return gate;
+        }
+        return undefined;
+      });
+      const dispose = apply({
+        ...ctx,
+        subagents: {
+          getProvider: () => ({ capabilities: { outputSchema: true } }),
+          startActivation: async (request: unknown) => {
+            activations.push(request);
+            return { name: "spec-review-1" };
+          },
+        },
+      } as unknown as DshContext);
+      const postNext = async () => ({ kind: "accept" as const });
+      await captured.post?.(
+        { name: "write", arguments: { file_path: "work.ts" } },
+        { isError: false },
+        postNext,
+      );
+      const agent = { steer: vi.fn(), followup: vi.fn() };
+      const pending = captured.stopping?.({ agent, turn: 1 });
+      // Wait until the gate is parked inside the evaluation, then kill
+      // the mount: the post-gate generation re-check must drop the steer.
+      const deadline = Date.now() + 15000;
+      while (!spawned.some((argv) => argv[0] === "git") && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      expect(spawned.some((argv) => argv[0] === "git")).toBe(true);
+      dispose();
+      release();
+      await pending;
+      expect(agent.steer).not.toHaveBeenCalled();
+      expect(agent.followup).not.toHaveBeenCalled();
+      expect(activations).toEqual([]);
+    });
+  });
+
   it("parses shell redirect targets once per pre-execute call (plan 33 WP-15)", async () => {
     writeConfig(directory, 'profile: standard\nprotect:\n  - ".env*"\n');
     const { ctx, captured } = stubContext();

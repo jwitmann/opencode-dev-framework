@@ -1035,9 +1035,19 @@ function enteringMessageText(message: unknown): string | null {
  * DSH plugin `apply`. A project without (or with a broken) config gets no
  * hooks at all — error-logged, never throwing: failing the whole host
  * mount for one project's missing yml would brick unrelated sessions
- * (mirror of the OpenCode adapter's setup behavior).
+ * (mirror of the OpenCode adapter's setup behavior). A re-apply with a
+ * broken config keeps the previous live generation (the early return
+ * touches nothing): a failed reload must not kill live gates.
+ *
+ * Returns a dispose closure (synchronous mirror of the OpenCode setup
+ * teardown: nothing to await or unregister, only the ownership guard):
+ * `ctx.on` returns void, so listeners cannot be unregistered — every
+ * listener instead no-ops when it is no longer the live generation
+ * (`getActiveState() !== state` → pass through), and dispose clears the
+ * singleton only when it is still ours (reload race). Call it on host
+ * teardown/HMR re-apply so a stale generation never double-enforces.
  */
-export function apply(ctx: DshContext): void {
+export function apply(ctx: DshContext): () => void {
   const directory = resolveDshDirectory();
   let log: LogFn = getFallbackLog();
   try {
@@ -1058,7 +1068,7 @@ export function apply(ctx: DshContext): void {
       "error",
       `loadConfig(${directory}) failed: ${(error as Error)?.message ?? error} — ODF gates disabled`,
     );
-    return;
+    return () => {};
   }
   const run = runOverSubprocess(ctx, directory);
   const blockCounts = new Map<string, number>();
@@ -1300,6 +1310,12 @@ export function apply(ctx: DshContext): void {
   }
 
   ctx.on("tools/pre-execute", async (exec, next) => {
+    // Stale-generation guard (mirror of the OpenCode stale-hook guard):
+    // `ctx.on` cannot unregister, so a torn-down or superseded mount
+    // fails open instead of enforcing with dead state.
+    if (getActiveState() !== state) {
+      return next();
+    }
     try {
       await reloadConfigIfChanged(state);
       // Fully off means no gates of any kind. `protect_off` only stands
@@ -1444,6 +1460,10 @@ export function apply(ctx: DshContext): void {
   });
 
   ctx.on("tools/post-execute", async (exec, result, next) => {
+    // Stale-generation guard: see pre-execute.
+    if (getActiveState() !== state) {
+      return next();
+    }
     try {
       // Pure command/path extraction first (plan 33 WP-06.2): results
       // with no mutation paths return before config reload.
@@ -1609,6 +1629,10 @@ export function apply(ctx: DshContext): void {
   });
 
   ctx.on("agent/pre-step", async ({ agent, messages, turn }, next) => {
+    // Stale-generation guard: see pre-execute.
+    if (getActiveState() !== state) {
+      return next();
+    }
     try {
       await reloadConfigIfChanged(state);
       // Fully off means no instruction either — mirroring the OpenCode
@@ -1748,6 +1772,11 @@ export function apply(ctx: DshContext): void {
   });
 
   ctx.on("agent/turn-stopping", async ({ agent, turn, signal }) => {
+    // Stale-generation guard: a dead mount steers nothing (void return —
+    // there is no chain to pass through, so just exit).
+    if (getActiveState() !== state) {
+      return;
+    }
     try {
       // Already-aborted turns exit before any work (plan 33 WP-08): no
       // config reload, continuity probe, gate spawn, block update,
@@ -1811,6 +1840,15 @@ export function apply(ctx: DshContext): void {
       // evaluation is honored even when the evaluation itself resolved
       // before observing it.
       if (isTurnAborted(signal)) {
+        return;
+      }
+      // Generation re-check (teardown/supersede counterpart of the abort
+      // re-check above): a dispose or re-apply landing mid-gate must not
+      // let the dead generation stamp, spawn, or steer. The entry guard
+      // only admits; this decides. The in-flight gate slot was already
+      // released by the `finally` above, so the live generation (if any)
+      // runs its own suite for this event.
+      if (getActiveState() !== state) {
         return;
       }
       const message = await actOnVerdict(state, verdict);
@@ -2569,4 +2607,18 @@ export function apply(ctx: DshContext): void {
       return renderRuntimeStatus(snapshot);
     },
   });
+
+  // Dispose: clear the singleton only when it is still ours — a newer
+  // apply() may already have replaced it (reload race). Combined with the
+  // per-listener entry guards above (which `ctx.on` cannot provide via
+  // unregistration), a torn-down mount fails open on new events and never
+  // double-enforces. Short-lived calls admitted before teardown (pre/post
+  // guards, pre-step) complete under their admitted generation; a
+  // turn-stopping gate that settles after teardown drops its stamp, spawn,
+  // and steer at the post-gate generation re-check instead.
+  return () => {
+    if (getActiveState() === state) {
+      setActiveState(null);
+    }
+  };
 }
