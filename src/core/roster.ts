@@ -40,8 +40,25 @@ function describeLint(config: ResolvedConfig): string | null {
  * only for `off` (no duties enforced). When nothing is configured
  * the roster says so explicitly — "nothing will stop you" is itself
  * legibility.
+ *
+ * Memoized per config object (plan 33 WP-16.4): resolved configs are
+ * never mutated after `resolveConfig` returns, and every reload
+ * produces a fresh object, so identity is a safe cache key with
+ * built-in invalidation. `null` (off) is cached too — `has` (not
+ * `get !== undefined`) distinguishes a cached null from a miss.
  */
+const rosterCache = new WeakMap<ResolvedConfig, string | null>();
+
 export function renderDutyRoster(config: ResolvedConfig): string | null {
+  if (rosterCache.has(config)) {
+    return rosterCache.get(config) as string | null;
+  }
+  const rendered = renderDutyRosterUncached(config);
+  rosterCache.set(config, rendered);
+  return rendered;
+}
+
+function renderDutyRosterUncached(config: ResolvedConfig): string | null {
   if (config.profile === "off") return null;
 
   const blockingNote =

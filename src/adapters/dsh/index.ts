@@ -1513,13 +1513,16 @@ export function apply(ctx: DshContext): void {
                     cwd: state.directory,
                     timeout,
                   });
+                  // One summary for logging and feedback (plan 33 WP-14):
+                  // the text is identical everywhere it appears.
+                  const formatSummary = summarizeFormat(formatted);
                   if (formatted.skipped) {
-                    await safeLog(state, "debug", summarizeFormat(formatted), { filePath });
+                    await safeLog(state, "debug", formatSummary, { filePath });
                   } else {
-                    cycleReports.push(summarizeFormat(formatted));
+                    cycleReports.push(formatSummary);
                   }
                   if (isFormatFailure(formatted)) {
-                    await safeLog(state, "error", summarizeFormat(formatted), {
+                    await safeLog(state, "error", formatSummary, {
                       filePath,
                       command: formatted.command?.join(" "),
                       stdout: formatted.result?.stdout,
@@ -1533,17 +1536,19 @@ export function apply(ctx: DshContext): void {
                     timeout,
                     precommitAvailable: state.precommitAvailable,
                   });
+                  // One summary for logging and feedback (plan 33 WP-14).
+                  const lintSummary = summarizeLint(linted);
                   if (linted.skipped) {
-                    await safeLog(state, "debug", summarizeLint(linted), { filePath });
+                    await safeLog(state, "debug", lintSummary, { filePath });
                   } else {
-                    cycleReports.push(summarizeLint(linted));
+                    cycleReports.push(lintSummary);
                     cycleOutcomes.push(linted);
                   }
                   if (!linted.skipped) {
                     await safeLog(
                       state,
                       isLintFailure(linted) ? "error" : "info",
-                      summarizeLint(linted),
+                      lintSummary,
                       { filePath },
                     );
                   }

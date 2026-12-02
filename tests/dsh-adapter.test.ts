@@ -53,6 +53,26 @@ vi.mock("../src/core/run-hooks.js", async (importOriginal) => {
 
 const configLoadCounts = vi.hoisted(() => ({ count: 0 }));
 
+const summaryCounts = vi.hoisted(() => ({ format: 0, lint: 0 }));
+
+// Counts post-edit summary constructions (plan 33 WP-14): passthrough,
+// so behavior is unchanged; the summary-once test asserts one
+// construction per file instead of one per log/report use.
+vi.mock("../src/core/lint", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../src/core/lint")>();
+  return {
+    ...original,
+    summarizeFormat: (...args: Parameters<typeof original.summarizeFormat>) => {
+      summaryCounts.format += 1;
+      return original.summarizeFormat(...args);
+    },
+    summarizeLint: (...args: Parameters<typeof original.summarizeLint>) => {
+      summaryCounts.lint += 1;
+      return original.summarizeLint(...args);
+    },
+  };
+});
+
 // Counts config parses (plan 33 WP-06.3): passthrough, so behavior is
 // unchanged; the mount-baseline test asserts mount + first guard parses
 // once instead of twice.
@@ -1084,6 +1104,28 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     // Format ran before lint (formatter rewrites must land first).
     expect(spawned[0].join(" ")).toContain("format");
     expect(spawned[1].join(" ")).toContain("lint");
+  });
+
+  it("computes each post-edit summary once per file (plan 33 WP-14)", async () => {
+    writeConfig(
+      directory,
+      'profile: standard\ncommands:\n  lint:\n    ".ts": "echo LINT-BROKEN {file}; exit 1"\n  format:\n    ".ts": "echo FORMAT-BROKEN {file}; exit 1"\non_edit:\n  format: true\n  lint: true\n',
+    );
+    writeFileSync(join(directory, "bad.ts"), "export const x = 1;\n");
+    const { ctx, captured } = stubContext({ exitCode: 1, stdout: "BROKEN bad.ts" });
+    apply(ctx);
+    summaryCounts.format = 0;
+    summaryCounts.lint = 0;
+    const postNext = async () => ({ kind: "accept" as const });
+    await captured.post?.(
+      { name: "write", arguments: { file_path: "bad.ts" } },
+      { isError: false },
+      postNext,
+    );
+    // Failing format and lint each feed a report and a fault log from the
+    // same text: one construction per file, not one per use.
+    expect(summaryCounts.format).toBe(1);
+    expect(summaryCounts.lint).toBe(1);
   });
 
   it("blocks the tool call on lint findings in standard (model-facing feedback)", async () => {

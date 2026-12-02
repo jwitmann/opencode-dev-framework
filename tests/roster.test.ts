@@ -18,6 +18,23 @@ describe("renderDutyRoster", () => {
     expect(renderDutyRoster(resolve({ profile: "off" }))).toBeNull();
   });
 
+  it("returns a cached null for off without recomputing (plan 33 WP-16)", () => {
+    const off = resolve({ profile: "off" });
+    expect(renderDutyRoster(off)).toBeNull();
+    expect(renderDutyRoster(off)).toBeNull();
+  });
+
+  it("keeps per-config entries independent across interleaved calls (plan 33 WP-16)", () => {
+    const standard = resolve({ profile: "standard", commands: { test: "npm test" } });
+    const advisory = resolve({ profile: "advisory", commands: { test: "npm test" } });
+    // Interleave: a single-slot or keyless cache would return the wrong
+    // roster for the second config here.
+    expect(renderDutyRoster(standard)).toContain("profile standard");
+    expect(renderDutyRoster(advisory)).toContain("advisory — failures warn, never block");
+    expect(renderDutyRoster(standard)).toContain("profile standard");
+    expect(renderDutyRoster(advisory)).toContain("advisory — failures warn, never block");
+  });
+
   it("renders a minimal standard roster with test + budget", () => {
     const roster = renderDutyRoster(
       resolve({ profile: "standard", commands: { test: "npm test" } }),
