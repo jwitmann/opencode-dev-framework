@@ -30,7 +30,7 @@ import {
   parseIgnoreToolInput,
   verifyGate,
 } from "../../core/commands.js";
-import { CONFIG_FILE_PRECEDENCE, clearConfigCache, loadConfig } from "../../core/config.js";
+import { CONFIG_FILE_PRECEDENCE, clearConfigCache, configMtimeMs, loadConfig } from "../../core/config.js";
 import { FileEditDrain } from "../../core/edit-drain.js";
 import { renderHelp, renderRuntimeStatus, renderStatus } from "../../core/format-status.js";
 import { createChangedFileTracker } from "../../core/gate.js";
@@ -1008,6 +1008,11 @@ export function apply(ctx: DshContext): void {
   }
   const run = runOverSubprocess(ctx, directory);
   const blockCounts = new Map<string, number>();
+  // Mount baseline (plan 33 WP-06.3): the config was just loaded, so
+  // record its mtime and a current check timestamp — mirroring the Pi
+  // session start. The first guard/lint hook then skips the duplicate
+  // parse and the unused constitution load instead of redoing both.
+  const mountConfigMtime = configMtimeMs(directory);
   const state: HookState = {
     directory,
     config,
@@ -1022,7 +1027,8 @@ export function apply(ctx: DshContext): void {
     lintLimiter: createLintLimiter(),
     passCache: createPassCache(),
     sessionIgnores: [],
-    lastConfigCheck: 0,
+    configMtime: mountConfigMtime,
+    lastConfigCheck: Date.now(),
     lastIdleHandled: new Map<string, number>(),
     inFlightGate: new Set<string>(),
     // Probed once at mount so `df-status` reads degraded mounts as

@@ -51,6 +51,22 @@ vi.mock("../src/core/run-hooks.js", async (importOriginal) => {
   return { ...original, reloadConfigIfChanged: vi.fn(original.reloadConfigIfChanged) };
 });
 
+const configLoadCounts = vi.hoisted(() => ({ count: 0 }));
+
+// Counts config parses (plan 33 WP-06.3): passthrough, so behavior is
+// unchanged; the mount-baseline test asserts mount + first guard parses
+// once instead of twice.
+vi.mock("../src/core/config.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../src/core/config.js")>();
+  return {
+    ...original,
+    loadConfig: (...args: Parameters<typeof original.loadConfig>) => {
+      configLoadCounts.count += 1;
+      return original.loadConfig(...args);
+    },
+  };
+});
+
 function writeConfig(directory: string, body: string): void {
   writeFileSync(join(directory, ".opencode-dev-framework.yml"), body);
 }
@@ -564,6 +580,46 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     );
     expect(edit?.kind).toBe("accept");
     expect(vi.mocked(reloadConfigIfChanged).mock.calls.length).toBeGreaterThan(0);
+  });
+
+  it("mount plus first guard parses the config once (plan 33 WP-06.3)", async () => {
+    writeConfig(directory, "profile: standard\n");
+    configLoadCounts.count = 0;
+    const { ctx, captured } = stubContext();
+    apply(ctx);
+    expect(configLoadCounts.count).toBe(1);
+    // The first guard must not re-parse: the mount baseline (mtime plus a
+    // current check timestamp) makes the throttled reload a no-op.
+    const next = async (): Promise<DshPreDecision> => ({ kind: "allow" });
+    const allowed = await captured.pre(
+      { name: "write", arguments: { file_path: "work.ts" } },
+      next,
+    );
+    expect(allowed).toEqual({ kind: "allow" });
+    expect(configLoadCounts.count).toBe(1);
+  });
+
+  it("a real config edit still reloads with live semantics (plan 33 WP-06.3)", async () => {
+    writeConfig(directory, 'profile: standard\nprotect:\n  - ".env*"\n');
+    const { ctx, captured } = stubContext();
+    apply(ctx);
+    const next = async (): Promise<DshPreDecision> => ({ kind: "allow" });
+    const denied = await captured.pre(
+      { name: "write", arguments: { file_path: ".env" } },
+      next,
+    );
+    expect(denied).not.toEqual({ kind: "allow" });
+    // Outlast the 1s reload throttle, then switch to advisory: the next
+    // guard must observe the edit and warn instead of denying.
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    writeConfig(directory, 'profile: advisory\nprotect:\n  - ".env*"\n');
+    configLoadCounts.count = 0;
+    const warned = await captured.pre(
+      { name: "write", arguments: { file_path: ".env" } },
+      next,
+    );
+    expect(warned).toEqual({ kind: "allow" });
+    expect(configLoadCounts.count).toBe(1);
   });
 
   it("isChildAgent reads the host header: subagent origin plus creator only", () => {
