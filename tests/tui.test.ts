@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import tuiModule from "../tui.tsx";
 
@@ -6,6 +7,12 @@ describe("TUI plugin module", () => {
     const mod = tuiModule as unknown as { id: string; setup: unknown };
     expect(mod.id).toBe("opencode-dev-framework");
     expect(typeof mod.setup).toBe("function");
+  });
+
+  it("emits the declaration entry named by the package exports map", () => {
+    const declaration = new URL("../dist/tui.d.ts", import.meta.url);
+    expect(existsSync(declaration)).toBe(true);
+    expect(readFileSync(declaration, "utf8")).toContain("Plugin.Definition");
   });
 
   it("registers all four /df-* commands via keymap.layer with slash name", async () => {
