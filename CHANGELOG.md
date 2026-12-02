@@ -6,6 +6,12 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [v1.15.2] - 2026-12-02
+
+### Other
+
+- synchronize startup runtime stamp cleanup ([`905df7e`](https://github.com/jwitmann/opencode-dev-framework/commit/905df7e461430c59ccb2534572256e77220394a0))
+
 ## [v1.15.1] - 2026-12-02
 
 ### Features
