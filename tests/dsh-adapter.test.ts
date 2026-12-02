@@ -28,7 +28,7 @@ import {
   decideShellGuard,
   guardErrorDecision,
 } from "../src/core/protect";
-import { getActiveState } from "../src/core/run-hooks.js";
+import { getActiveState, reloadConfigIfChanged } from "../src/core/run-hooks.js";
 
 const artifactReadCounts = vi.hoisted(() => ({ count: 0 }));
 
@@ -44,6 +44,11 @@ vi.mock("../src/core/harness.js", async (importOriginal) => {
       return original.artifactStateFirst(...args);
     },
   };
+});
+
+vi.mock("../src/core/run-hooks.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../src/core/run-hooks.js")>();
+  return { ...original, reloadConfigIfChanged: vi.fn(original.reloadConfigIfChanged) };
 });
 
 function writeConfig(directory: string, body: string): void {
@@ -535,6 +540,30 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     const steered = { steer: vi.fn(), followup: vi.fn() };
     await captured.stopping?.({ agent: steered, turn: 1 });
     expect(steered.steer).toHaveBeenCalledTimes(1);
+  });
+
+  it("post-execute with no mutation paths returns before config reload (plan 33 WP-06.2)", async () => {
+    writeConfig(directory, "profile: standard\n");
+    const { ctx, captured } = stubContext();
+    apply(ctx);
+    const postNext = async () => ({ kind: "accept" as const });
+    // A read result carries no mutation paths: no reload, no tracking.
+    vi.mocked(reloadConfigIfChanged).mockClear();
+    const read = await captured.post?.(
+      { name: "read", arguments: { file_path: "work.ts" } },
+      { isError: false },
+      postNext,
+    );
+    expect(read?.kind).toBe("accept");
+    expect(vi.mocked(reloadConfigIfChanged).mock.calls.length).toBe(0);
+    // The next path-bearing result still reloads and tracks as before.
+    const edit = await captured.post?.(
+      { name: "write", arguments: { file_path: "work.ts" } },
+      { isError: false },
+      postNext,
+    );
+    expect(edit?.kind).toBe("accept");
+    expect(vi.mocked(reloadConfigIfChanged).mock.calls.length).toBeGreaterThan(0);
   });
 
   it("isChildAgent reads the host header: subagent origin plus creator only", () => {

@@ -775,6 +775,46 @@ describe("pi adapter slice 2: pre-flight and guardrails", () => {
     expect(artifactReadCounts.count).toBe(1);
   });
 
+  it("tool_result with no mutation paths returns before reload and session setup (plan 33 WP-06.2)", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const { pi, handlers, notified } = stubApi();
+    piFactory(pi);
+    const ctx = stubCtx(dir, "s-1", notified);
+    await handlers.session_start?.(startEvent(), ctx);
+    const activeBefore = getActiveState();
+    expect(activeBefore).not.toBeNull();
+    // A read result carries no mutation paths: no reload, and no session
+    // state is created for an unknown session id.
+    vi.mocked(reloadConfigIfChanged).mockClear();
+    const unknownCtx = stubCtx(dir, "s-never-started", notified);
+    const readResult = {
+      type: "tool_result",
+      toolCallId: "tool_test1",
+      toolName: "read",
+      input: { path: "src/a.ts" },
+      content: [{ type: "text", text: "ok" }],
+      isError: false,
+    } as const;
+    const read = await handlers.tool_result?.(readResult, unknownCtx);
+    expect(read).toBeUndefined();
+    expect(vi.mocked(reloadConfigIfChanged).mock.calls.length).toBe(0);
+    expect(getActiveState()).toBe(activeBefore);
+    // The next path-bearing result still reloads first: a config change
+    // made while idle is observed with live semantics.
+    writeConfig(dir, "profile: off\n");
+    const writeResult = {
+      type: "tool_result",
+      toolCallId: "tool_test1",
+      toolName: "write",
+      input: { path: "src/a.ts", content: "x" },
+      content: [{ type: "text", text: "ok" }],
+      isError: false,
+    } as const;
+    const off = await handlers.tool_result?.(writeResult, ctx);
+    expect(vi.mocked(reloadConfigIfChanged).mock.calls.length).toBeGreaterThan(0);
+    expect(off).toBeUndefined();
+  });
+
   it("ignores malformed and unknown envelopes without throwing", async () => {
     const dir = isolatedDir("profile: standard\n");
     for (const input of [null, "path-string", {}, { path: 42 }, { command: ["x"] }]) {

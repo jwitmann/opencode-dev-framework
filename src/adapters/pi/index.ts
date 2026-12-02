@@ -1348,6 +1348,18 @@ export default function (pi: PiApi): void {
     if (base === null) {
       return undefined;
     }
+    // Pure command/path extraction first (plan 33 WP-06.2): results with
+    // no mutation paths return before config reload and session setup.
+    // Path-bearing results keep reload-first behavior below, and the
+    // off-profile check still runs against the reloaded config, never a
+    // stale in-memory one.
+    const command = extractPiCommand(event.toolName, event.input);
+    const shellTargets =
+      command === undefined ? [] : extractPiShellTargets(event.toolName, command);
+    const paths = [...new Set([...extractPiPaths(event.toolName, event.input), ...shellTargets])];
+    if (paths.length === 0) {
+      return undefined;
+    }
     try {
       await reloadConfigIfChanged(base);
       const current = stateFor(ctx);
@@ -1357,13 +1369,6 @@ export default function (pi: PiApi): void {
       // Only a fully-off profile skips tracking and lint: `protect_off`
       // stands down guardrails, not the per-edit evidence the gate reads.
       if (current.config.profile === "off") {
-        return undefined;
-      }
-      const command = extractPiCommand(event.toolName, event.input);
-      const shellTargets =
-        command === undefined ? [] : extractPiShellTargets(event.toolName, command);
-      const paths = [...new Set([...extractPiPaths(event.toolName, event.input), ...shellTargets])];
-      if (paths.length === 0) {
         return undefined;
       }
       // Track first: a failed tool call may still have partially applied
