@@ -118,11 +118,28 @@ import {
 
 export const name = "opencode-dev-framework-dsh";
 
-/** Seams this adapter touches: slash registration + subprocess transport. */
+/** Seams this adapter touches: slash registration + subprocess transport.
+ * `systemPrompt` (hidden constitution section), `tools`, `goals`,
+ * `subagents`, `agentPresets`, `approval`, and `sessionQuery` are read
+ * guarded without an inject declaration — absence degrades to the documented
+ * fallback instead of failing the mount. */
 export const inject = ["commands", "subprocess"] as const;
 
 /** Cap on collected subprocess output per stream (bytes). */
 const COLLECT_MAX_BYTES = 1024 * 1024;
+
+/** System-prompt section carrying the framework constitution + duty roster.
+ * Hidden from the transcript (model-only), mirroring the OpenCode
+ * context-hook injection — display-wise the user never scrolls past it. */
+const ODF_CONSTITUTION_SECTION = "odf-constitution";
+
+/**
+ * Placement between `PLAN_POLICY` (500) and `TEAM_POLICY` (600) in the
+ * host's central order: framework rules after plan policy, before team
+ * policy. Literal (no central name exists for ODF); only relative order
+ * matters, and equal orders fall back to code-unit name order.
+ */
+const ODF_CONSTITUTION_ORDER = 550;
 
 /**
  * Formatter attribution for DSH status surfaces: the adapter (not host
@@ -283,6 +300,21 @@ export interface DshSubagents {
   }): Promise<{ name: string }>;
 }
 
+/** Host system-prompt service (`ctx.systemPrompt`), used only for the hidden
+ * constitution section. Structural twin of the host's `SystemPrompt` registry:
+ * `section()` registers one ordered section and returns its disposer;
+ * `getSectionOrder()` resolves a centrally allocated placement when present. */
+export interface DshSystemPrompt {
+  section(definition: {
+    name: string;
+    order: number;
+    text: string | (() => string);
+    interpolate?: boolean;
+    replacement?: string;
+    retirement?: string;
+  }): () => void;
+}
+
 /** What a DSH command handler receives: the invoking agent, raw input, abort. */
 export interface DshCommandInvocation {
   readonly agent: DshAgent;
@@ -348,6 +380,14 @@ export interface DshContext {
   readonly commands: DshCommands;
   readonly tools?: DshTools;
   readonly goals?: DshGoals;
+  /**
+   * System-prompt registry for the hidden constitution section (plan 34):
+   * the OpenCode-parity seam — system text the model sees but the transcript
+   * never renders. Optional like `tools`/`goals`: the host throws on reading
+   * a non-injected service, so every read is guarded and absence degrades to
+   * the pre-step user-message fallback (visible, but functional).
+   */
+  readonly systemPrompt?: DshSystemPrompt;
   /**
    * Subagent service for specialist dispatch (plan 26). Optional like
    * `tools`/`goals`: the host throws on reading a non-injected service,
@@ -1111,6 +1151,81 @@ export function apply(ctx: DshContext): () => void {
   // "armed" until a gate evaluation reports otherwise.
   stampRuntimeStatus(state.directory, "turn-stopping", "armed", DSH_SKILL_ROOTS[0]);
 
+  // Hidden constitution section (plan 34): the OpenCode-parity seam. The
+  // model sees the framework rules as system text; the transcript renders
+  // nothing, so display-wise the user never scrolls past the constitution.
+  // Guarded read (same idiom as every other optional seam): the host throws
+  // without inject, and absence degrades to the pre-step user-message
+  // fallback below — visible, but functional. The text provider reads live
+  // state, so config reloads are picked up at the next assembly with no
+  // re-registration; `interpolate: false` keeps literal `{{...}}` in rule
+  // text from failing the host's strict variable interpolation.
+  let disposeConstitutionSection: (() => void) | undefined;
+  try {
+    const systemPrompt = ctx.systemPrompt;
+    if (typeof systemPrompt?.section === "function") {
+      disposeConstitutionSection = systemPrompt.section({
+        name: ODF_CONSTITUTION_SECTION,
+        order: ODF_CONSTITUTION_ORDER,
+        text: () => {
+          // Stale-generation guard (same idiom as every listener): a
+          // lingering registration after dispose/HMR serves nothing rather
+          // than the superseded generation's rules.
+          if (getActiveState() !== state) {
+            return "";
+          }
+          if (state.config.profile === "off") {
+            return "";
+          }
+          const parts: string[] = [];
+          if (state.constitution !== null) {
+            parts.push(state.constitution);
+          }
+          const roster = renderDutyRoster(state.config);
+          if (roster !== null) {
+            parts.push(roster);
+          }
+          return parts.join("\n\n");
+        },
+        interpolate: false,
+        replacement: "The framework rules have changed.",
+        retirement: "The framework rules no longer apply.",
+      });
+      void safeLog(state, "debug", `constitution section registered: ${ODF_CONSTITUTION_SECTION}`);
+      // Eager constitution load: the provider is synchronous, so the first
+      // assembly must already have text. Fire-and-forget — the pre-step
+      // lazy load below covers the same ground if this races it.
+      void (async () => {
+        if (state.constitution !== null || getActiveState() !== state) {
+          return;
+        }
+        try {
+          const loaded = await loadConstitution(state.config, state.directory);
+          if (getActiveState() !== state) {
+            return;
+          }
+          state.constitution = loaded.constitution;
+          if (loaded.warning !== undefined) {
+            await safeLog(state, "warn", loaded.warning);
+          }
+        } catch (error) {
+          await safeLog(
+            state,
+            "debug",
+            `constitution preload failed (pre-step fallback covers): ${(error as Error)?.message ?? error}`,
+          );
+        }
+      })();
+    }
+  } catch (error) {
+    disposeConstitutionSection = undefined;
+    void safeLog(
+      state,
+      "debug",
+      `constitution section unavailable (pre-step fallback): ${(error as Error)?.message ?? error}`,
+    );
+  }
+
   // Final-content lint drain (plan 33 WP-02): one quiescence slot per
   // generated file key. A second same-file arrival while work is active
   // schedules a trailing cycle instead of skipping the only lint of the
@@ -1718,27 +1833,59 @@ export function apply(ctx: DshContext): () => void {
       if (injectedSessions.get(key) === state.configMtime) {
         return next();
       }
-      if (state.constitution === null) {
-        const loaded = await loadConstitution(state.config, state.directory);
-        state.constitution = loaded.constitution;
-        if (loaded.warning !== undefined) {
-          await safeLog(state, "warn", loaded.warning);
-        }
-      }
       const prepend: DshUserMessage[] = [];
-      if (state.constitution !== null) {
-        // Full constitution text, once per session. DSH renders raw HTML
-        // as literal text (no `<details>` support), so no markup wrapper —
-        // plain text only. Source kind stays the default "user" so the
-        // constitution survives compaction as conversation history: it is
-        // injected once per session and never re-injected, so an elidable
-        // kind would lose the rules after the first checkpoint.
-        prepend.push(dshUserMessage(state.constitution));
-      }
-      const roster = renderDutyRoster(state.config);
-      if (roster !== null) {
-        prepend.push(dshUserMessage(roster));
-        await safeLog(state, "debug", "duty roster prepended at session start");
+      if (disposeConstitutionSection !== undefined) {
+        // Hidden section owns the constitution + roster (model-only, nothing
+        // rendered): pre-step prepends nothing for them. The findings scan
+        // above already ran; drift below still applies.
+        // Self-heal for a failed eager preload (review): the provider is
+        // synchronous, so a mount-time read failure would otherwise leave
+        // the section serving roster-only for the whole session. Loading
+        // here prepends nothing — the provider picks the text up at the
+        // next assembly, one step later at most.
+        if (state.constitution === null) {
+          try {
+            const loaded = await loadConstitution(state.config, state.directory);
+            state.constitution = loaded.constitution;
+            if (loaded.warning !== undefined) {
+              await safeLog(state, "warn", loaded.warning);
+            }
+          } catch (error) {
+            await safeLog(
+              state,
+              "debug",
+              `constitution reload failed (section serves roster-only): ${(error as Error)?.message ?? error}`,
+            );
+          }
+        }
+        await safeLog(
+          state,
+          "debug",
+          "constitution served by system-prompt section; pre-step prepend skipped",
+        );
+      } else {
+        if (state.constitution === null) {
+          const loaded = await loadConstitution(state.config, state.directory);
+          state.constitution = loaded.constitution;
+          if (loaded.warning !== undefined) {
+            await safeLog(state, "warn", loaded.warning);
+          }
+        }
+        if (state.constitution !== null) {
+          // Fallback when the system-prompt seam is absent: full
+          // constitution text as a visible user message. DSH renders raw
+          // HTML as literal text (no `<details>` support), so plain text
+          // only. Source kind stays the default "user" so the constitution
+          // survives compaction as conversation history: it is injected
+          // once per session and never re-injected, so an elidable kind
+          // would lose the rules after the first checkpoint.
+          prepend.push(dshUserMessage(state.constitution));
+        }
+        const roster = renderDutyRoster(state.config);
+        if (roster !== null) {
+          prepend.push(dshUserMessage(roster));
+          await safeLog(state, "debug", "duty roster prepended at session start");
+        }
       }
       // Startup template-drift mention — once per session, best-effort,
       // tracked independently from constitution reinjection (plan 33
@@ -1767,8 +1914,20 @@ export function apply(ctx: DshContext): () => void {
       if (prepend.length === 0) {
         return next();
       }
-      injectedSessions.set(key, state.configMtime);
-      await safeLog(state, "info", "constitution injected at session start");
+      // Fallback-path marker only: the hidden section needs no per-session
+      // mark (the registry owns its lifecycle). Mark when pre-step actually
+      // prepended framework text so a config revision re-triggers the
+      // fallback exactly like before.
+      if (disposeConstitutionSection === undefined) {
+        injectedSessions.set(key, state.configMtime);
+        await safeLog(state, "info", "constitution injected at session start (pre-step fallback)");
+      } else {
+        await safeLog(
+          state,
+          "debug",
+          "session startup mention prepended (section owns constitution)",
+        );
+      }
       return { kind: "enter", messages: [...prepend, ...messages] };
     } catch (error) {
       // Injection is advisory by nature (the gates still enforce): never
@@ -2628,14 +2787,23 @@ export function apply(ctx: DshContext): () => void {
   });
 
   // Dispose: clear the singleton only when it is still ours — a newer
-  // apply() may already have replaced it (reload race). Combined with the
-  // per-listener entry guards above (which `ctx.on` cannot provide via
-  // unregistration), a torn-down mount fails open on new events and never
-  // double-enforces. Short-lived calls admitted before teardown (pre/post
-  // guards, pre-step) complete under their admitted generation; a
-  // turn-stopping gate that settles after teardown drops its stamp, spawn,
-  // and steer at the post-gate generation re-check instead.
+  // apply() may already have replaced it (reload race). The constitution
+  // section is disposed unconditionally: it belongs to this mount, and a
+  // re-apply registers its own (same name: latest wins while both live, so
+  // a leaked registration would shadow nothing but never retire either).
+  // Combined with the per-listener entry guards above (which `ctx.on`
+  // cannot provide via unregistration), a torn-down mount fails open on
+  // new events and never double-enforces. Short-lived calls admitted
+  // before teardown (pre/post guards, pre-step) complete under their
+  // admitted generation; a turn-stopping gate that settles after teardown
+  // drops its stamp, spawn, and steer at the post-gate generation re-check
+  // instead.
   return () => {
+    try {
+      disposeConstitutionSection?.();
+    } catch {
+      // Best-effort: a throwing disposer must not break teardown.
+    }
     if (getActiveState() === state) {
       setActiveState(null);
     }

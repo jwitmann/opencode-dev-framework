@@ -164,12 +164,24 @@ interface Captured {
     execute: (args: unknown, exec: unknown) => Promise<unknown>;
   }>;
   warns: string[];
+  sections: Array<{
+    definition: {
+      name: string;
+      order: unknown;
+      text: unknown;
+      interpolate?: unknown;
+      replacement?: unknown;
+      retirement?: unknown;
+    };
+    disposed: boolean;
+  }>;
 }
 
 function stubContext(
   spawn?: { exitCode?: number; stdout?: string; stderr?: string },
   commandNames: string[] | undefined = ["goal"],
   gateSpawn?: (argv: string[]) => Promise<void> | void,
+  opts?: { systemPrompt?: boolean },
 ): {
   ctx: DshContext;
   captured: Captured;
@@ -183,6 +195,7 @@ function stubContext(
     warns: [],
     goalsCreated: [],
     tools: [],
+    sections: [],
     commandNames,
   } as unknown as Captured;
   const spawned: string[][] = [];
@@ -244,6 +257,26 @@ function stubContext(
       if (event === "agent/turn-stopping") captured.stopping = listener as never;
       if (event === "agent/pre-step") captured.preStep = listener as never;
     },
+    ...(opts?.systemPrompt === true
+      ? {
+          systemPrompt: {
+            section: (definition: {
+              name: string;
+              order: unknown;
+              text: unknown;
+              interpolate?: unknown;
+              replacement?: unknown;
+              retirement?: unknown;
+            }) => {
+              const entry = { definition, disposed: false };
+              captured.sections.push(entry);
+              return () => {
+                entry.disposed = true;
+              };
+            },
+          },
+        }
+      : {}),
   } as unknown as DshContext;
   return { ctx, captured, spawned };
 }
@@ -2215,6 +2248,74 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     for (const message of decision.messages.slice(0, -1)) {
       expect(message.source.kind).toBe("user");
     }
+  });
+
+  it("registers the constitution as a hidden system-prompt section (plan 34)", async () => {
+    writeFileSync(join(directory, "TEAM.md"), "# Team Rules\nDo the thing.");
+    writeConfig(directory, 'profile: standard\nrules:\n  - "TEAM.md"\n');
+    const { ctx, captured } = stubContext(undefined, undefined, undefined, { systemPrompt: true });
+    // Mount templates current so no drift noise leaks into assertions.
+    const { installTemplates } = await import("../src/core/installer.js");
+    await installTemplates(directory, { skipExisting: true });
+    apply(ctx);
+    expect(captured.sections.length).toBe(1);
+    const { definition } = captured.sections[0];
+    expect(definition.name).toBe("odf-constitution");
+    expect(typeof definition.order).toBe("number");
+    // Literal text: rule bodies with {{...}} must never hit the host's
+    // strict variable interpolation.
+    expect(definition.interpolate).toBe(false);
+    expect(typeof definition.text).toBe("function");
+    // Drive one pre-step: the section path loads the constitution into
+    // state (self-heal) and the provider serves it — no transcript message.
+    await captured.preStep?.({ agent: {}, messages: [userMessage], turn: 1 }, async () => ({
+      kind: "enter",
+      messages: [userMessage],
+    }));
+    expect((definition.text as () => string)()).toContain("Team Rules");
+  });
+
+  it("pre-step prepends nothing visible when the hidden section is live (plan 34)", async () => {
+    writeFileSync(join(directory, "TEAM.md"), "# Team Rules\nDo the thing.");
+    writeConfig(directory, 'profile: standard\nrules:\n  - "TEAM.md"\n');
+    const { installTemplates } = await import("../src/core/installer.js");
+    await installTemplates(directory, { skipExisting: true });
+    const { ctx, captured } = stubContext(undefined, undefined, undefined, { systemPrompt: true });
+    const dispose = apply(ctx);
+    const passthrough = { kind: "enter", messages: [userMessage] };
+    const next = async () => passthrough;
+    const decision = (await captured.preStep?.(
+      { agent: {}, messages: [userMessage], turn: 1 },
+      next,
+    )) as {
+      kind: string;
+      messages: Array<{ content: Array<{ text: string }> }>;
+    };
+    // Display-wise nothing: no constitution bubble for the user to scroll
+    // past — the model reads it from the system prompt instead.
+    expect(JSON.stringify(decision.messages)).not.toContain("Team Rules");
+    expect(decision).toBe(passthrough);
+    dispose();
+    expect(captured.sections[0].disposed).toBe(true);
+  });
+
+  it("pre-step falls back to the visible prepend without the system-prompt seam (plan 34)", async () => {
+    writeFileSync(join(directory, "TEAM.md"), "# Team Rules\nDo the thing.");
+    writeConfig(directory, 'profile: standard\nrules:\n  - "TEAM.md"\n');
+    // No systemPrompt on the stub: the old visible fallback still serves
+    // the constitution so the model never works without rules.
+    const { ctx, captured } = stubContext();
+    apply(ctx);
+    const next = async () => ({ kind: "enter", messages: [userMessage] });
+    const decision = (await captured.preStep?.(
+      { agent: {}, messages: [userMessage], turn: 1 },
+      next,
+    )) as {
+      kind: string;
+      messages: Array<{ content: Array<{ text: string }> }>;
+    };
+    expect(decision?.kind).toBe("enter");
+    expect(JSON.stringify(decision.messages)).toContain("Team Rules");
   });
 
   it("pre-step passes through once the session already received it", async () => {
