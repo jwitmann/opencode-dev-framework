@@ -1689,6 +1689,15 @@ export default function (pi: PiApi): void {
       };
       try {
         const verdict = await runCompletion(current, sessionId, combinedAbort.signal);
+        // Cancellation is not a verdict on the tree (plan 33 WP-13.3):
+        // no continuation, no stamp, no signature consumption — the next
+        // live settlement re-evaluates from scratch. Shutdown and
+        // replacement already invalidate the generation below; this
+        // covers stub-level cancellation too.
+        if (verdict.decision === "cancelled") {
+          phase = "aborted";
+          return undefined;
+        }
         // Shutdown/restart/project replacement and abort all invalidate
         // the generation that started this evaluation. Never look
         // up-and-create a replacement scope after an await.

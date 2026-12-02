@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,16 +15,23 @@ import type { HookState } from "../src/core/registry";
 // passes (so `true` is a gate-passing typecheck).
 vi.mock("../src/core/host", async (importOriginal) => {
   const original = await importOriginal<typeof import("../src/core/host")>();
+  const runCalls: string[][] = [];
   const runCommand: typeof original.runCommand = async (command) => {
+    runCalls.push(command);
     if (command[0] === "false") {
       return { stdout: "", stderr: "", exitCode: 1, timedOut: false };
+    }
+    if (command[0] === "cancel-me") {
+      // Plan 33 WP-13: the host killed the child mid-run. Exit 0 with
+      // empty output must never read as a pass — only the flag decides.
+      return { stdout: "", stderr: "", exitCode: 0, timedOut: false, cancelled: true };
     }
     if (command[0] === "git") {
       return { stdout: "", stderr: "not a git repo", exitCode: 128, timedOut: false };
     }
     return { stdout: "", stderr: "", exitCode: 0, timedOut: false };
   };
-  return { ...original, runCommand };
+  return { ...original, runCommand, runCalls };
 });
 
 type Cleanup = () => Promise<void> | void;
@@ -62,6 +69,16 @@ gate:
   run_tests: false
   skip_unchanged: false
   block_on_failure: true
+`;
+
+const CANCELLED_YML = `profile: standard
+commands:
+  test: "cancel-me"
+gate:
+  run_typecheck: false
+  run_tests: true
+  skip_unchanged: false
+  block_on_failure: false
 `;
 
 describe("idle-first continuation (§12 cutover)", () => {
@@ -219,6 +236,42 @@ describe("idle-first continuation (§12 cutover)", () => {
     expect(synthetic).not.toHaveBeenCalled();
   });
 
+  it("cancelled → no synthetic, no prompt, no counts, no handled-stamp (plan 33 WP-13)", async () => {
+    const { sessionHooks, storage, synthetic, prompt, release } =
+      await setupWith(CANCELLED_YML);
+    const hook = sessionHooks.get("experimental.idle");
+    expect(hook).toBeDefined();
+    const fire = hook as (event: unknown) => Promise<void>;
+    const { runCalls } = (await import("../src/core/host")) as unknown as {
+      runCalls: string[][];
+    };
+    runCalls.length = 0;
+
+    // The test command resolves cancelled (exit 0, empty output): the
+    // evaluation must not become a pass, a red gate, or a continuation.
+    await fire(idleEvent("cancel-s1"));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(synthetic).not.toHaveBeenCalled();
+    expect(prompt).not.toHaveBeenCalled();
+    expect(await createBlockStore(storage).get("cancel-s1")).toBe(0);
+    const ranAfterHook = runCalls.length;
+    expect(ranAfterHook).toBeGreaterThan(0);
+    // No runtime stamp claims the boundary: setup stamped "armed" at
+    // registration, and cancellation must never flip it to "idle".
+    const runtimeRel = join(directory, ".dev-framework", "runtime-status.json");
+    const readContinuation = () =>
+      JSON.parse(readFileSync(runtimeRel, "utf8") as string).continuation as string;
+    expect(readContinuation()).toBe("armed");
+
+    // Unstamped, the boundary stays open: the subscriber net retries it
+    // (and cancels again — still no synthetic, still "armed").
+    release();
+    await waitForCalls(() => runCalls.length, ranAfterHook + 1);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(synthetic).not.toHaveBeenCalled();
+    expect(prompt).not.toHaveBeenCalled();
+    expect(readContinuation()).toBe("armed");
+  });
   it("hook throw → no synthetic, no handled-stamp (subscriber net retries)", async () => {
     const { sessionHooks, synthetic, release } = await setupWith(FAILING_YML);
     const hook = sessionHooks.get("experimental.idle");

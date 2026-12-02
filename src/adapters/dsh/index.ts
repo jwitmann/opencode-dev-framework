@@ -1793,12 +1793,20 @@ export function apply(ctx: DshContext): void {
       } finally {
         state.inFlightGate.delete(sessionID);
       }
+      // Cancellation exits before block accounting, runtime stamping,
+      // and specialist dispatch (plan 33 WP-08/WP-13.3): a dead turn
+      // records nothing and steers nothing — whatever the abort check
+      // above already covered, the verdict check covers stub-level
+      // cancellation too.
+      if (verdict.decision === "cancelled") {
+        return;
+      }
       // An abort landing mid-gate exits before block accounting, runtime
       // stamping, and specialist dispatch (plan 33 WP-08): a dead turn
       // records nothing and steers nothing. The signal is re-read here
       // (not reused from entry) so an abort that arrived during the gate
-      // evaluation is honored. Mid-gate process cancellation itself
-      // stays WP-13 work.
+      // evaluation is honored even when the evaluation itself resolved
+      // before observing it.
       if (isTurnAborted(signal)) {
         return;
       }

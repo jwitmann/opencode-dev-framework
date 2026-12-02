@@ -409,6 +409,14 @@ const plugin = Plugin.define({
         state.inFlightGate.add(sessionID);
         try {
           const verdict = await runCompletion(state, sessionID);
+          // A cancelled evaluation records nothing and admits nothing
+          // (plan 33 WP-13.3): no verdict, no counters, no handled-stamp,
+          // no continuation. The boundary stays open so a later idle
+          // re-evaluates from scratch. The in-flight slot releases
+          // through the finally below.
+          if (verdict.decision === "cancelled") {
+            return;
+          }
           const message = await actOnVerdict(state, verdict);
           if (message === null || verdict.decision !== "blocked") {
             // Pass/stand-down: completed evaluation, nothing to admit.
@@ -1407,6 +1415,11 @@ const plugin = Plugin.define({
             state.inFlightGate.add(sessionID);
             try {
               const verdict: CompletionVerdict = await runCompletion(state, sessionID);
+              // Cancelled evaluations abstain like hook throws (plan 33
+              // WP-13.3): unstamped, so a later boundary retries.
+              if (verdict.decision === "cancelled") {
+                continue;
+              }
               if (state.continuationLevel === undefined) {
                 state.continuationLevel = "fallback";
                 stampRuntimeStatus(state.directory, idleHookVia, "fallback");
