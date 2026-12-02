@@ -73,6 +73,22 @@ vi.mock("../src/core/lint", async (importOriginal) => {
   };
 });
 
+const redirectParseCounts = vi.hoisted(() => ({ count: 0 }));
+
+// Counts redirect-target parses (plan 33 WP-15): passthrough, so verdicts
+// are unchanged; the parse-once test asserts one tokenization per hook
+// instead of one per enforcement tier.
+vi.mock("../src/core/protect", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../src/core/protect")>();
+  return {
+    ...original,
+    extractRedirectTargets: (...args: Parameters<typeof original.extractRedirectTargets>) => {
+      redirectParseCounts.count += 1;
+      return original.extractRedirectTargets(...args);
+    },
+  };
+});
+
 // Counts config parses (plan 33 WP-06.3): passthrough, so behavior is
 // unchanged; the mount-baseline test asserts mount + first guard parses
 // once instead of twice.
@@ -373,6 +389,22 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     expect((env as { reason: string }).reason).toContain('matched ".env*"');
     const ok = await captured.pre({ name: "write", arguments: { file_path: "src/app.ts" } }, next);
     expect(ok).toEqual({ kind: "allow" });
+  });
+
+  it("parses shell redirect targets once per pre-execute call (plan 33 WP-15)", async () => {
+    writeConfig(directory, 'profile: standard\nprotect:\n  - ".env*"\n');
+    const { ctx, captured } = stubContext();
+    apply(ctx);
+    const next = async (): Promise<DshPreDecision> => ({ kind: "allow" });
+    redirectParseCounts.count = 0;
+    // Benign redirect: the artifact duty and the guard tier share one
+    // parse instead of tokenizing the same command twice.
+    const result = await captured.pre(
+      { name: "bash", arguments: { command: "echo hi > out.txt" } },
+      next,
+    );
+    expect(result).toEqual({ kind: "allow" });
+    expect(redirectParseCounts.count).toBe(1);
   });
 
   it("never blocks on warn: advisory allows with a warn log", async () => {

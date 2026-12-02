@@ -7,6 +7,7 @@ import {
   extractRedirectTargets,
   matchDangerousCommand,
   matchProtectedPath,
+  toPermissionGuard,
 } from "../src/core/protect";
 import type { Config } from "../src/core/types";
 
@@ -140,6 +141,58 @@ describe("checkToolCall: shell tools", () => {
     const config = resolve({ profile: "advisory", protect: PROTECT });
     const result = checkToolCall(config, "bash", { command: "echo x > .env" }, "/project");
     expect(result.decision).toBe("warn");
+  });
+});
+
+describe("checkToolCall: preparsed shell", () => {
+  it("honors pre-parsed redirect targets instead of re-parsing (plan 33 WP-15)", () => {
+    const config = resolve({ profile: "standard", protect: PROTECT });
+    // "echo hi" parses to no targets — the marker proves the seam used
+    // the pre-parsed list, not a fresh parse of the command.
+    const withPreparsed = checkToolCall(
+      config,
+      "bash",
+      { command: "echo hi" },
+      "/project",
+      undefined,
+      { command: "echo hi", redirectTargets: [".env"] },
+    );
+    expect(withPreparsed.decision).toBe("deny");
+    expect(withPreparsed.matchedPattern).toBe(".env*");
+    const withoutPreparsed = checkToolCall(config, "bash", { command: "echo hi" }, "/project");
+    expect(withoutPreparsed.decision).toBe("allow");
+  });
+
+  it("falls back to deriving from args when preparsed fields are omitted", () => {
+    const config = resolve({ profile: "standard", protect: PROTECT });
+    const result = checkToolCall(
+      config,
+      "bash",
+      { command: "echo x > .env" },
+      "/project",
+      undefined,
+      {},
+    );
+    expect(result.decision).toBe("deny");
+    expect(result.matchedPattern).toBe(".env*");
+  });
+
+  it("prefers the pre-parsed command over re-extracting args", () => {
+    const config = resolve({ profile: "standard", protect: PROTECT });
+    const result = checkToolCall(config, "bash", { command: "echo hi" }, "/project", undefined, {
+      command: "git push",
+    });
+    expect(result.decision).toBe("deny");
+  });
+
+  it("threads preparsed targets through the permission seam", () => {
+    const config = resolve({ profile: "standard", protect: PROTECT });
+    const withPreparsed = toPermissionGuard(config, "shell", ["echo hi"], "/project", {
+      command: "echo hi",
+      redirectTargets: [".env"],
+    });
+    expect(withPreparsed?.decision).toBe("deny");
+    expect(toPermissionGuard(config, "shell", ["echo hi"], "/project")).toBeNull();
   });
 });
 

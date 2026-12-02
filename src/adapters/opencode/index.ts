@@ -579,14 +579,20 @@ const plugin = Plugin.define({
             // guardrails so the specific duty message wins and a future
             // pipeline reorder cannot strand this check behind a guardrail
             // early-return. Consulted only for artifact targets.
+            // One command parse per evaluate call (plan 33 WP-15): the
+            // shell command string is the artifact duty's input and the
+            // guard seam's input — parse once, share with both.
+            const shellCommand = action === "shell" ? resources[0] : undefined;
+            const redirectTargets =
+              shellCommand !== undefined ? extractRedirectTargets(shellCommand) : [];
             {
               let resourceHitsArtifact = false;
               if (action === "edit") {
                 resourceHitsArtifact = resources.some(
                   (r) => r !== undefined && isReviewArtifact(r, state.directory),
                 );
-              } else if (action === "shell" && resources[0] !== undefined) {
-                resourceHitsArtifact = extractRedirectTargets(resources[0]).some((t) =>
+              } else if (action === "shell" && shellCommand !== undefined) {
+                resourceHitsArtifact = redirectTargets.some((t) =>
                   isReviewArtifact(t, state.directory),
                 );
               }
@@ -606,7 +612,10 @@ const plugin = Plugin.define({
                 }
               }
             }
-            const verdict = toPermissionGuard(state.config, action, resources, state.directory);
+            const verdict = toPermissionGuard(state.config, action, resources, state.directory, {
+              command: shellCommand,
+              redirectTargets,
+            });
             if (verdict === null) {
               await safeLog(
                 state,
@@ -694,15 +703,19 @@ const plugin = Plugin.define({
           // zero lookup cost. Covers edit tools by target path and shell tools
           // by redirect/`tee` target: a bare mention of the path in a command
           // (grep, cat without redirect) is not a write and stays allowed.
+          // One command parse per execute.before call (plan 33 WP-15):
+          // the shell command string feeds the artifact duty and the
+          // guardrail seam — parse once, share with both.
           const editTarget = extractFilePath(input);
+          const shellCommand = SHELL_TOOLS.has(toolName) ? extractCommand(input) : undefined;
+          const redirectTargets =
+            shellCommand !== undefined ? extractRedirectTargets(shellCommand) : [];
           const writesArtifact =
             (editTarget !== undefined &&
               FILE_TOOLS.has(toolName) &&
               isReviewArtifact(editTarget, state.directory)) ||
-            (SHELL_TOOLS.has(toolName) &&
-              extractRedirectTargets(extractCommand(input) ?? "").some((t) =>
-                isReviewArtifact(t, state.directory),
-              ));
+            (shellCommand !== undefined &&
+              redirectTargets.some((t) => isReviewArtifact(t, state.directory)));
           if (writesArtifact) {
             const childID = typeof sessionID === "string" ? sessionID : "";
             const child = await resolveChildSession(childID, sessionGetter);
@@ -746,7 +759,10 @@ const plugin = Plugin.define({
           }
 
           // hostPermissions: not available in V2 permission model; pass undefined (conservative — still guard)
-          const result = checkToolCall(state.config, toolName, input, state.directory, undefined);
+          const result = checkToolCall(state.config, toolName, input, state.directory, undefined, {
+            command: shellCommand,
+            redirectTargets,
+          });
           if (result.decision === "allow") return;
           const message = result.reason ?? "blocked by guardrails";
           const extra = { tool: toolName, sessionID, pattern: result.matchedPattern };

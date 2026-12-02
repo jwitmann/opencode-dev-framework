@@ -13,6 +13,22 @@ import {
   resolveSessionDepth,
 } from "../src/core/registry";
 
+const redirectParseCounts = vi.hoisted(() => ({ count: 0 }));
+
+// Counts redirect-target parses (plan 33 WP-15): passthrough, so verdicts
+// are unchanged; the parse-once tests assert one tokenization per hook
+// instead of one per enforcement layer.
+vi.mock("../src/core/protect", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../src/core/protect")>();
+  return {
+    ...original,
+    extractRedirectTargets: (...args: Parameters<typeof original.extractRedirectTargets>) => {
+      redirectParseCounts.count += 1;
+      return original.extractRedirectTargets(...args);
+    },
+  };
+});
+
 const REVIEW = ".opencode/opencode-dev-framework/review.md";
 
 describe("resolveIsChildSession", () => {
@@ -499,6 +515,45 @@ describe("child sessions never touch the parent review artifact", () => {
       const callsAfter = (h.sessionGet as unknown as { mock: { calls: unknown[] } }).mock.calls
         .length;
       expect(callsAfter).toBe(callsBefore);
+    } finally {
+      if (typeof h.dispose === "function") await h.dispose();
+    }
+  });
+
+  it("parses shell redirect targets once in the execute.before body (plan 33 WP-15)", async () => {
+    const h = await setupWith({ ses_top: null });
+    try {
+      const executeBefore = h.toolHooks.get("execute.before");
+      redirectParseCounts.count = 0;
+      // Pin: the hook body tokenizes the command exactly once. The guard
+      // seam reuses these targets via `preparsed` (proven in
+      // protect.test.ts) instead of parsing again — module-internal
+      // re-parses are invisible to this counter by design.
+      await expect(
+        executeBefore?.({
+          tool: "bash",
+          sessionID: "ses_top",
+          input: { command: "echo hi > out.txt" },
+        } as never),
+      ).resolves.toBeUndefined();
+      expect(redirectParseCounts.count).toBe(1);
+    } finally {
+      if (typeof h.dispose === "function") await h.dispose();
+    }
+  });
+
+  it("parses shell redirect targets once in the permission.evaluate body (plan 33 WP-15)", async () => {
+    const h = await setupWith({ ses_top: null });
+    try {
+      const permissionEvaluate = h.permissionHooks.get("evaluate");
+      redirectParseCounts.count = 0;
+      await permissionEvaluate?.({
+        action: "shell",
+        resources: ["echo hi > out.txt"],
+        effect: "allow",
+        sessionID: "ses_top",
+      } as never);
+      expect(redirectParseCounts.count).toBe(1);
     } finally {
       if (typeof h.dispose === "function") await h.dispose();
     }

@@ -1314,6 +1314,11 @@ export function apply(ctx: DshContext): void {
           ? (exec.arguments as Record<string, unknown>).input
           : undefined;
       warnApplyPatchSkip(state, exec, rawInput, paths);
+      // One command parse per pre-execute call (plan 33 WP-15): the
+      // artifact duty below and the guard tiers share these locals
+      // instead of re-extracting and re-tokenizing the same string.
+      const command = extractDshCommand(exec);
+      const redirectTargets = command !== undefined ? extractRedirectTargets(command) : [];
       // Children never write the parent's review artifact. Not a
       // guardrail — it fires under `protect_off` too — so it sits above
       // both pre-flight and the guard tiers, where the specific duty
@@ -1321,9 +1326,7 @@ export function apply(ctx: DshContext): void {
       // target; a bare mention (grep, cat without redirect) stays
       // allowed. Top-level sessions pass through: the duty is theirs.
       {
-        const command = extractDshCommand(exec);
-        const candidates =
-          command === undefined ? paths : [...paths, ...extractRedirectTargets(command)];
+        const candidates = command === undefined ? paths : [...paths, ...redirectTargets];
         if (candidates.some((p) => isReviewArtifact(p, state.directory))) {
           if (isChildAgent(exec.agent)) {
             const reason = childArtifactDenial();
@@ -1381,14 +1384,13 @@ export function apply(ctx: DshContext): void {
       if (state.config.protect_off === true) {
         return next();
       }
-      const command = extractDshCommand(exec);
       if (command !== undefined) {
         const verdict = decideShellGuard(state.config, command, undefined, exec.name);
         if (verdict.decision !== "allow") {
           await safeLog(state, "warn", verdict.reason ?? "shell call blocked", { tool: exec.name });
           return toPreDecision(verdict, canAskUser(ctx) && !isChildAgent(exec.agent));
         }
-        for (const target of extractRedirectTargets(command)) {
+        for (const target of redirectTargets) {
           const fileVerdict = decideFileGuard(
             state.config,
             target,

@@ -28,6 +28,34 @@ export const SHELL_TOOLS: ReadonlySet<string> = new Set(["bash", "shell"]);
 const PATH_ARG_KEYS = ["filePath", "path", "file"] as const;
 const COMMAND_ARG_KEYS = ["command", "cmd", "script"] as const;
 
+/** One token plus whether it came from inside quotes (prose, never an operator). */
+interface ShellToken {
+  text: string;
+  quoted: boolean;
+}
+
+/**
+ * Parser predicates hoisted to module scope (plan 33 WP-15): pure
+ * functions of their input with no per-call state, so allocating them
+ * per `extractRedirectTargets` call was pure overhead. `collectOperands`
+ * stays per-call — it closes over the per-command token array.
+ */
+const tokenText = (t: ShellToken): string => t.text;
+const isSeparator = (t: string): boolean => /^(?:&&|\|\||[;|&()!<>]+)$/.test(t);
+const isBareRedirect = (t: string): boolean => /^(?:\d*>>?\|?|&>>?\|?)$/.test(t);
+// Wrappers that pass through to the real command: `sudo tee`, `env A=B
+// tee`, `VAR=val tee`, `/usr/bin/tee`. A bare `tee` elsewhere (prose,
+// array contents) is not a command.
+const isWrapper = (t: string): boolean =>
+  /^(?:sudo|command|env|nice|nohup|stdbuf|time|xargs)$/.test(t) ||
+  /^[A-Za-z_][A-Za-z0-9_]*=/.test(t);
+const cmdBase = (t: string): string => t.split("/").pop() ?? t;
+// A few shell commands take plain argv paths as write targets (no
+// redirect involved): `cp`/`mv`/`install` write their last operand,
+// `sed -i` rewrites every file operand, `ed`/`ex` edit their first.
+const ARG_WRITERS_LAST: ReadonlySet<string> = new Set(["cp", "mv", "install"]);
+const ARG_WRITERS_FIRST: ReadonlySet<string> = new Set(["ed", "ex"]);
+
 export interface DangerousCommand {
   pattern: RegExp;
   /** Short name of the flagged command, e.g. "git push". No verdict claim. */
@@ -93,12 +121,6 @@ export function extractCommand(args: unknown): string | undefined {
 const HEREDOC_RE =
   /(?<!<)<<-?(?!<)[ \t]*(["']?)(\S+)\1[ \t]*\r?\n[\s\S]*?\n[ \t]*\2[ \t]*(?=\r?$|\r?\n)/g;
 
-/** One token plus whether it came from inside quotes (prose, never an operator). */
-interface ShellToken {
-  text: string;
-  quoted: boolean;
-}
-
 /**
  * Extract probable file-write targets from a shell command: filenames after
  * output redirections (`>`, `>>`, with optional fd/`&` prefixes, glued or
@@ -121,21 +143,6 @@ export function extractRedirectTargets(command: string): string[] {
   for (let m = tokenRe.exec(scannable); m !== null; m = tokenRe.exec(scannable)) {
     tokens.push({ text: m[1] ?? m[2] ?? m[0], quoted: m[1] !== undefined || m[2] !== undefined });
   }
-  const tokenText = (t: ShellToken): string => t.text;
-  const isSeparator = (t: string): boolean => /^(?:&&|\|\||[;|&()!<>]+)$/.test(t);
-  const isBareRedirect = (t: string): boolean => /^(?:\d*>>?\|?|&>>?\|?)$/.test(t);
-  // Wrappers that pass through to the real command: `sudo tee`, `env A=B
-  // tee`, `VAR=val tee`, `/usr/bin/tee`. A bare `tee` elsewhere (prose,
-  // array contents) is not a command.
-  const isWrapper = (t: string): boolean =>
-    /^(?:sudo|command|env|nice|nohup|stdbuf|time|xargs)$/.test(t) ||
-    /^[A-Za-z_][A-Za-z0-9_]*=/.test(t);
-  const cmdBase = (t: string): string => t.split("/").pop() ?? t;
-  // A few shell commands take plain argv paths as write targets (no
-  // redirect involved): `cp`/`mv`/`install` write their last operand,
-  // `sed -i` rewrites every file operand, `ed`/`ex` edit their first.
-  const ARG_WRITERS_LAST = new Set(["cp", "mv", "install"]);
-  const ARG_WRITERS_FIRST = new Set(["ed", "ex"]);
   const collectOperands = (from: number): string[] => {
     const operands: string[] = [];
     for (let j = from; j < tokens.length; j++) {
@@ -357,13 +364,28 @@ export function decideShellGuard(
  * Returns `allow` when protection is disabled (`off` profile or
  * `protect_off: true`), when the tool is not guarded, or when nothing
  * matched. Otherwise returns `deny` or `warn` per `protect_mode`.
+ *
+ * The optional `preparsed` carries a command string and redirect targets
+ * the caller already derived from the same `args` (one hook parses once
+ * and shares with both its artifact duty and this seam). Same-source
+ * only: passing strings derived from anything else would evaluate a
+ * different call. Omitted fields fall back to deriving from `args`,
+ * so verdicts are identical with or without it.
  */
+export interface PreparsedShell {
+  /** Shell command already extracted from the same args. */
+  command?: string;
+  /** Redirect targets already parsed from that command. */
+  redirectTargets?: string[];
+}
+
 export function checkToolCall(
   config: ResolvedConfig,
   tool: string,
   args: unknown,
   directory?: string,
   hostPermissions?: OpenCodePermission,
+  preparsed?: PreparsedShell,
 ): GuardResult {
   if (config.profile === "off" || config.protect_off) {
     return { decision: "allow" };
@@ -378,7 +400,7 @@ export function checkToolCall(
   }
 
   if (SHELL_TOOLS.has(tool)) {
-    const command = extractCommand(args);
+    const command = preparsed?.command ?? extractCommand(args);
     if (command === undefined) {
       return { decision: "allow" };
     }
@@ -390,7 +412,8 @@ export function checkToolCall(
     // overwrite the target without tripping an edit tool). DSH/Pi already
     // tier redirect targets through the file guard; the OpenCode backstop
     // reaches the same seam here so one logic covers all three wirings.
-    for (const target of extractRedirectTargets(command)) {
+    const targets = preparsed?.redirectTargets ?? extractRedirectTargets(command);
+    for (const target of targets) {
       const fileVerdict = decideFileGuard(config, target, directory, hostPermissions, tool);
       if (fileVerdict.decision !== "allow") {
         return fileVerdict;
@@ -422,6 +445,7 @@ export function toPermissionGuard(
   action: string,
   resources: ReadonlyArray<string>,
   directory?: string,
+  preparsed?: PreparsedShell,
 ): GuardResult | null {
   if (config.profile === "off" || config.protect_off) {
     return null;
@@ -434,7 +458,14 @@ export function toPermissionGuard(
     return result.decision === "allow" ? null : result;
   }
   if (action === "shell") {
-    const result = checkToolCall(config, "bash", { command: resources[0] }, directory, undefined);
+    const result = checkToolCall(
+      config,
+      "bash",
+      { command: resources[0] },
+      directory,
+      undefined,
+      preparsed,
+    );
     return result.decision === "allow" ? null : result;
   }
   return null;
