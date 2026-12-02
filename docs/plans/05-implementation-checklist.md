@@ -1170,7 +1170,7 @@ claimed or implemented yet.
   bounded completion fingerprint/stat latency, preserving every race defense.
 - [x] 47.6 Slice 5: content-safe specialist reuse/prompt compaction and actual
   DSH/Pi cancellation with explicit cancelled semantics.
-- [ ] 47.7 Slice 6: selective logging/small cleanups; cross-session coalescing
+- [x] 47.7 Slice 6: selective logging/small cleanups; cross-session coalescing
   and lifecycle work only after their measurement/capability gates.
 - [ ] 47.8 Final per-slice peer review, fresh review artifacts, full validation,
   before/after measurements, and accurate plan/status updates. Local commits
