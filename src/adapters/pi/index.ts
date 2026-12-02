@@ -71,9 +71,11 @@ import {
   formatFile,
   isFormatFailure,
   isLintFailure,
+  isParallelLintEligible,
   type LintOutcome,
   lintBlockLines,
   lintFile,
+  runPostEditBatch,
   summarizeFormat,
   summarizeLint,
 } from "../../core/lint.js";
@@ -1395,66 +1397,83 @@ export default function (pi: PiApi): void {
       const timeout = current.config.gate?.timeout;
       const reports: string[] = [];
       const lintOutcomes: LintOutcome[] = [];
-      for (const filePath of paths) {
-        // Final-content drain (plan 33 WP-02): overlapping same-file work
-        // coalesces into trailing lint cycles instead of skipping the only
-        // lint of the final bytes. The generation separates replaced
-        // projects sharing this factory; aliases share one drain slot.
-        const outcome = await editDrain.run({
-          filePath,
-          generation: projectGeneration,
-          directory: current.directory,
-          work: () =>
-            current.lintLimiter.run(async () => {
-              const cycleReports: string[] = [];
-              const cycleOutcomes: LintOutcome[] = [];
-              // Format-then-lint: a formatter that rewrites must run before
-              // the linter reads, so the linter never flags what the
-              // formatter fixes. Skips stay at debug — only real outcomes
-              // reach `reports` and the model context.
-              if (current.config.on_edit.format === true) {
-                const formatted = await formatFile(current.run, current.config, filePath, {
-                  cwd: current.directory,
-                  timeout,
-                });
-                if (formatted.skipped) {
-                  await safeLog(current, "debug", summarizeFormat(formatted), { filePath });
-                } else {
-                  cycleReports.push(summarizeFormat(formatted));
-                }
-                if (isFormatFailure(formatted)) {
-                  await safeLog(current, "error", summarizeFormat(formatted), {
-                    filePath,
-                    command: formatted.command?.join(" "),
-                    stdout: formatted.result?.stdout,
-                    stderr: formatted.result?.stderr,
+      // Independent post-edit pipelines run concurrently through the
+      // shared bounded scheduler (plan 33 WP-10): lint-only, {file}-scoped
+      // files share the four-process bound while formatter-bearing,
+      // {dir}-shaped, and pre-commit files stay sequential. Same-file
+      // aliases collapse to one run (first spelling wins). The
+      // final-content drain still coalesces overlapping same-file work
+      // across concurrent results (plan 33 WP-02); the generation
+      // separates replaced projects sharing this factory. Results
+      // reassemble in input order; one failure never hides its siblings.
+      const perFile = await runPostEditBatch(
+        paths,
+        (filePath) =>
+          editDrain.run({
+            filePath,
+            generation: projectGeneration,
+            directory: current.directory,
+            work: () =>
+              current.lintLimiter.run(async () => {
+                const cycleReports: string[] = [];
+                const cycleOutcomes: LintOutcome[] = [];
+                // Format-then-lint: a formatter that rewrites must run before
+                // the linter reads, so the linter never flags what the
+                // formatter fixes. Skips stay at debug — only real outcomes
+                // reach `reports` and the model context.
+                if (current.config.on_edit.format === true) {
+                  const formatted = await formatFile(current.run, current.config, filePath, {
+                    cwd: current.directory,
+                    timeout,
                   });
+                  if (formatted.skipped) {
+                    await safeLog(current, "debug", summarizeFormat(formatted), { filePath });
+                  } else {
+                    cycleReports.push(summarizeFormat(formatted));
+                  }
+                  if (isFormatFailure(formatted)) {
+                    await safeLog(current, "error", summarizeFormat(formatted), {
+                      filePath,
+                      command: formatted.command?.join(" "),
+                      stdout: formatted.result?.stdout,
+                      stderr: formatted.result?.stderr,
+                    });
+                  }
                 }
-              }
-              if (current.config.on_edit.lint === true) {
-                const linted = await lintFile(current.run, current.config, filePath, {
-                  cwd: current.directory,
-                  timeout,
-                  precommitAvailable: current.precommitAvailable,
-                });
-                if (linted.skipped) {
-                  await safeLog(current, "debug", summarizeLint(linted), { filePath });
-                } else {
-                  cycleReports.push(summarizeLint(linted));
-                  cycleOutcomes.push(linted);
+                if (current.config.on_edit.lint === true) {
+                  const linted = await lintFile(current.run, current.config, filePath, {
+                    cwd: current.directory,
+                    timeout,
+                    precommitAvailable: current.precommitAvailable,
+                  });
+                  if (linted.skipped) {
+                    await safeLog(current, "debug", summarizeLint(linted), { filePath });
+                  } else {
+                    cycleReports.push(summarizeLint(linted));
+                    cycleOutcomes.push(linted);
+                  }
+                  if (!linted.skipped) {
+                    await safeLog(
+                      current,
+                      isLintFailure(linted) ? "error" : "info",
+                      summarizeLint(linted),
+                      { filePath },
+                    );
+                  }
                 }
-                if (!linted.skipped) {
-                  await safeLog(
-                    current,
-                    isLintFailure(linted) ? "error" : "info",
-                    summarizeLint(linted),
-                    { filePath },
-                  );
-                }
-              }
-              return { reports: cycleReports, lintOutcomes: cycleOutcomes };
+                return { reports: cycleReports, lintOutcomes: cycleOutcomes };
+              }),
+          }),
+        {
+          directory: current.directory,
+          keyOf: (filePath) => editDrain.normalize(filePath, current.directory),
+          isEligible: (filePath) =>
+            isParallelLintEligible(current.config, filePath, {
+              precommitAvailable: current.precommitAvailable,
             }),
-        });
+        },
+      );
+      for (const outcome of perFile) {
         reports.push(...outcome.reports);
         lintOutcomes.push(...outcome.lintOutcomes);
       }

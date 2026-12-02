@@ -1170,13 +1170,13 @@ describe("pi adapter slice 3: tracking and post-edit format/lint", () => {
       string,
       { stdout?: string; stderr?: string; code?: number; killed?: boolean }
     > = {},
-    onSpawn?: (command: string) => Promise<void> | void,
+    onSpawn?: (command: string, args?: string[]) => Promise<void> | void,
   ): Promise<{ handlers: PiHandlers; ctx: PiExtensionContext; notified: Notified[] }> {
     const { pi, handlers, notified } = stubApi();
     piFactory(pi);
     const ctx = stubCtx(dir, sessionId, notified, false, async (command, args) => {
       spawned.push([command, ...args]);
-      await onSpawn?.(command);
+      await onSpawn?.(command, args);
       const found = behavior[command];
       return {
         stdout: found?.stdout ?? "",
@@ -1223,6 +1223,59 @@ describe("pi adapter slice 3: tracking and post-edit format/lint", () => {
     expect(getActiveState()?.tracker.getChangedFiles()).toContain("a.ts");
     // Format ran before lint through the configured commands.
     expect(spawned.map((argv) => argv[0])).toEqual(["format-stub", "lint-stub"]);
+  });
+
+  it("tool_result lints shell redirect targets concurrently in input order (plan 33 WP-10)", async () => {
+    const dir = isolatedDir('profile: standard\ncommands:\n  lint: "lint-stub {file}"\n');
+    for (const file of ["a.txt", "b.txt", "c.txt"]) {
+      writeProjectFile(dir, file);
+    }
+    const spawned: string[][] = [];
+    const releases = new Map<string, () => void>();
+    const started: string[] = [];
+    let active = 0;
+    let maxActive = 0;
+    const { handlers, ctx } = await mountWithExec(
+      dir,
+      "s-1",
+      spawned,
+      {},
+      async (command, args) => {
+        if (command === "lint-stub") {
+          const file = args?.[0] as string;
+          started.push(file);
+          active += 1;
+          maxActive = Math.max(maxActive, active);
+          await new Promise<void>((resolve) => {
+            releases.set(file, () => {
+              active -= 1;
+              resolve();
+            });
+          });
+        }
+      },
+    );
+    const pending = handlers.tool_result?.(
+      resultEvent("bash", { command: "echo a > a.txt && echo b > b.txt && echo c > c.txt" }),
+      ctx,
+    );
+    // All three lints overlap: sequential code would start exactly one.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(started).toEqual(["a.txt", "b.txt", "c.txt"]);
+    expect(maxActive).toBe(3);
+    // Release last-first; the feedback must still read in input order.
+    for (const file of ["c.txt", "b.txt", "a.txt"]) {
+      releases.get(file)?.();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    const patch = (await pending) as { content?: Array<{ text?: string }> };
+    const feedback = JSON.stringify(patch?.content ?? []);
+    const positions = ["a.txt", "b.txt", "c.txt"].map((file) =>
+      feedback.indexOf(`lint passed for ${file}`),
+    );
+    expect(positions.every((position) => position >= 0)).toBe(true);
+    expect([...positions].sort((x, y) => x - y)).toEqual(positions);
+    expect(maxActive).toBe(3);
   });
 
   it("tracks failed calls without formatting or linting", async () => {

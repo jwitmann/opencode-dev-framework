@@ -657,6 +657,226 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     expect(runs).toContain("b.txt");
   });
 
+  it("post-execute lints independent files concurrently in input order (plan 33 WP-10)", async () => {
+    writeConfig(directory, 'profile: standard\ncommands:\n  lint: "node lint-stub {file}"\n');
+    const files = ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts"];
+    for (const file of files) {
+      writeFileSync(join(directory, file), "export {};\n");
+    }
+    // Deferred lint runners: each parks until its release fires, tracking
+    // concurrency like the WP-10 overlap contract.
+    const releases = new Map<string, () => void>();
+    const started: string[] = [];
+    let active = 0;
+    let maxActive = 0;
+    const { ctx, captured } = stubContext({ exitCode: 0, stdout: "" }, ["goal"], (argv) => {
+      if (argv[0] === "node" && argv[1] === "lint-stub") {
+        const file = argv[2] as string;
+        started.push(file);
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        return new Promise<void>((resolve) => {
+          releases.set(file, () => {
+            active -= 1;
+            resolve();
+          });
+        });
+      }
+    });
+    apply(ctx);
+    const postNext = async () => ({ kind: "accept" as const });
+    const input = files.map((file) => `*** Update File: ${file}`).join("\n");
+    const pending = captured.post?.(
+      { name: "apply_patch", arguments: { input } },
+      { isError: false },
+      postNext,
+    );
+    // Bounded: four lints in flight, the fifth waits for a free slot.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(started).toEqual(["a.ts", "b.ts", "c.ts", "d.ts"]);
+    expect(maxActive).toBe(4);
+    // Release slowest-first: completion order is d, e, c, b, a, but the
+    // emitted feedback must still read in input order.
+    for (const file of ["d.ts", "e.ts", "c.ts", "b.ts", "a.ts"]) {
+      while (!releases.has(file)) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      releases.get(file)?.();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    const decision = (await pending) as {
+      kind: string;
+      additionalContexts: Array<{ content: Array<{ text: string }> }>;
+    };
+    expect(decision?.kind).toBe("accept");
+    const text = JSON.stringify(decision.additionalContexts);
+    const positions = files.map((file) => text.indexOf(`lint passed for ${file}`));
+    expect(positions.every((position) => position >= 0)).toBe(true);
+    expect([...positions].sort((x, y) => x - y)).toEqual(positions);
+    expect(maxActive).toBe(4);
+    expect(active).toBe(0);
+  });
+
+  it("post-execute keeps formatter-bearing files sequential (plan 33 WP-10)", async () => {
+    writeConfig(
+      directory,
+      'profile: standard\ncommands:\n  lint: "node lint-stub {file}"\n  format: "node format-stub {file}"\n',
+    );
+    for (const file of ["a.ts", "b.ts"]) {
+      writeFileSync(join(directory, file), "export {};\n");
+    }
+    const started: string[][] = [];
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { ctx, captured } = stubContext({ exitCode: 0, stdout: "" }, ["goal"], (argv) => {
+      started.push(argv);
+      if (argv[0] === "node" && argv[1] === "format-stub") {
+        return held;
+      }
+    });
+    apply(ctx);
+    const postNext = async () => ({ kind: "accept" as const });
+    const pending = captured.post?.(
+      {
+        name: "apply_patch",
+        arguments: { input: "*** Update File: a.ts\n*** Update File: b.ts" },
+      },
+      { isError: false },
+      postNext,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // Serial: the second file's format never starts while the first is held.
+    expect(started.filter((argv) => argv[1] === "format-stub")).toHaveLength(1);
+    release();
+    const decision = (await pending) as {
+      kind: string;
+      additionalContexts: Array<{ content: Array<{ text: string }> }>;
+    };
+    expect(decision?.kind).toBe("accept");
+    const text = JSON.stringify(decision.additionalContexts);
+    expect(text.indexOf("a.ts") < text.indexOf("b.ts")).toBe(true);
+  });
+
+  it("post-execute keeps {dir} commands sequential (plan 33 WP-10)", async () => {
+    writeConfig(directory, 'profile: standard\ncommands:\n  lint: "golangci-lint run {dir}"\n');
+    for (const file of ["a.go", "b.go"]) {
+      writeFileSync(join(directory, file), "package main\n");
+    }
+    const started: string[][] = [];
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { ctx, captured } = stubContext({ exitCode: 0, stdout: "" }, ["goal"], (argv) => {
+      started.push(argv);
+      if (argv[0] === "golangci-lint") {
+        return held;
+      }
+    });
+    apply(ctx);
+    const postNext = async () => ({ kind: "accept" as const });
+    const pending = captured.post?.(
+      {
+        name: "apply_patch",
+        arguments: { input: "*** Update File: a.go\n*** Update File: b.go" },
+      },
+      { isError: false },
+      postNext,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(started.filter((argv) => argv[0] === "golangci-lint")).toHaveLength(1);
+    release();
+    expect((await pending)?.kind).toBe("accept");
+    expect(started.filter((argv) => argv[0] === "golangci-lint")).toHaveLength(2);
+  });
+
+  it("post-execute keeps pre-commit runs sequential (plan 33 WP-10)", async () => {
+    writeConfig(directory, "profile: standard\nprecommit: auto\n");
+    for (const file of ["a.txt", "b.txt"]) {
+      writeFileSync(join(directory, file), "x\n");
+    }
+    const started: string[][] = [];
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { ctx, captured } = stubContext({ exitCode: 0, stdout: "" }, ["goal"], (argv) => {
+      started.push(argv);
+      if (argv[0] === "pre-commit" && argv[1] === "run") {
+        return held;
+      }
+    });
+    apply(ctx);
+    const postNext = async () => ({ kind: "accept" as const });
+    const pending = captured.post?.(
+      {
+        name: "apply_patch",
+        arguments: { input: "*** Update File: a.txt\n*** Update File: b.txt" },
+      },
+      { isError: false },
+      postNext,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // The --version probe passes through; the per-file runs serialize.
+    expect(started.filter((argv) => argv[1] === "run")).toHaveLength(1);
+    release();
+    expect((await pending)?.kind).toBe("accept");
+    expect(started.filter((argv) => argv[0] === "pre-commit" && argv[1] === "run")).toHaveLength(
+      2,
+    );
+  });
+
+  it("post-execute surfaces a transport failure without hiding siblings (plan 33 WP-10)", async () => {
+    writeConfig(directory, 'profile: standard\ncommands:\n  lint: "node lint-stub {file}"\n');
+    for (const file of ["a.ts", "b.ts"]) {
+      writeFileSync(join(directory, file), "export {};\n");
+    }
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { ctx, captured, spawned } = stubContext(
+      { exitCode: 0, stdout: "" },
+      ["goal"],
+      (argv) => {
+        if (argv[0] === "node" && argv[1] === "lint-stub" && argv[2] === "b.ts") {
+          throw new Error("transport boom");
+        }
+        if (argv[0] === "node" && argv[1] === "lint-stub") {
+          return held;
+        }
+      },
+    );
+    apply(ctx);
+    const postNext = async () => ({ kind: "accept" as const });
+    const pending = captured.post?.(
+      {
+        name: "apply_patch",
+        arguments: { input: "*** Update File: a.ts\n*** Update File: b.ts" },
+      },
+      { isError: false },
+      postNext,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // Both runners were attempted: the failure hid neither sibling.
+    expect(spawned.map((argv) => argv[2]).sort()).toEqual(["a.ts", "b.ts"]);
+    release();
+    // The spawn transport converts the throw into an exit-127 outcome (not
+    // a fault, not a block): the sibling's pass and the failure line both
+    // surface in input order.
+    const decision = (await pending) as {
+      kind: string;
+      additionalContexts: Array<{ content: Array<{ text: string }> }>;
+    };
+    expect(decision?.kind).toBe("accept");
+    const text = JSON.stringify(decision.additionalContexts);
+    expect(text).toContain("lint passed for a.ts");
+    expect(text).toContain("lint failed for b.ts (exit 127)");
+    expect(text.indexOf("a.ts") < text.indexOf("b.ts")).toBe(true);
+  });
+
   it("isChildAgent reads the host header: subagent origin plus creator only", () => {
     expect(
       isChildAgent({ session: { header: { origin: "subagent", parentSession: "ses-parent" } } }),
