@@ -30,6 +30,22 @@ import {
 } from "../src/core/protect";
 import { getActiveState } from "../src/core/run-hooks.js";
 
+const artifactReadCounts = vi.hoisted(() => ({ count: 0 }));
+
+// Counts pre-flight artifact-state reads (plan 33 WP-06.1): the wrapper
+// calls through to the real implementation, so behavior is unchanged and
+// the count proves eligible calls read once while ineligible calls skip.
+vi.mock("../src/core/harness.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../src/core/harness.js")>();
+  return {
+    ...original,
+    artifactStateFirst: async (...args: Parameters<typeof original.artifactStateFirst>) => {
+      artifactReadCounts.count += 1;
+      return original.artifactStateFirst(...args);
+    },
+  };
+});
+
 function writeConfig(directory: string, body: string): void {
   writeFileSync(join(directory, ".opencode-dev-framework.yml"), body);
 }
@@ -451,6 +467,46 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     );
     expect(blocked.kind).toBe("deny");
     expect((blocked as { reason: string }).reason).toContain("pre-flight");
+  });
+
+  it("preflight reads the artifact at most once, and never for ineligible calls", async () => {
+    writeConfig(directory, 'profile: standard\npreflight:\n  - "Do the thing"\n');
+    const { ctx, captured } = stubContext();
+    apply(ctx);
+    const next = async (): Promise<DshPreDecision> => ({ kind: "allow" });
+    // Shell tools carry no file paths: no read, straight to the guards.
+    artifactReadCounts.count = 0;
+    const shell = await captured.pre({ name: "bash", arguments: { command: "echo hi" } }, next);
+    expect(shell).toEqual({ kind: "allow" });
+    expect(artifactReadCounts.count).toBe(0);
+    // The artifact itself stays writable without reading the old artifact.
+    artifactReadCounts.count = 0;
+    const artifactDecision = await captured.pre(
+      { name: "write", arguments: { file_path: ".dev-framework/preflight.md" } },
+      next,
+    );
+    expect(artifactDecision).toEqual({ kind: "allow" });
+    expect(artifactReadCounts.count).toBe(0);
+    // A real edit reads once and denies while the artifact is missing —
+    // multi-path calls still read only once.
+    artifactReadCounts.count = 0;
+    const blocked = await captured.pre(
+      { name: "write", arguments: { file_path: "work.ts" } },
+      next,
+    );
+    expect(blocked.kind).toBe("deny");
+    expect(artifactReadCounts.count).toBe(1);
+    // apply_patch normalization is preserved: a patch-envelope edit denies.
+    artifactReadCounts.count = 0;
+    const patched = await captured.pre(
+      {
+        name: "apply_patch",
+        arguments: { input: "*** Update File: src/old.ts\n@@ -1 +1 @@\n-old\n+new\n" },
+      },
+      next,
+    );
+    expect(patched.kind).toBe("deny");
+    expect(artifactReadCounts.count).toBe(1);
   });
 
   it("protect_off stands down guards but not lint or the gate", async () => {

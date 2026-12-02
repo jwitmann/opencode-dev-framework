@@ -21,6 +21,7 @@ import {
   type PassCache,
   PREFLIGHT_ARTIFACT_REL,
   preflightBlockReason,
+  preflightCheckNeeded,
   REVIEW_ARTIFACT_REL,
   readReviewState,
 } from "../src/core/harness";
@@ -253,6 +254,48 @@ describe("preflightBlockReason", () => {
   it("is disabled in the off profile", () => {
     const off = resolve({ profile: "off", preflight: ["Task one"] });
     expect(preflightBlockReason(off, "edit", "src/a.ts", "missing")).toBeNull();
+  });
+});
+
+describe("preflightCheckNeeded", () => {
+  const config = resolve({ preflight: ["Task one", "Task two"] });
+
+  it("needs a check for file tools with a product target", () => {
+    for (const tool of ["edit", "write", "patch"]) {
+      expect(preflightCheckNeeded(config, tool, "src/a.ts")).toBe(true);
+    }
+  });
+
+  it("needs a check for file tools without a target path", () => {
+    expect(preflightCheckNeeded(config, "edit", undefined)).toBe(true);
+  });
+
+  it("normalizes DSH apply_patch to the core patch tool", () => {
+    expect(preflightCheckNeeded(config, "apply_patch", "src/a.ts")).toBe(true);
+  });
+
+  it("skips read-only, shell, and unknown tools", () => {
+    for (const tool of ["read", "grep", "glob", "bash", "shell", "task", "custom-widget"]) {
+      expect(preflightCheckNeeded(config, tool, "src/a.ts")).toBe(false);
+      expect(preflightCheckNeeded(config, tool, undefined)).toBe(false);
+    }
+  });
+
+  it("skips writes to the artifact itself, either location, either spelling", () => {
+    for (const rel of [PREFLIGHT_ARTIFACT_REL, LEGACY_PREFLIGHT_ARTIFACT_REL]) {
+      expect(preflightCheckNeeded(config, "write", rel)).toBe(false);
+      expect(preflightCheckNeeded(config, "write", join("/project", rel), "/project")).toBe(
+        false,
+      );
+    }
+    expect(preflightCheckNeeded(config, "write", "src/a.ts")).toBe(true);
+  });
+
+  it("skips when no preflight tasks are configured or the profile is off", () => {
+    const bare = resolve({});
+    expect(preflightCheckNeeded(bare, "edit", "src/a.ts")).toBe(false);
+    const off = resolve({ profile: "off", preflight: ["Task one"] });
+    expect(preflightCheckNeeded(off, "edit", "src/a.ts")).toBe(false);
   });
 });
 

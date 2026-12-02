@@ -61,6 +61,7 @@ import {
   createPassCache,
   isReviewArtifact,
   preflightBlockReason,
+  preflightCheckNeeded,
 } from "../../core/harness.js";
 import { runCommand } from "../../core/host.js";
 import { runInitCommand, runInitScaffold, scaffoldReportLines } from "../../core/init.js";
@@ -1250,8 +1251,14 @@ export default function (pi: PiApi): void {
       // before guardrails, advisory warns and continues). Only file-tool
       // paths are gated — shell tools fall through to the guard tiers
       // below, exactly like `preflightBlockReason` returning null for
-      // non-file tools on the other adapters.
-      if (current.config.preflight.length > 0 && paths.length > 0) {
+      // non-file tools on the other adapters. Eligibility first: the
+      // artifact is read only when at least one path needs the check
+      // (plan 33 WP-06.1).
+      if (
+        paths.some((filePath) =>
+          preflightCheckNeeded(current.config, event.toolName, filePath, current.directory),
+        )
+      ) {
         const artifact = await artifactStateFirst(current.directory, PREFLIGHT_RELS);
         for (const filePath of paths) {
           const reason = preflightBlockReason(

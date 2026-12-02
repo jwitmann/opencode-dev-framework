@@ -71,6 +71,22 @@ vi.mock("../src/core/rules", async (importOriginal) => {
   return { ...original, loadConstitution: vi.fn(original.loadConstitution) };
 });
 
+const artifactReadCounts = vi.hoisted(() => ({ count: 0 }));
+
+// Counts pre-flight artifact-state reads (plan 33 WP-06.1): the wrapper
+// calls through to the real implementation, so behavior is unchanged and
+// the count proves eligible calls read once while ineligible calls skip.
+vi.mock("../src/core/harness", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../src/core/harness")>();
+  return {
+    ...original,
+    artifactStateFirst: async (...args: Parameters<typeof original.artifactStateFirst>) => {
+      artifactReadCounts.count += 1;
+      return original.artifactStateFirst(...args);
+    },
+  };
+});
+
 function writeConfig(directory: string, body: string): void {
   writeFileSync(join(directory, ".dev-framework.yml"), body);
 }
@@ -725,6 +741,38 @@ describe("pi adapter slice 2: pre-flight and guardrails", () => {
       ctx,
     );
     expect(released).toBeUndefined();
+  });
+
+  it("preflight skips the artifact read for ineligible calls (plan 33 WP-06.1)", async () => {
+    const dir = isolatedDir("profile: standard\npreflight:\n  - Read the README first\n");
+    const { pi, handlers, notified } = stubApi();
+    piFactory(pi);
+    const ctx = stubCtx(dir, "s-1", notified);
+    await handlers.session_start?.(startEvent(), ctx);
+    // Read-only tools never reach the pre-flight read.
+    artifactReadCounts.count = 0;
+    const read = await handlers.tool_call?.(
+      toolCallEvent("read", { path: "src/a.ts" }),
+      ctx,
+    );
+    expect(read).toBeUndefined();
+    expect(artifactReadCounts.count).toBe(0);
+    // The artifact itself stays writable without reading the old artifact.
+    artifactReadCounts.count = 0;
+    const artifact = await handlers.tool_call?.(
+      toolCallEvent("write", { path: ".dev-framework/preflight.md", content: "findings" }),
+      ctx,
+    );
+    expect(artifact).toBeUndefined();
+    expect(artifactReadCounts.count).toBe(0);
+    // A real edit reads once and blocks while the artifact is missing.
+    artifactReadCounts.count = 0;
+    const blocked = await handlers.tool_call?.(
+      toolCallEvent("write", { path: "src/a.ts", content: "x" }),
+      ctx,
+    );
+    expect(blocked?.block).toBe(true);
+    expect(artifactReadCounts.count).toBe(1);
   });
 
   it("ignores malformed and unknown envelopes without throwing", async () => {

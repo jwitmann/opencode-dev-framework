@@ -46,6 +46,7 @@ import {
   createPassCache,
   isReviewArtifact,
   preflightBlockReason,
+  preflightCheckNeeded,
 } from "../../core/harness.js";
 import { runInitCommand, runInitScaffold, scaffoldReportLines } from "../../core/init.js";
 import { DSH_SKILL_ROOTS } from "../../core/installer.js";
@@ -1276,17 +1277,16 @@ export function apply(ctx: DshContext): void {
       // pre-flight before guardrails, advisory warns and continues). Only
       // file-tool paths are gated — shell tools fall through to the guard
       // tiers below, exactly like `preflightBlockReason` returning null for
-      // non-file tools on the OpenCode side. DSH names its patch tool
-      // `apply_patch`; core knows it as `patch` — map the envelope
-      // vocabulary before calling in, the same normalization `extractDshPaths`
-      // already performs for paths.
-      if (state.config.preflight.length > 0) {
-        const preflightTool = exec.name === "apply_patch" ? "patch" : exec.name;
+      // non-file tools on the OpenCode side. The eligibility helper owns
+      // the DSH `apply_patch` → core `patch` normalization. The artifact is
+      // read at most once per pre-execute call, and only when at least one
+      // path is eligible (plan 33 WP-06.1).
+      if (paths.some((filePath) => preflightCheckNeeded(state.config, exec.name, filePath, state.directory))) {
         const artifact = await artifactStateFirst(state.directory, PREFLIGHT_RELS);
         for (const filePath of paths) {
           const reason = preflightBlockReason(
             state.config,
-            preflightTool,
+            exec.name,
             filePath,
             artifact,
             state.directory,

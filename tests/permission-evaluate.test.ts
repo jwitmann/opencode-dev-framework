@@ -5,6 +5,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import plugin from "../src/adapters/opencode/index";
 import { clearConfigCache } from "../src/core/config";
 
+const artifactReadCounts = vi.hoisted(() => ({ count: 0 }));
+
+// Counts pre-flight artifact-state reads (plan 33 WP-06.1): the wrapper
+// calls through to the real implementation, so behavior is unchanged and
+// the count proves eligible calls read once while ineligible calls skip.
+vi.mock("../src/core/harness.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../src/core/harness.js")>();
+  return {
+    ...original,
+    artifactStateFirst: async (...args: Parameters<typeof original.artifactStateFirst>) => {
+      artifactReadCounts.count += 1;
+      return original.artifactStateFirst(...args);
+    },
+  };
+});
+
 interface EvalEvent {
   sessionID: string;
   action: string;
@@ -177,6 +193,30 @@ describe("Phase 25: permission.hook(evaluate) native layer", () => {
     await evaluateHook(event);
     expect(event.effect).toBe("deny");
     expect(event.message).toContain("pre-flight");
+  });
+
+  it("preflight skips the artifact read for ineligible calls (plan 33 WP-06.1)", async () => {
+    const { evaluateHook } = await setup(
+      'profile: standard\npreflight:\n  - "Review the diff before editing"\n',
+    );
+    // Read-only actions never reach the pre-flight read.
+    artifactReadCounts.count = 0;
+    const read = makeEvent({ action: "read", resources: ["src/a.ts"] });
+    await evaluateHook(read);
+    expect(read.effect).toBe("allow");
+    expect(artifactReadCounts.count).toBe(0);
+    // The artifact itself stays writable without reading the old artifact.
+    artifactReadCounts.count = 0;
+    const artifact = makeEvent({ action: "edit", resources: [".dev-framework/preflight.md"] });
+    await evaluateHook(artifact);
+    expect(artifact.effect).toBe("allow");
+    expect(artifactReadCounts.count).toBe(0);
+    // A real edit reads once and denies while the artifact is missing.
+    artifactReadCounts.count = 0;
+    const edit = makeEvent({ action: "edit", resources: ["src/a.ts"] });
+    await evaluateHook(edit);
+    expect(edit.effect).toBe("deny");
+    expect(artifactReadCounts.count).toBe(1);
   });
 
   it("stale hook after teardown is a no-op (never denies)", async () => {

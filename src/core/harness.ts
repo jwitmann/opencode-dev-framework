@@ -369,6 +369,44 @@ export function filterGateIgnored(
 }
 
 /**
+ * Decide whether a tool call needs a pre-flight artifact-state read at all.
+ * Pure (plan 33 WP-06.1): owns the tool-name normalization (DSH
+ * `apply_patch` → core `patch`) and every exemption — empty config, `off`
+ * profile, non-file tools, and writes to the artifact itself — so adapters
+ * and `preflightBlockReason` cannot drift into two policies. Adapters must
+ * call this before `artifactStateFirst`; a false return skips the read.
+ */
+export function preflightCheckNeeded(
+  config: ResolvedConfig,
+  toolName: string,
+  targetFile: string | undefined,
+  directory?: string,
+): boolean {
+  if (config.preflight.length === 0) return false;
+  if (config.profile === "off") return false;
+  const normalized = toolName === "apply_patch" ? "patch" : toolName;
+  if (!FILE_TOOLS.has(normalized)) return false;
+  // The artifact is always writable so the agent can comply — by
+  // project-relative or absolute spelling (mirrors `isReviewArtifact`:
+  // compare where the path resolves, not how it is spelled).
+  if (targetFile !== undefined) {
+    let candidate = targetFile;
+    if (directory !== undefined && isAbsolute(targetFile)) {
+      candidate = relative(directory, targetFile);
+    }
+    // Either home keeps the artifact writable (old deployments comply
+    // through the legacy path until they converge on the new one).
+    if (
+      normalize(candidate) === normalize(PREFLIGHT_ARTIFACT_REL) ||
+      normalize(candidate) === normalize(LEGACY_PREFLIGHT_ARTIFACT_REL)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
  * Decide whether a pre-flight config blocks a tool call. Returns the denial
  * reason, or null when the call is allowed. The artifact path itself is
  * always writable so the agent can produce the artifact; read-only tools are
@@ -384,27 +422,8 @@ export function preflightBlockReason(
   artifact: ArtifactState,
   directory?: string,
 ): string | null {
-  if (config.preflight.length === 0) return null;
-  if (config.profile === "off") return null;
+  if (!preflightCheckNeeded(config, toolName, targetFile, directory)) return null;
   if (artifact === "present") return null;
-  if (!FILE_TOOLS.has(toolName)) return null;
-  // The artifact is always writable so the agent can comply — by
-  // project-relative or absolute spelling (mirrors `isReviewArtifact`:
-  // compare where the path resolves, not how it is spelled).
-  if (targetFile !== undefined) {
-    let candidate = targetFile;
-    if (directory !== undefined && isAbsolute(targetFile)) {
-      candidate = relative(directory, targetFile);
-    }
-    // Either home keeps the artifact writable (old deployments comply
-    // through the legacy path until they converge on the new one).
-    if (
-      normalize(candidate) === normalize(PREFLIGHT_ARTIFACT_REL) ||
-      normalize(candidate) === normalize(LEGACY_PREFLIGHT_ARTIFACT_REL)
-    ) {
-      return null;
-    }
-  }
   const tasks = config.preflight.map((t, i) => `${i + 1}. ${t}`).join("\n");
   return (
     `opencode-dev-framework pre-flight check is not complete. Before editing product code, ` +

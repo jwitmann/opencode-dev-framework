@@ -41,6 +41,7 @@ import {
   createPassCache,
   isReviewArtifact,
   preflightBlockReason,
+  preflightCheckNeeded,
 } from "../../core/harness.js";
 import { runCommand } from "../../core/host.js";
 import { createLintLimiter } from "../../core/lint.js";
@@ -530,7 +531,13 @@ const plugin = Plugin.define({
             }
             // Pre-flight (mirrors execute.before; the artifact itself stays
             // writable). Deny/warn per profile, exactly like the backstop.
-            if (state.config.preflight.length > 0 && action === "edit") {
+            // Eligibility first: ineligible calls skip the artifact read
+            // (plan 33 WP-06.1). The host reports coarse actions here, so
+            // only "edit" reaches the file-tool check, as before.
+            if (
+              action === "edit" &&
+              preflightCheckNeeded(state.config, "edit", target, state.directory)
+            ) {
               const artifact = await artifactStateFirst(state.directory, PREFLIGHT_RELS);
               const reason = preflightBlockReason(
                 state.config,
@@ -706,7 +713,9 @@ const plugin = Plugin.define({
           // Pre-flight harness: when `preflight:` tasks are configured, file
           // edits are denied (standard/strict) until the pre-flight artifact
           // exists. This is a true hard gate — it runs before the edit lands.
-          if (state.config.preflight.length > 0) {
+          // Eligibility first: ineligible calls skip the artifact read
+          // (plan 33 WP-06.1).
+          if (preflightCheckNeeded(state.config, toolName, extractFilePath(input), state.directory)) {
             const artifact = await artifactStateFirst(state.directory, PREFLIGHT_RELS);
             const reason = preflightBlockReason(
               state.config,
