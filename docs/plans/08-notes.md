@@ -2175,12 +2175,12 @@ duplicate-plugin notification), different double: the plugin was listed in
 *both* `~/.config/opencode/cli.json` (`"plugins":
 ["/home/jerome/opencode-dev-framework"]`) *and* the repo-local (untracked)
 `opencode.jsonc`. OpenCode merges global + project plugin lists, so the
-same package loaded twice under one ID. Fix: removed the self-entry from
-the local `opencode.jsonc`, keeping the project-only entries
-(`operator-memory`, `vcc-port`); in this repo the plugin still loads via
-the global entry. Rule of thumb: a local-path plugin lives in exactly one
-of the two lists — global if every project uses it, project-local
-otherwise, never both. Restart the serve backend after the edit.
+same package loaded twice under one ID. Final state per user preference
+(2026-12-02: per-project for OpenCode): the global `cli.json` entry was
+removed instead (`"plugins": []`), and every project — this repo plus
+finnomena, animeRSS, tvmRSS, each with its own `opencode.jsonc` — declares
+the local path itself. Rule of thumb: a local-path plugin lives in exactly
+one of the two lists, never both. Restart the serve backend after the edit.
 
 ## WP-09 residual: triple-degraded Pi child stamps as top-level (2026-12-02)
 
