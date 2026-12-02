@@ -150,11 +150,13 @@ opencode-dev-framework/
 │   │   ├── command-utils.ts# Shared command parsing helpers
 │   │   ├── config.ts       # Config loader
 │   │   ├── detect.ts       # Project language/tooling auto-detection
+│   │   ├── edit-drain.ts   # Final-content trailing lint drain
 │   │   ├── format-status.ts# Shared status renderer
 │   │   ├── gate.ts         # Completion gate
 │   │   ├── harness.ts      # Pre/post-flight harness (verdict runner)
 │   │   ├── host.ts         # RunCommand abstraction
 │   │   ├── lint.ts         # Per-edit lint + format runners
+│   │   ├── runtime-status.ts# Ordered runtime snapshots + stale-write cleanup
 │   │   ├── protect.ts      # Guardrail logic (+ `decideFileGuard`/`decideShellGuard` seam)
 │   │   ├── run-hooks.ts    # Shared HookState + per-edit/gate flows
 │   │   └── …               # commands, rules, registry, logger, types, …

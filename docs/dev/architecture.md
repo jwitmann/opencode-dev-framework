@@ -35,9 +35,11 @@ than shelling out to real tools.
 | `rules.ts` | Constitution assembly (bundled + local + style guide) |
 | `protect.ts` | Protected-path and dangerous-command verdicts |
 | `lint.ts` | Per-edit lint/format orchestration + concurrency limiter |
+| `edit-drain.ts` | Per-generation/file trailing lint drain with newest-live owner selection |
 | `gate.ts` | Completion gate steps (typecheck / tests / lint / acceptance) |
-| `harness.ts` | Pre/post-flight verdicts, changed-file union, pass cache |
+| `harness.ts` | Pre/post-flight verdicts, changed-file union, pass cache, cancellation-safe policy commits |
 | `run-hooks.ts` | Shared per-edit and completion flows driven by each adapter |
+| `runtime-status.ts` | Ordered best-effort runtime snapshots with claim-aware stale-write protection and cleanup |
 | `goal.ts` | `df-goal` pure policy (thin adapter over the host goal system) |
 | `commands.ts` | Shared command logic (`verifyGate`, `changeProfile`) |
 | `installer.ts` | Template scaffolding, detection config writer, trial-run, wizard brief |

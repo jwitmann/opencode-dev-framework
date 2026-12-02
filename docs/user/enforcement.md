@@ -1,8 +1,8 @@
 # Enforcement
 
-The host-independent enforcement contract for OpenCode and DSH. Adapter hooks,
-rendering, and host limitations live in the dedicated [OpenCode](opencode.md)
-and [DSH](dsh.md) manuals.
+The host-independent enforcement contract for OpenCode, DSH, and Pi. Adapter
+hooks, rendering, and host limitations live in the dedicated
+[OpenCode](opencode.md), [DSH](dsh.md), and [Pi](pi.md) manuals.
 
 ## Profiles
 
@@ -20,14 +20,15 @@ and [DSH](dsh.md) manuals.
 | Constitution and duty roster | Inject the project quality bar and the session's verification duties. This makes obligations legible; it does not replace the executable gates. |
 | Pre-flight gate | In `standard`/`strict`, deny edit tools until the required upfront research artifact exists. This is a genuine pre-edit hard block. As a backstop, the completion gate blocks finishing with changed files until the artifact exists, however the edits were made. |
 | Protected paths and dangerous commands | Evaluate project guardrails before the tool runs. `standard`/`strict` deny; `advisory` warns without blocking. |
-| Per-edit lint | Track the edited file and run the linter command declared for its extension. Whether feedback is report-only or fails the tool call depends on the adapter. |
+| Per-edit lint | Track the edited file and run the linter command declared for its extension. Overlapping same-file edits drain through trailing cycles until a quiescent cycle has checked the final observed bytes. Whether feedback is report-only or fails the tool call depends on the adapter. |
 | Completion gate | Run the configured typecheck, tests, acceptance checks, changed-file lint where required, and review-artifact validation against the final tree. In blocking profiles the cheap review duty evaluates first: when review alone blocks, gate commands are deferred (their status is unknown, stated as such) and re-run on the next evaluation after the review is fixed — fix review first, then verify. |
 | Review artifact | Require substantive coverage of every changed file, no unfinished template markers, and freshness after the latest covered edit. Detectable artifact problems are reported together. |
 | Verified goal | Wrap the host's native goal system with the same final-tree verification contract; it does not replace the completion gate. |
 
 Adapter-specific hook names, feedback strength, and continuation timing are in
-the [OpenCode contracts](opencode.md#contracts) and
-[DSH contracts](dsh.md#contracts), not in this shared contract.
+the [OpenCode contracts](opencode.md#contracts),
+[DSH contracts](dsh.md#contracts), and [Pi contracts](pi.md#contracts), not in
+this shared contract.
 
 ## Mid-session weakening
 
@@ -70,6 +71,9 @@ do not take.
   failure resets the streak; a PASS clears it.
 - **Pre-edit denials are different.** Pre-flight and guardrail denials stop the
   edit before it lands; they are not bounded continuations.
+- **Cancellation is not a verdict.** Aborted automatic evaluations do not
+  advance block/no-progress accounting, clear validated tracker state, populate
+  the pass cache, or continue the session. A later live evaluation revalidates.
 - **A cached pass never survives a restart.** The gate re-verifies the final
   tree from scratch. Session-scoped ignore patterns also live in process memory
   unless stored explicitly.

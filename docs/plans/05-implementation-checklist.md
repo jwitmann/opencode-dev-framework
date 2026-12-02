@@ -898,7 +898,7 @@ Dogfood the fork's V2 pre-terminal hook (upstream PR
   (322 frames, first frame identical, zero id-less events). Lesson
   recorded in `08-notes.md`.
 
-## Phase 26 — DSH specialist subagents (SCOPED 2026-11-17, not started)
+## Phase 26 — DSH specialist subagents (DONE 2026-11-17)
 
 - [x] 26.0 Plan written (`docs/plans/26-dsh-specialists.md`): seam
   verified against installed host `0.2.2-rc.3` (`ctx.subagents`
@@ -1027,12 +1027,12 @@ Procedure per phase:
 6. Re-run the full validation suite, then commit with the verdict in the
   message. A phase is done only when skill = no Blocking AND suite = green.
 
-## Phase 45 — Pi adapter (implementation DONE 2026-11-29, verification pending 45.7)
+## Phase 45 — Pi adapter (DONE 2026-11-29)
 
-The detailed, self-contained execution contract is
-[`29-pi-adapter.md`](29-pi-adapter.md). Pi 1.7.0 is installed and model discovery
-works; no Pi product code exists. Do not implement before the Slice-0 evidence
-spike proves tool interception and settlement continuation.
+The detailed, self-contained execution contract and completed evidence matrix
+live in [`29-pi-adapter.md`](29-pi-adapter.md). The Slice-0 evidence spike
+approved implementation, and 45.1–45.7 below record the landed adapter, package
+lifecycle, live verification, documentation, and review results.
 
 - [x] 45.0 Baseline matrix + disposable Pi evidence spike; record stop/continue
   decision and sanitized envelopes. DONE 2026-11-29: baseline green
@@ -1044,8 +1044,8 @@ spike proves tool interception and settlement continuation.
   DONE 2026-11-29: `src/adapters/pi/index.ts` (default extension
   factory, session_start/shutdown, before_agent_start section injection)
   and `extract.ts` (`sessionIdOf`, `buildPiSections`); 11 tests green
-  (fail-before proven), full matrix green; peer-review pass + commit
-  pending reviewer findings.
+  (fail-before proven), full matrix green; peer-review pass completed,
+  with follow-up findings applied during the phase.
 - [x] 45.2 Pre-flight and protected-path/dangerous-command guardrails.
   DONE 2026-11-29: `tool_call` handler (child-artifact via nested-call
   parentage, pre-flight, `protect_off` kill-switch, shell + POSIX and
@@ -1146,12 +1146,13 @@ second provider without a new plan slice.
 - [x] 31-E5 §8 content-hash hardening: pass-cache key hashes file contents (SHA-256); touches/identical rewrites hit, byte changes miss; no worktree walk.
 - [x] 31-E6 Peer-review battery clean per slice (pattern/style/correctness/evidence; code-reviewer Should-fix applied twice); full matrix green.
 
-## Phase 47 — Cross-adapter hot-path remediation (plan 33, PLANNED 2026-12-02)
+## Phase 47 — Cross-adapter hot-path remediation (plan 33, DONE 2026-12-02)
 
 The complete evidence, invariants, work packages, and stop conditions live in
 [`33-cross-adapter-hot-path-remediation.md`](33-cross-adapter-hot-path-remediation.md).
-Only the audit consolidation is complete; none of the remediation below is
-claimed or implemented yet.
+Implementation and the subsequent independent-review remediation are complete,
+including the source reconciliation and final verification recorded in
+[`33-independent-review.md`](33-independent-review.md).
 
 - [x] 47.0 Consolidate all shared-core/OpenCode/DSH/Pi audit findings into one
   traceable plan, including correctness constraints, measured evidence,

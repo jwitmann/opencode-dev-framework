@@ -275,6 +275,10 @@ of modals. Full reference:
   and you can always close the session; this is not an unlimited trap.
 - **Pre-flight and guardrail denials are pre-edit hard blocks**, distinct
   from the bounded completion mechanisms below.
+- Aborted automatic gate evaluations are **cancelled, not PASS or FAIL**: they
+  do not advance block/no-progress accounting, clear validated tracker state,
+  populate the pass cache, or emit a continuation. A later live evaluation
+  revalidates the tree.
 - A cached pass never survives a restart — after a restart the gate
   always re-verifies the final tree from scratch.
 - Session ignore patterns (`/df-ignore` without `-s`) also live in server

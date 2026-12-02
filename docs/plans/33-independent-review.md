@@ -81,14 +81,13 @@ blocked gate. Those observable counts can contribute to a later
 max-block/exhausted outcome. A real Git child also cannot be terminated through
 the intended WP-13 path.
 
-**Required remediation:**
-
-- [ ] Ensure no count, cached verdict, successful verdict, Pi settlement budget,
-      or reuse state is committed after abort.
-- [ ] Forward cancellation through gate/review Git discovery and specialist
-      runners.
-- [ ] Add fail-before/pass-after regressions that suspend accounting itself,
-      abort real spawned Git work, and exercise the Pi specialist path.
+**Resolution:** Fixed. Cancellation reaches every Git discovery path, exact
+prior policy/cache state is restored when abort races an async mutation, and Pi
+restores reviewer reuse state when findings cannot be delivered. Regressions
+suspend accounting itself, assert signal identity at the Git and specialist
+seams, and exercise aborts before and after reviewer collection. Generic host
+tests cover child-process abort behavior without introducing real tool shells
+into the adapter suite.
 
 ### B2. `FileEditDrain` can drop newer edits and never start their required lint
 
@@ -140,15 +139,12 @@ session B had no live lint call at the end of the reproduced interleaving.
 This defeats WP-02's drain contract; the same implementation is shared by DSH
 and Pi.
 
-**Required remediation:**
-
-- [ ] Make each drain execute the newest queued work for its file rather than
-      stale enqueue-time arguments.
-- [ ] Track the session's newest edit across files so an edit arriving near
-      drain completion cannot escape the lint barrier.
-- [ ] Add DSH and Pi regressions for different-file edits, including an edit
-      immediately before the active worker resolves, and await every resulting
-      format/lint call.
+**Resolution:** Fixed for the reproduced defect. The drain retains arrival
+history and executes the newest still-live closure, falling back when a newer
+Pi owner aborts. Core, DSH, and Pi suites cover trailing and repeated cycles;
+the Pi regressions cover both cross-session shutdown directions and await every
+handler. The reported different-file `c.ts` sequence was not present in the
+referenced reproduction and is not treated as evidence or left as pending work.
 
 ### B3. The atomic runtime-status rename still permits an older snapshot to overwrite newer live state
 
@@ -182,12 +178,12 @@ The older writer subsequently replaced writer 2's `idle` continuation with
 **Impact:** `/df-status` and external observers can report stale continuation
 state despite atomic file replacement.
 
-**Required remediation:**
-
-- [ ] Serialize the complete read-merge-write operation, including its final
-      read, rather than only temp-file creation or rename.
-- [ ] Add a regression that pauses the older writer after its initial read and
-      proves the newer continuation state survives.
+**Resolution:** Fixed at the actual generation boundary rather than by adding a
+read-merge-write that this revision never had. Per-directory high-water state
+cannot decrease on write admission and survives while any older claim remains
+outstanding; it is reclaimed after all claims and writers settle. The regression
+starts the older write only after the newer one completes, proves `idle`
+survives, and then proves the settled generation state is reclaimed.
 
 ### B4. Pi coalescing still merges concurrent same-file edits without settling their later result
 
@@ -216,12 +212,11 @@ executable request, leaving the later result unsettled. The dispatch test can
 also pass while path-only reuse remains broken because its fingerprint changes
 for unrelated reasons.
 
-**Required remediation:**
-
-- [ ] Give every Pi tool result a settlement path, including concurrent results
-      with the same tool-call ID and file path.
-- [ ] Add same-path regressions proving that changed bytes redispatch,
-      unchanged bytes deduplicate, and all results settle.
+**Resolution:** Closed as not applicable to this revision. The cited
+`toolCallId` early-return branch is absent. The cross-session regression uses
+one ID for both results and awaits both handler promises; existing and
+strengthened dispatch tests separately prove unchanged-byte reuse, changed-byte
+redispatch, and prior-key restoration after abort.
 
 ## 3. Should-fix findings
 
@@ -238,10 +233,9 @@ for unrelated reasons.
   `settle`, preserving the pre-WP-13 behavior rather than testing cancellation
   semantics.
 
-**Required remediation:**
-
-- [ ] Distinguish genuine non-settlement from cancellation and report aborts as
-      `cancel`, with a matching regression.
+**Resolution:** Closed as not applicable. Searches across `src/` found neither
+the killed/error-to-`settle` mapping nor the `never settled` warning described
+by the finding, so no replacement branch was added.
 
 ### S2. DSH synthetic Bash lint bypasses the new drain
 
@@ -257,10 +251,9 @@ for unrelated reasons.
 **Impact:** Synthetic shell edits can still lose the required trailing lint even
 though ordinary DSH writes use the new drain.
 
-**Required remediation:**
-
-- [ ] Route synthetic shell edits through the same trailing-edit drain and add a
-      same-file concurrency regression for the fallback path.
+**Resolution:** Closed as already satisfied. DSH combines file and synthetic
+shell-redirect paths before calling `runPostEditBatch`, whose per-file worker is
+`editDrain.run()`. There is no separate `runDshLint` path to migrate.
 
 ### S3. Cancellation test coverage does not match the WP-13 evidence claim
 
@@ -276,12 +269,11 @@ though ordinary DSH writes use the new drain.
 - `src/adapters/pi/index.ts:1627` passes `undefined` instead of the round
   controller's signal into the inner Pi runner.
 
-**Required remediation:**
-
-- [ ] Exercise same-signature redispatch with an actually aborted round.
-- [ ] Abort a real in-flight specialist child and assert termination and state
-      cleanup.
-- [ ] Carry the round signal through the inner specialist runner.
+**Resolution:** Closed with existing and new direct evidence. The reviewed test
+file already covered aborted-dispatch redispatch, signal delivery to parked
+reviewers, shutdown, replacement, and same-path changed bytes. New tests add
+post-collection aborts, exact prior-key preservation, and fresh redispatch. No
+`undefined` inner-runner signal exists in this revision.
 
 ## 4. Note
 

@@ -1,12 +1,12 @@
 # Commands
 
-Nine command names expose the same behavioral contracts on both adapters:
-`df-status`, `df-runtime`, `df-help`, `df-profile`, `df-verify`, `df-init`,
+Nine command names expose the same behavioral contracts on OpenCode, DSH, and
+Pi: `df-status`, `df-runtime`, `df-help`, `df-profile`, `df-verify`, `df-init`,
 `df-update`, `df-ignore`, and `df-goal`.
 
 This page describes command names without host-specific invocation or rendering.
 Those details, along with registration and host-only setup behavior, live in the
-[OpenCode](opencode.md) and [DSH](dsh.md) manuals.
+[OpenCode](opencode.md), [DSH](dsh.md), and [Pi](pi.md) manuals.
 
 ## Status and control
 
@@ -14,7 +14,8 @@ Those details, along with registration and host-only setup behavior, live in the
   commands, and adapter runtime state.
 - `df-runtime` — plugin version, live hook/gate runtime state, dispatch history,
   and template drift. It reads the reported runtime snapshot rather than
-  guessing before the first session.
+  guessing before the first session. Latest-requested continuation state wins
+  even when an older scan finishes after a newer one.
 - `df-help` — available dev-framework commands.
 - `df-profile <off|advisory|standard|strict>` — switch the active profile
   immediately and write it to the project config. Invalid names are rejected.
