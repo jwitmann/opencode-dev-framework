@@ -1,7 +1,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installTemplates, listTemplateFiles, mirrorSkillsToDsh } from "../src/core/installer";
 import {
   checkTemplateUpdates,
@@ -13,6 +13,35 @@ import {
 } from "../src/core/update";
 
 let dir: string;
+
+const scanState = vi.hoisted(() => ({
+  templateCalls: 0,
+  mirrorCalls: 0,
+  failTemplatesNext: false,
+}));
+
+// Counting call-through wrapper (plan 33 WP-09.1): behavior is unchanged
+// and the counts prove concurrent identical scans share one underlying
+// read while sequential scans re-read. `failTemplatesNext` injects a
+// single scan failure to prove rejections are never cached as current.
+vi.mock("../src/core/installer", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../src/core/installer")>();
+  return {
+    ...original,
+    statusTemplates: async (...args: Parameters<typeof original.statusTemplates>) => {
+      scanState.templateCalls += 1;
+      if (scanState.failTemplatesNext) {
+        scanState.failTemplatesNext = false;
+        throw new Error("injected scan failure");
+      }
+      return original.statusTemplates(...args);
+    },
+    statusMirror: async (...args: Parameters<typeof original.statusMirror>) => {
+      scanState.mirrorCalls += 1;
+      return original.statusMirror(...args);
+    },
+  };
+});
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "odf-update-"));
@@ -111,6 +140,69 @@ describe("shipped template set", () => {
     const shipped = await listTemplateFiles();
     expect(shipped).not.toContain(".opencode-dev-framework.yml");
     expect(shipped).not.toContain(".dev-framework.yml");
+  });
+});
+
+describe("concurrent drift-scan single-flight (plan 33 WP-09.1)", () => {
+  beforeEach(() => {
+    scanState.templateCalls = 0;
+    scanState.mirrorCalls = 0;
+    scanState.failTemplatesNext = false;
+  });
+
+  it("shares one scan across concurrent identical calls", async () => {
+    await installAll();
+    await mirrorSkillsToDsh(dir, ".dsh/skills", { skipExisting: true });
+    const results = await Promise.all([
+      checkTemplateUpdates(dir, ".dsh/skills"),
+      checkTemplateUpdates(dir, ".dsh/skills"),
+      checkTemplateUpdates(dir, ".dsh/skills"),
+      checkTemplateUpdates(dir, ".dsh/skills"),
+    ]);
+    expect(scanState.templateCalls).toBe(1);
+    expect(scanState.mirrorCalls).toBe(1);
+    for (const result of results.slice(1)) {
+      expect(result).toEqual(results[0]);
+    }
+    expect(results[0]?.refresh).toEqual([]);
+  });
+
+  it("rescans sequentially and sees project plus mirror edits", async () => {
+    const all = await installAll();
+    await mirrorSkillsToDsh(dir, ".dsh/skills", { skipExisting: true });
+    const first = await checkTemplateUpdates(dir, ".dsh/skills");
+    expect(first.refresh).toEqual([]);
+    await writeFile(join(dir, all[0] as string), "customized", "utf8");
+    await writeFile(join(dir, ".dsh/skills/peer-review/SKILL.md"), "customized", "utf8");
+    const second = await checkTemplateUpdates(dir, ".dsh/skills");
+    expect(scanState.templateCalls).toBe(2);
+    expect(scanState.mirrorCalls).toBe(2);
+    expect(second.refresh).toContain(all[0]);
+    expect(second.refresh).toEqual([".dsh/skills/peer-review/SKILL.md", all[0]].sort());
+  });
+
+  it("retries failed scans instead of caching the failure", async () => {
+    await installAll();
+    scanState.failTemplatesNext = true;
+    await expect(checkTemplateUpdates(dir)).rejects.toThrow("injected scan failure");
+    const drift = await checkTemplateUpdates(dir);
+    expect(scanState.templateCalls).toBe(2);
+    expect(drift.refresh).toEqual([]);
+    expect(drift.empty).toBe(false);
+  });
+
+  it("rejects every concurrent waiter on a failed scan, then retries", async () => {
+    await installAll();
+    scanState.failTemplatesNext = true;
+    const outcomes = await Promise.allSettled([
+      checkTemplateUpdates(dir),
+      checkTemplateUpdates(dir),
+    ]);
+    expect(outcomes.map((outcome) => outcome.status)).toEqual(["rejected", "rejected"]);
+    expect(scanState.templateCalls).toBe(1);
+    const drift = await checkTemplateUpdates(dir);
+    expect(scanState.templateCalls).toBe(2);
+    expect(drift.empty).toBe(false);
   });
 });
 

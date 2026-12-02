@@ -26,7 +26,42 @@ export interface TemplateDrift {
   empty: boolean;
 }
 
+/**
+ * In-flight drift scans by `directory + mirror-root` (plan 33 WP-09.1):
+ * concurrent identical `checkTemplateUpdates` calls share one scan and
+ * one result. The entry is removed in `finally`, so only concurrent work
+ * shares — a later sequential call rescans live files, and a failed scan
+ * is never cached as current (the rejection propagates to all waiters
+ * and the next call retries with a fresh scan). No TTL, no
+ * "templates current" memo: staleness would mask real drift.
+ */
+const inFlightScans = new Map<string, Promise<TemplateDrift>>();
+
+function scanKey(directory: string, skillMirrorRoot?: string): string {
+  return `${directory}\0${skillMirrorRoot ?? ""}`;
+}
+
 export async function checkTemplateUpdates(
+  directory: string,
+  skillMirrorRoot?: string,
+): Promise<TemplateDrift> {
+  const key = scanKey(directory, skillMirrorRoot);
+  const inFlight = inFlightScans.get(key);
+  if (inFlight !== undefined) {
+    return inFlight;
+  }
+  const scan = runTemplateScan(directory, skillMirrorRoot);
+  inFlightScans.set(key, scan);
+  try {
+    return await scan;
+  } finally {
+    if (inFlightScans.get(key) === scan) {
+      inFlightScans.delete(key);
+    }
+  }
+}
+
+async function runTemplateScan(
   directory: string,
   skillMirrorRoot?: string,
 ): Promise<TemplateDrift> {
