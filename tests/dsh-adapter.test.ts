@@ -823,9 +823,7 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     expect(started.filter((argv) => argv[1] === "run")).toHaveLength(1);
     release();
     expect((await pending)?.kind).toBe("accept");
-    expect(started.filter((argv) => argv[0] === "pre-commit" && argv[1] === "run")).toHaveLength(
-      2,
-    );
+    expect(started.filter((argv) => argv[0] === "pre-commit" && argv[1] === "run")).toHaveLength(2);
   });
 
   it("post-execute surfaces a transport failure without hiding siblings (plan 33 WP-10)", async () => {
