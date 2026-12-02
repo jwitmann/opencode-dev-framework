@@ -25,7 +25,7 @@ import type { BlockStore, StuckSnapshotStore } from "./block-store.js";
 import { compileGlobMatchers } from "./command-utils.js";
 import { type ChangedFileTracker, type GateReport, runGate, summarizeGate } from "./gate.js";
 import type { RunCommand } from "./host.js";
-import type { LintLimiter } from "./lint.js";
+import { type LintLimiter, mapBounded } from "./lint.js";
 import type { LogFn } from "./logger.js";
 import {
   LEGACY_PREFLIGHT_ARTIFACT_REL,
@@ -180,14 +180,28 @@ async function reviewPredatesChanges(
     return true;
   }
 
-  let latestChangeMs: number | undefined;
-  for (const file of changedFiles) {
+  // Independent per-file stats, read concurrently and reduced after: the
+  // max is order-independent, so parallel completion order cannot change
+  // the verdict. Deleted files keep the filename-coverage check (skipped
+  // here, like the sequential read); any other unreadable state still
+  // fails stale, never represents unproven ordering as fresh.
+  const freshness = await mapBounded(changedFiles, MAX_FINGERPRINT_PARALLEL, async (file) => {
     try {
-      const changedMtimeMs = (await stat(join(directory, file))).mtimeMs;
-      latestChangeMs = Math.max(latestChangeMs ?? changedMtimeMs, changedMtimeMs);
+      return { mtimeMs: (await stat(join(directory, file))).mtimeMs } as const;
     } catch (error) {
-      if ((error as { code?: unknown })?.code === "ENOENT") continue;
-      return true;
+      if ((error as { code?: unknown })?.code === "ENOENT") {
+        return "deleted" as const;
+      }
+      return "unreadable" as const;
+    }
+  });
+  if (freshness.includes("unreadable")) {
+    return true;
+  }
+  let latestChangeMs: number | undefined;
+  for (const entry of freshness) {
+    if (typeof entry === "object") {
+      latestChangeMs = Math.max(latestChangeMs ?? entry.mtimeMs, entry.mtimeMs);
     }
   }
   return latestChangeMs !== undefined && reviewMtimeMs < latestChangeMs;
@@ -629,6 +643,13 @@ export function createPassCache(): PassCache {
 export type CacheDecision = "hit" | "stored" | "cleared" | "miss" | "unused";
 
 /**
+ * Bound for parallel fingerprint/stat reads (plan 33 WP-11): four,
+ * consistent with the lint bound, reusing the shared bounded mapper —
+ * never a second implementation, never configuration.
+ */
+const MAX_FINGERPRINT_PARALLEL = 4;
+
+/**
  * Content fingerprint of one path for cache comparison (plan 31 §8
  * content-hash hardening). Files hash by content: a touch or same-tick
  * rewrite with identical bytes hits the cache, and only byte changes miss
@@ -688,10 +709,18 @@ async function passCacheKey(
     preflight: config.preflight,
   });
   const parts: string[] = [];
-  for (const file of [...changedFiles].sort()) {
-    const fingerprinted = await fingerprintPath(directory, file);
-    if (fingerprinted === null) return null;
-    parts.push(fingerprinted);
+  // Independent per-file content fingerprints, assembled in input order
+  // (sorted, like the sequential read): completion order never changes
+  // the key. A null anywhere still aborts the whole key — an unreadable
+  // input can never prove the tree unchanged.
+  const fingerprinted = await mapBounded(
+    [...changedFiles].sort(),
+    MAX_FINGERPRINT_PARALLEL,
+    (file) => fingerprintPath(directory, file),
+  );
+  for (const fingerprintedFile of fingerprinted) {
+    if (fingerprintedFile === null) return null;
+    parts.push(fingerprintedFile);
   }
   let review = "not-required";
   if (reviewRequired) {
@@ -725,13 +754,18 @@ async function fingerprintArtifactRels(
   rels: readonly string[],
 ): Promise<string | null> {
   const candidates: string[] = [];
-  for (const rel of rels) {
-    const fingerprinted = await fingerprintPath(directory, rel);
-    if (fingerprinted === null) {
+  // All candidates are required and the output reassembles in rel order:
+  // a slower legacy read can never override the ordered new-path-first
+  // selection, and an unknown artifact state still aborts the key.
+  const fingerprinted = await mapBounded([...rels], MAX_FINGERPRINT_PARALLEL, (rel) =>
+    fingerprintPath(directory, rel),
+  );
+  for (const fingerprintedRel of fingerprinted) {
+    if (fingerprintedRel === null) {
       // An unknown artifact state cannot support a cached proof.
       return null;
     }
-    candidates.push(fingerprinted);
+    candidates.push(fingerprintedRel);
   }
   return candidates.join("\n");
 }

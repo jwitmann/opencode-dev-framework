@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBlockStore, createStuckSnapshotStore } from "../src/core/block-store";
 import { resolveConfig } from "../src/core/config";
 import { createChangedFileTracker } from "../src/core/gate";
@@ -51,6 +51,43 @@ interface RunCall {
   command: string[];
   options?: RunCommandOptions;
 }
+
+/**
+ * Filesystem rendezvous for fingerprint race tests (plan 33 WP-11): null
+ * by default (every existing test passes through untouched); armed by a
+ * single test to park one `stat`/`readFile` while a mutation lands.
+ */
+const fpGate = vi.hoisted(() => ({
+  gate: null as null | ((path: string, op: "stat" | "readFile") => Promise<void>),
+  failReads: new Set<string>(),
+}));
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const original = await importOriginal<typeof import("node:fs/promises")>();
+  const passthrough = (fn: (...args: unknown[]) => Promise<unknown>, op: "stat" | "readFile") => {
+    return async (...args: unknown[]) => {
+      const gate = fpGate.gate;
+      if (gate !== null && typeof args[0] === "string") {
+        await gate(args[0], op);
+      }
+      if (typeof args[0] === "string" && fpGate.failReads.has(args[0])) {
+        throw Object.assign(new Error("simulated EIO"), { code: "EIO" });
+      }
+      return fn(...args);
+    };
+  };
+  return {
+    ...original,
+    stat: passthrough(
+      original.stat as (...args: unknown[]) => Promise<unknown>,
+      "stat",
+    ) as typeof original.stat,
+    readFile: passthrough(
+      original.readFile as (...args: unknown[]) => Promise<unknown>,
+      "readFile",
+    ) as typeof original.readFile,
+  };
+});
 
 /** Stubbed runner; `resultFor` customizes results per command. */
 function stubRun(resultFor: (command: string[]) => Partial<CommandResult> = () => ({})) {
@@ -2002,6 +2039,120 @@ describe("passCache", () => {
     await writeFile(legacy, `${REVIEW_BODY}\nAdditional fresh review evidence.\n`);
     expect((await inspectCompletion(deps)).ok).toBe(true);
     expect(nonGitCalls(calls)).toHaveLength(2);
+  });
+
+  describe("parallel fingerprint/stat reads (plan 33 WP-11)", () => {
+    afterEach(() => {
+      fpGate.gate = null;
+      fpGate.failReads.clear();
+    });
+
+    it("a delayed stat observes the same-file mutation, and a later edit still invalidates", async () => {
+      await writeFile(join(dir, "b.ts"), "export const b = 1;\n");
+      const config = cacheableConfig();
+      const { calls, run } = stubRun(GITLESS_PASS);
+      const passCache = createPassCache();
+      const deps = { run, config, directory: dir, trackerFiles: ["a.ts", "b.ts"], passCache };
+      expect((await inspectCompletion(deps)).ok).toBe(true);
+      expect(nonGitCalls(calls)).toHaveLength(1);
+
+      // Park a.ts's stat (the gate runs before the real stat): the mutation
+      // below lands while the read is delayed, so the fingerprint must
+      // describe the new bytes — a stale proof would wrongly replay.
+      let releaseA!: () => void;
+      const releaseAPromise = new Promise<void>((resolve) => {
+        releaseA = resolve;
+      });
+      let markAParked!: () => void;
+      const aParked = new Promise<void>((resolve) => {
+        markAParked = resolve;
+      });
+      fpGate.gate = async (path) => {
+        if (path.endsWith("a.ts")) {
+          markAParked();
+          await releaseAPromise;
+        }
+      };
+      const pending = inspectCompletion(deps);
+      await aParked;
+      await writeFile(join(dir, "a.ts"), "const x = 2; // delayed-stat mutation\n");
+      releaseA();
+      fpGate.gate = null;
+      expect((await pending).ok).toBe(true);
+      // The key changed: no replay of the pre-mutation pass.
+      expect(nonGitCalls(calls)).toHaveLength(2);
+
+      // A later other-file edit still invalidates the fresh pass.
+      await writeFile(join(dir, "b.ts"), "export const b = 2;\n");
+      expect((await inspectCompletion(deps)).ok).toBe(true);
+      expect(nonGitCalls(calls)).toHaveLength(3);
+    });
+
+    it("a mid-scan read failure forces a re-run and never a false replay", async () => {
+      await writeFile(join(dir, "b.ts"), "export const b = 1;\n");
+      const config = cacheableConfig();
+      const { calls, run } = stubRun(GITLESS_PASS);
+      const passCache = createPassCache();
+      const deps = { run, config, directory: dir, trackerFiles: ["a.ts", "b.ts"], passCache };
+      expect((await inspectCompletion(deps)).ok).toBe(true);
+      expect(nonGitCalls(calls)).toHaveLength(1);
+      expect(passCache.key).not.toBeNull();
+
+      // An unreadable input can never prove the tree unchanged: the null key
+      // matches nothing, so the gate re-runs instead of replaying.
+      fpGate.failReads.add(join(dir, "b.ts"));
+      expect((await inspectCompletion(deps)).ok).toBe(true);
+      expect(nonGitCalls(calls)).toHaveLength(2);
+      fpGate.failReads.clear();
+
+      // Recovery replays the retained pass without another run.
+      expect((await inspectCompletion(deps)).ok).toBe(true);
+      expect(nonGitCalls(calls)).toHaveLength(2);
+    });
+
+    it("a slower new-path artifact read still wins over an early legacy read", async () => {
+      const config = resolve({
+        profile: "standard",
+        commands: { test: "npm test" },
+        gate: { run_typecheck: false, require_review: true },
+      });
+      const { calls, run } = stubRun(GITLESS_PASS);
+      const passCache = createPassCache();
+      const deps = { run, config, directory: dir, trackerFiles: ["a.ts"], passCache };
+      await mkdir(join(dir, dirname(REVIEW_ARTIFACT_REL)), { recursive: true });
+      await mkdir(join(dir, dirname(LEGACY_REVIEW_ARTIFACT_REL)), { recursive: true });
+      await writeFile(join(dir, REVIEW_ARTIFACT_REL), `${REVIEW_BODY}\n`);
+      // Trivial legacy content: completion-order selection would read this
+      // first and report the review missing; ordered new-path-first
+      // selection must still satisfy the gate.
+      await writeFile(join(dir, LEGACY_REVIEW_ARTIFACT_REL), "done\n");
+
+      // Hold every new-path review read until the legacy readFile has fully
+      // completed, so the legacy candidate definitively wins the race.
+      const armNewPathDelay = () => {
+        let releaseNew!: () => void;
+        const released = new Promise<void>((resolve) => {
+          releaseNew = resolve;
+        });
+        fpGate.gate = async (path, op) => {
+          if (op === "readFile" && path.endsWith(LEGACY_REVIEW_ARTIFACT_REL)) {
+            releaseNew();
+          }
+          if (path.endsWith(REVIEW_ARTIFACT_REL)) {
+            await released;
+          }
+        };
+      };
+      armNewPathDelay();
+      expect((await inspectCompletion(deps)).ok).toBe(true);
+      expect(nonGitCalls(calls)).toHaveLength(1);
+
+      // Same key regardless of completion order: replay still hits with the
+      // delay armed, so parallel timing never changes the proof.
+      armNewPathDelay();
+      expect((await inspectCompletion(deps)).ok).toBe(true);
+      expect(nonGitCalls(calls)).toHaveLength(1);
+    });
   });
 });
 
