@@ -145,7 +145,7 @@ describe("checkToolCall: shell tools", () => {
 });
 
 describe("checkToolCall: preparsed shell", () => {
-  it("honors pre-parsed redirect targets instead of re-parsing (plan 33 WP-15)", () => {
+  it("honors preparsed redirect targets instead of re-parsing (plan 33 WP-15)", () => {
     const config = resolve({ profile: "standard", protect: PROTECT });
     // "echo hi" parses to no targets — the marker proves the seam used
     // the pre-parsed list, not a fresh parse of the command.
@@ -177,7 +177,7 @@ describe("checkToolCall: preparsed shell", () => {
     expect(result.matchedPattern).toBe(".env*");
   });
 
-  it("prefers the pre-parsed command over re-extracting args", () => {
+  it("prefers the preparsed command over re-extracting args", () => {
     const config = resolve({ profile: "standard", protect: PROTECT });
     const result = checkToolCall(config, "bash", { command: "echo hi" }, "/project", undefined, {
       command: "git push",

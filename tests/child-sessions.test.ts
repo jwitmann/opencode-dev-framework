@@ -520,7 +520,7 @@ describe("child sessions never touch the parent review artifact", () => {
     }
   });
 
-  it("parses shell redirect targets once in the execute.before body (plan 33 WP-15)", async () => {
+  it("parses shell redirect targets once per execute.before call (plan 33 WP-15)", async () => {
     const h = await setupWith({ ses_top: null });
     try {
       const executeBefore = h.toolHooks.get("execute.before");
@@ -542,7 +542,7 @@ describe("child sessions never touch the parent review artifact", () => {
     }
   });
 
-  it("parses shell redirect targets once in the permission.evaluate body (plan 33 WP-15)", async () => {
+  it("parses shell redirect targets once per permission.evaluate call (plan 33 WP-15)", async () => {
     const h = await setupWith({ ses_top: null });
     try {
       const permissionEvaluate = h.permissionHooks.get("evaluate");

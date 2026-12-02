@@ -2208,9 +2208,12 @@ Conditional/measure-first dispositions (go/no-go):
 - Absent Pi goal-provider probing: LEAVE UNCHANGED per plan (supports
   late-loading providers; only short negative backoff if ever measured).
 - WP-15 shell-redirect reuse / repeated shell parsing / parser allocations:
-  DECLINED — low-priority rows with no ongoing cost: guard cost measured at
-  ~0.002–0.006 ms, so there is no interest accruing and no cleanup owed.
-  Revisit only if a future profile contradicts the measurement.
+  LANDED after user review (parse-once pairs + module-scope hoists): one
+  tokenization per hook shared across artifact duty and guard tiers via the
+  `PreparsedShell` seam; pure parser predicates and arg-writer sets hoisted
+  to module scope. Pi still parses via its own locals (pre-existing
+  per-adapter wiring) — remaining coverage gap if a future slice wants
+  parse-once everywhere.
 - WP-16 null-constitution caching: NOT LANDED — caching null needs
   file-input invalidation semantics the plan leaves open; repeated probes
   stand.
