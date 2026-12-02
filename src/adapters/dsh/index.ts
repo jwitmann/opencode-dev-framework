@@ -629,13 +629,27 @@ function toPreDecision(result: GuardResult, askAvailable: boolean): DshPreDecisi
   };
 }
 
-function dshUserMessage(text: string): DshUserMessage {
+function dshUserMessage(text: string, kind = "user"): DshUserMessage {
   return {
     role: "user",
     content: [{ type: "text", text }],
-    source: { kind: "user" },
+    source: { kind },
     id: randomUUID(),
   };
+}
+
+/**
+ * Collapsible long-form framework text for the DSH transcript. The full
+ * body stays in the message (so the model still sees every instruction),
+ * but hosts that render markdown `<details>` collapse it behind a short
+ * visible summary instead of dumping pages of `❯` text. Hosts without
+ * `<details>` support still render the full text readably — only the
+ * raw tags show.
+ */
+function dshCollapsed(visible: string, label: string, details: string): string {
+  const body = details.trim();
+  if (body === "") return visible;
+  return `${visible}\n\n<details><summary>${label}</summary>\n\n${body}\n\n</details>`;
 }
 
 /** Warn when an apply_patch envelope carries no recognizable file headers. */
@@ -1613,9 +1627,15 @@ export function apply(ctx: DshContext): () => void {
         };
       }
       if (reports.length > 0) {
+        // Routine pass reports are operational runtime context, not live
+        // dialogue: marked with the host's elidable "runtime-context" kind
+        // (cf. dsh-compaction-vcc) so checkpoints can summarize them away.
+        // Real findings still fail the call above via `block` feedback.
         return {
           kind: "accept",
-          additionalContexts: [dshUserMessage(`[odf post-execute]\n${reports.join("\n")}`)],
+          additionalContexts: [
+            dshUserMessage(`[odf post-execute]\n${reports.join("\n")}`, "runtime-context"),
+          ],
         };
       }
     } catch (error) {
@@ -1722,11 +1742,28 @@ export function apply(ctx: DshContext): () => void {
       }
       const prepend: DshUserMessage[] = [];
       if (state.constitution !== null) {
-        prepend.push(dshUserMessage(state.constitution));
+        // Constitution plus rules can be pages long. Keep the full text in
+        // the transcript for the model, collapsed behind a one-line
+        // summary so it does not dominate the visible session.
+        // Source kind is the host's instruction vocabulary
+        // ("agent-instructions", cf. dsh-compaction-vcc's elidable sources),
+        // not live dialogue: hosts may render it quieter, and compaction
+        // engines can elide the stale copy (fresh rules re-inject anyway)
+        // instead of carrying it as conversation in every checkpoint.
+        prepend.push(
+          dshUserMessage(
+            dshCollapsed(
+              "opencode-dev-framework constitution applies to this session (full text collapsed below).",
+              "Constitution — click to expand",
+              state.constitution,
+            ),
+            "agent-instructions",
+          ),
+        );
       }
       const roster = renderDutyRoster(state.config);
       if (roster !== null) {
-        prepend.push(dshUserMessage(roster));
+        prepend.push(dshUserMessage(roster, "agent-instructions"));
         await safeLog(state, "debug", "duty roster prepended at session start");
       }
       // Startup template-drift mention — once per session, best-effort,
@@ -1743,7 +1780,7 @@ export function apply(ctx: DshContext): () => void {
             await checkTemplateUpdates(state.directory, DSH_SKILL_ROOTS[0]),
           );
           if (line !== null) {
-            prepend.push(dshUserMessage(line));
+            prepend.push(dshUserMessage(line, "agent-instructions"));
             await safeLog(state, "debug", "template drift mentioned at session startup");
           }
           driftMentioned.add(key);
@@ -1985,7 +2022,16 @@ export function apply(ctx: DshContext): () => void {
       // cannot close. `followup` is only a degraded fallback when steering
       // is unavailable. Budget exhaustion is already a core `standdown`
       // verdict (no steer) — the adapter never counts blocks itself.
-      const followup = dshUserMessage(steerText + specialistLine);
+      // Keep the transcript readable: the first line stays visible and the
+      // full gate detail (cadence, skeleton, findings) collapses behind it.
+      // The model still receives the complete text.
+      const steerLines = `${steerText}${specialistLine}`.split("\n");
+      const steerVisible =
+        steerLines[0] ?? "opencode-dev-framework completion gate blocked you from finishing.";
+      const steerRest = steerLines.slice(1).join("\n");
+      const followup = dshUserMessage(
+        dshCollapsed(steerVisible, "Gate details — click to expand", steerRest),
+      );
       try {
         // Single abort check immediately before steering: an abort landing
         // between gate evaluation and this line must not wake a new turn

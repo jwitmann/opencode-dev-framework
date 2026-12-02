@@ -1245,9 +1245,12 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     );
     expect(decision?.kind).toBe("accept");
     const contexts = (
-      decision as { additionalContexts?: Array<{ content: Array<{ text: string }> }> }
+      decision as {
+        additionalContexts?: Array<{ content: Array<{ text: string }>; source: { kind: string } }>;
+      }
     ).additionalContexts;
     expect(contexts?.length).toBe(1);
+    expect(contexts?.[0].source.kind).toBe("runtime-context");
     expect(contexts?.[0].content[0].text).toContain("format passed for greet.ts");
     expect(contexts?.[0].content[0].text).toContain("lint passed for greet.ts");
     // Format ran before lint (formatter rewrites must land first).
@@ -2189,6 +2192,30 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     expect(decision.messages[decision.messages.length - 1]).toEqual(userMessage);
   });
 
+  it("pre-step collapses the constitution behind a visible summary", async () => {
+    writeFileSync(join(directory, "TEAM.md"), "# Team Rules\nDo the thing.");
+    writeConfig(directory, 'profile: standard\nrules:\n  - "TEAM.md"\n');
+    const { ctx, captured } = stubContext();
+    apply(ctx);
+    const next = async () => ({ kind: "enter", messages: [userMessage] });
+    const decision = (await captured.preStep?.(
+      { agent: {}, messages: [userMessage], turn: 1 },
+      next,
+    )) as {
+      kind: string;
+      messages: Array<{ content: Array<{ text: string }>; source: { kind: string } }>;
+    };
+    const first = decision.messages[0].content[0].text;
+    expect(first).toContain("constitution applies");
+    expect(first).toContain("<details><summary>Constitution — click to expand</summary>");
+    expect(first).toContain("Team Rules");
+    // Instruction blocks use the host's instruction source kind, not live
+    // dialogue, so compaction engines can elide the stale copy.
+    for (const message of decision.messages.slice(0, -1)) {
+      expect(message.source.kind).toBe("agent-instructions");
+    }
+  });
+
   it("pre-step passes through once the session already received it", async () => {
     writeFileSync(join(directory, "TEAM.md"), "# Team Rules\nDo the thing.");
     writeConfig(directory, 'profile: standard\nrules:\n  - "TEAM.md"\n');
@@ -2749,6 +2776,19 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
     apply(ctx);
     const agent = await blockOnce(captured);
     expect(steerText(agent)).not.toContain("Specialist review dispatched");
+  });
+
+  it("collapses the gate steer behind a visible first line", async () => {
+    writeConfig(directory, "profile: standard\n");
+    const { ctx, captured } = stubContext();
+    apply(ctx);
+    const agent = await blockOnce(captured);
+    const text = steerText(agent);
+    // First line stays visible; full detail collapses but remains present.
+    expect(text.startsWith("opencode-dev-framework completion gate blocked you")).toBe(true);
+    expect(text).toContain("<details><summary>Gate details — click to expand</summary>");
+    expect(text).toContain("Suggested review skeleton");
+    expect(text).toContain("</details>");
   });
 
   it("never spawns in advisory, even with the seam present", async () => {
