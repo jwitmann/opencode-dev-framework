@@ -1745,11 +1745,11 @@ export function apply(ctx: DshContext): () => void {
         // Constitution plus rules can be pages long. Keep the full text in
         // the transcript for the model, collapsed behind a one-line
         // summary so it does not dominate the visible session.
-        // Source kind is the host's instruction vocabulary
-        // ("agent-instructions", cf. dsh-compaction-vcc's elidable sources),
-        // not live dialogue: hosts may render it quieter, and compaction
-        // engines can elide the stale copy (fresh rules re-inject anyway)
-        // instead of carrying it as conversation in every checkpoint.
+        // `<details>` is rendering-only: the model still receives the
+        // complete raw text. Source kind stays the default "user" so the
+        // constitution survives compaction as conversation history — it is
+        // injected once per session and never re-injected, so an elidable
+        // kind would lose the rules after the first checkpoint.
         prepend.push(
           dshUserMessage(
             dshCollapsed(
@@ -1757,13 +1757,12 @@ export function apply(ctx: DshContext): () => void {
               "Constitution — click to expand",
               state.constitution,
             ),
-            "agent-instructions",
           ),
         );
       }
       const roster = renderDutyRoster(state.config);
       if (roster !== null) {
-        prepend.push(dshUserMessage(roster, "agent-instructions"));
+        prepend.push(dshUserMessage(roster));
         await safeLog(state, "debug", "duty roster prepended at session start");
       }
       // Startup template-drift mention — once per session, best-effort,

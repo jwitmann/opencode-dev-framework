@@ -2209,11 +2209,10 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     expect(first).toContain("constitution applies");
     expect(first).toContain("<details><summary>Constitution — click to expand</summary>");
     expect(first).toContain("Team Rules");
-    // Instruction blocks use the host's instruction source kind, not live
-    // dialogue, so compaction engines can elide the stale copy.
-    for (const message of decision.messages.slice(0, -1)) {
-      expect(message.source.kind).toBe("agent-instructions");
-    }
+    // Constitution uses `<details>` collapse (rendering-only: the model
+    // still receives the full raw text) but keeps the default "user"
+    // source kind so it survives compaction — it is injected once per
+    // session and never re-injected.
   });
 
   it("pre-step passes through once the session already received it", async () => {
