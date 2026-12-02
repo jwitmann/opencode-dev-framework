@@ -6,6 +6,90 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [v1.15.1] - 2026-12-02
+
+### Features
+
+- plan 33 slice 0+1 — WP-01 ignore invalidation, WP-02 final-content drain, WP-03 Pi settlement single-flight, WP-04 content-aware specialist identity ([`5ae6bd7`](https://github.com/jwitmann/opencode-dev-framework/commit/5ae6bd7b06d5835f11435b938bf89bb9bcb69c18))
+- plan 33 WP-06.1 — core pre-flight eligibility gate, skip reads for ineligible calls ([`c3bdd69`](https://github.com/jwitmann/opencode-dev-framework/commit/c3bdd6987cc4086bedc2e9fe99f1461b6c6e4a8e))
+- plan 33 WP-06.2 — no-path results return before config reload and session setup ([`a73d1e8`](https://github.com/jwitmann/opencode-dev-framework/commit/a73d1e86fb4ba9787599c0230a9e62a8cb8b8b2b))
+- plan 33 WP-06.3 — DSH mount config baseline, first hook skips duplicate parse ([`c9c2629`](https://github.com/jwitmann/opencode-dev-framework/commit/c9c2629ec11a0dd198715a954065e8ef8ecef6d1))
+- plan 33 WP-06.4 — settlement outcome and abort checks before child probing ([`4c4ec52`](https://github.com/jwitmann/opencode-dev-framework/commit/4c4ec52075439ed39151e972a67f56a68fe95484))
+- plan 33 WP-07 — pre-commit probe single-flight on the project generation ([`0698443`](https://github.com/jwitmann/opencode-dev-framework/commit/069844386b06dcd84b5cf8574a44546ac3c29eab))
+- plan 33 WP-08 — DSH turn-stopping exits early for aborted turns ([`46c7da3`](https://github.com/jwitmann/opencode-dev-framework/commit/46c7da342541d8df338e596beb54b5fc1fd7e452))
+- plan 33 WP-09.1 — drift-scan single-flight shares concurrent identical scans ([`2bbb096`](https://github.com/jwitmann/opencode-dev-framework/commit/2bbb096bd5299deab8d58008fc5ba82d1751194b))
+- plan 33 WP-09.2 — package-owned memoization for version, enumeration, sources ([`e3ff473`](https://github.com/jwitmann/opencode-dev-framework/commit/e3ff473f779d5ff188e2e6903af2edd8fe5e0ceb))
+- plan 33 WP-09.3 — serialized snapshot writes with latest-request-wins generations ([`70b489f`](https://github.com/jwitmann/opencode-dev-framework/commit/70b489f1dace242030b51a7efb16af33d1389d6c))
+- plan 33 WP-09.4 — Pi child stamp suppression and DSH startup-drift marker ([`8a51dc1`](https://github.com/jwitmann/opencode-dev-framework/commit/8a51dc1acb2add1518ad655d8ef34ec6ff7c0d84))
+- plan 33 WP-10.1 — bounded post-edit batch scheduler with eligibility gate ([`a23a3af`](https://github.com/jwitmann/opencode-dev-framework/commit/a23a3afce266940f396994410dc6f4f153f4263d))
+- plan 33 WP-10.2 — concurrent post-edit pipelines in DSH and Pi adapters ([`7d08acc`](https://github.com/jwitmann/opencode-dev-framework/commit/7d08acc45d6e5a1f02083709b756cf8d5e5cbf0d))
+- plan 33 WP-11 — bound-parallel fingerprint/stat reads with ordering pins ([`f14ef4e`](https://github.com/jwitmann/opencode-dev-framework/commit/f14ef4ed95652b3c55b42df0e3434000772d5f5a))
+- plan 33 WP-12.1 — DSH completed-dispatch reuse on live signatures ([`56abc4e`](https://github.com/jwitmann/opencode-dev-framework/commit/56abc4ea4d0049d64e2938dcdd8e3f67c441d557))
+- plan 33 WP-12.2 — compact reviewer prompts plus one stable scope snapshot ([`2976a48`](https://github.com/jwitmann/opencode-dev-framework/commit/2976a48beab30a1896dae8486ab7466da7b7e235))
+- plan 33 WP-12.3 — specialist batch setup, probe and invocation once per dispatch ([`fd69d6f`](https://github.com/jwitmann/opencode-dev-framework/commit/fd69d6f841a1c4ee2b64f4178f4b47e5a1394545))
+- plan 33 WP-13.1 — core cancellation, cancelled verdict, no-evidence-on-abort ([`e4a7224`](https://github.com/jwitmann/opencode-dev-framework/commit/e4a7224874b6534496932eb9539b312019e59241))
+- plan 33 WP-13.2 — adapter signal threading, scope abort, killed-not-ignored ([`a52566e`](https://github.com/jwitmann/opencode-dev-framework/commit/a52566e590622a0ecb033fad824956afa25d4e65))
+- plan 33 WP-13.3 — cancelled verdict exits silently on all adapters ([`c7e551c`](https://github.com/jwitmann/opencode-dev-framework/commit/c7e551c63c286de8604141d57a577876a3ad1b4f))
+- plan 33 review hardening — abort-aware reuse keys, DSH identity guard, Pi signal threading ([`9d132ce`](https://github.com/jwitmann/opencode-dev-framework/commit/9d132ced4f19cb553c06a441090fbbd8a97c6894))
+- plan 33 WP-15 — lazy ghost filter and substituteFiles fast path in runGate ([`47e2755`](https://github.com/jwitmann/opencode-dev-framework/commit/47e27551eedf07f80e64a63f58ed2d55836a50f2))
+- plan 33 WP-15 — Pi scratch cleanup on settled failures, backward JSONL scan ([`62551de`](https://github.com/jwitmann/opencode-dev-framework/commit/62551de4f033c1425e2f4bacbf7326c7f12f4668))
+- plan 33 WP-15 — lazy bundled constitution read in append mode ([`49c9f17`](https://github.com/jwitmann/opencode-dev-framework/commit/49c9f171c23dd3bea10d2b86918bd3b96d36c021))
+- plan 33 WP-16/WP-14 — roster identity cache, DSH summary-once ([`33d5646`](https://github.com/jwitmann/opencode-dev-framework/commit/33d56465f50ce2c9ae759945da3c6347a4cdb8a6))
+- plan 33 Slice 6 review hardening — comment home, stat timing, kill-path choice ([`2e86646`](https://github.com/jwitmann/opencode-dev-framework/commit/2e86646f94e349ef12bded59c2b54a02708f126d))
+- plan 33 WP-15 — shell redirect parse-once pairs plus parser allocation hoists ([`64df668`](https://github.com/jwitmann/opencode-dev-framework/commit/64df6682521eba6557e23b50b118dece403db784))
+- plan 33 WP-15 — shell parse-once review hardening, LANDED disposition ([`dc9e246`](https://github.com/jwitmann/opencode-dev-framework/commit/dc9e246d797daef6bae403525dd89250db50ac8b))
+- plan 33 WP-15 — Pi parse-once pin, typo fix, VERIFIED CLEAN disposition ([`5df516f`](https://github.com/jwitmann/opencode-dev-framework/commit/5df516fe2bc83cf985f8e87910585ab7f5ffc6d3))
+- plan 33 WP-16 — share in-flight ancestry walks, generation-guarded commit ([`4791074`](https://github.com/jwitmann/opencode-dev-framework/commit/479107436df7321fd0be4198dc970c9e6edfd01c))
+- plan 33 WP-15 — coverage pre-filter, skip regex build on substring miss ([`d2dadda`](https://github.com/jwitmann/opencode-dev-framework/commit/d2daddae69a4d88ede07aaa0cfdbb073b17e0717))
+- DSH dispose teardown — generation-guarded listeners, post-gate re-check ([`9671f1d`](https://github.com/jwitmann/opencode-dev-framework/commit/9671f1ddd114446df88e255668136e6ffa0d78a8))
+
+### Fixes
+
+- close hotpath gaps found in review battery ([`c0f1782`](https://github.com/jwitmann/opencode-dev-framework/commit/c0f178245029ac3f2b0caec56a67df02d7bd3404))
+- nest drain error-path tests inside WP-02 describe, use sleep helper ([`1ee2bb8`](https://github.com/jwitmann/opencode-dev-framework/commit/1ee2bb89c9b5be91b0c27c61767081c230f76f0d))
+- clear settlementPhase on unknown-identity shutdown too ([`a90fa04`](https://github.com/jwitmann/opencode-dev-framework/commit/a90fa04f3664740699141f8233f04d45f0b34522))
+- plan 33 WP-06.2 — keep extraction inside fail-open try in both adapters ([`5b43694`](https://github.com/jwitmann/opencode-dev-framework/commit/5b43694d7127e6b66150f3dae18066b12a6c169d))
+- formatter fallout and load-robust runtime-stamp polling in WP-08 tests ([`43a0d8a`](https://github.com/jwitmann/opencode-dev-framework/commit/43a0d8abd25cb7239dd3427c2d0fa5aa7a53e90f))
+- close plan 33 cancellation and drain races ([`f97f154`](https://github.com/jwitmann/opencode-dev-framework/commit/f97f1548eb42353e856f3b73e143869c1d37832e))
+
+### Documentation
+
+- add settlement gate worked session ([`3aaf762`](https://github.com/jwitmann/opencode-dev-framework/commit/3aaf7621123f6f9a361b391e8560bd58470acede))
+- point README quickstart at worked sessions ([`ce0a353`](https://github.com/jwitmann/opencode-dev-framework/commit/ce0a35339e3d768e68c4958156aa9334e3fc795b))
+- move worked-sessions pointer to how-it-fits-together ([`88108a7`](https://github.com/jwitmann/opencode-dev-framework/commit/88108a7e5739e3669479893929e774ec984dc8e5))
+- commit plan 32 settlement-gate worked-session brief ([`cb16029`](https://github.com/jwitmann/opencode-dev-framework/commit/cb16029af252df43f8f7e26dfb8b11ac1a017ef6))
+- harden settlement-gate session with expected payload and midpoint ([`67c8e10`](https://github.com/jwitmann/opencode-dev-framework/commit/67c8e10c06ce0d2139d4392aa2907115bd7e42ee))
+- add pre-flight bypass and plan takedown worked sessions ([`b83c746`](https://github.com/jwitmann/opencode-dev-framework/commit/b83c7464b0ea8b9f6b4373e4edc03f88f26b9600))
+- point README and opencode guide at all worked sessions ([`8d9cf58`](https://github.com/jwitmann/opencode-dev-framework/commit/8d9cf5851ea482f2fd175f9b14610f0e6d165c16))
+- plan cross-adapter hot-path remediation ([`5fd79bc`](https://github.com/jwitmann/opencode-dev-framework/commit/5fd79bc370d2efba9228a688f671a0fdbd120d9a))
+- clarify background delegation receipts ([`7e0cc86`](https://github.com/jwitmann/opencode-dev-framework/commit/7e0cc868f94830a54bfd0c620fe67edfc4a5c9a4))
+- WP-05 direct local tool invocation guidance ([`7bd14ad`](https://github.com/jwitmann/opencode-dev-framework/commit/7bd14ad81258cfe5b167b2973b3e2f325c674d0f))
+- restore blank line eaten by no-op edit in 08-notes ([`79a318f`](https://github.com/jwitmann/opencode-dev-framework/commit/79a318f5bd17ab8c801209e8b53bad7bab933e83))
+- plan 33 Slice 3 — tick 47.4, fresh review artifact ([`896467c`](https://github.com/jwitmann/opencode-dev-framework/commit/896467c897da283ef5b5a78c888e520afb2dfe09))
+- plan 33 Slice 4 — tick 47.5 ([`4a3b995`](https://github.com/jwitmann/opencode-dev-framework/commit/4a3b995a5b798f432bb0ec62bb32e917066f57db))
+- mark Slice 5 (47.6) complete ([`b0dca0b`](https://github.com/jwitmann/opencode-dev-framework/commit/b0dca0b77209f669c1ddb2f9baffe8a387fdca87))
+- mark Slice 6 (47.7) complete ([`c964ed7`](https://github.com/jwitmann/opencode-dev-framework/commit/c964ed7e44bd5b08d38312122f57970f94ee30c4))
+- plan 33 final measurements, dispositions, mark Slice 7 (47.8) complete ([`878b714`](https://github.com/jwitmann/opencode-dev-framework/commit/878b7141d415aacea55531162aec38216427f3c5))
+- frame declined WP-15 rows as declined scope, not debt ([`9330fba`](https://github.com/jwitmann/opencode-dev-framework/commit/9330fba0af59f3e60318dbe2907dcf6b48b377a5))
+- plan 33 flip review-coverage and ancestry-sharing rows to LANDED ([`7d0991c`](https://github.com/jwitmann/opencode-dev-framework/commit/7d0991c5008ccbfd4c3edf001dca7f2db8ba0991))
+- plan 33 mark null-constitution caching VERIFIED CLEAN ([`c1dbe04`](https://github.com/jwitmann/opencode-dev-framework/commit/c1dbe04eed564564e8be745ab9ca4516f8cd688c))
+- record global+project double-registration fix ([`93c69a1`](https://github.com/jwitmann/opencode-dev-framework/commit/93c69a142ecc9c4623bd45b22e5c9520436ee925))
+- per-project plugin registration, global entry removed ([`ca90a69`](https://github.com/jwitmann/opencode-dev-framework/commit/ca90a6915f5545cfd296ba2331ea7bbb2dee3cb8))
+- close opencode.md, plan-33 status, and DSH-dispose notes gaps ([`7fef24c`](https://github.com/jwitmann/opencode-dev-framework/commit/7fef24c5e11fc3cbb58f060ac6d9673172f107e0))
+- close plan 33 documentation gaps ([`02a6ff9`](https://github.com/jwitmann/opencode-dev-framework/commit/02a6ff938f6fe6a795f3e54bce0bac60a37cc8f8))
+
+### Other
+
+- plan 33 Slice 2 review hardening — abort idiom, state naming, mock specifiers, warn placement ([`2126bc8`](https://github.com/jwitmann/opencode-dev-framework/commit/2126bc881507444732506a8bed01103c652afb8b))
+- plan 33 Slice 3 review hardening — id-less drift guard, cache-routed installs, snapshot seam docs ([`54474f5`](https://github.com/jwitmann/opencode-dev-framework/commit/54474f5d86aef2d7f98ea1e86c69dfe0dad77e5b))
+- plan 33 Slice 4 biome autofix fallout (import order, param, wrap) ([`6c47d1c`](https://github.com/jwitmann/opencode-dev-framework/commit/6c47d1c2a79be070f1543e9ae4e2464e68145109))
+- plan 33 Slice 4 review hardening — adapter comment pointers, Plan-tag describes, file-scope fpGate reset, behavioral default-bound test, Pi serial pin ([`d115de1`](https://github.com/jwitmann/opencode-dev-framework/commit/d115de17451eb2e838d03e1983e352f3cc4af273))
+- apply check:fix import order and formatting (slice 5) ([`f465972`](https://github.com/jwitmann/opencode-dev-framework/commit/f465972cf17516f3df6edac0b591e11bcdd28c70))
+- apply check:fix import order and formatting (slice 6) ([`2de410f`](https://github.com/jwitmann/opencode-dev-framework/commit/2de410fbe217d66eec97f8240ec5a2f57985cbf7))
+- collapse registry test import per biome format ([`2df08a8`](https://github.com/jwitmann/opencode-dev-framework/commit/2df08a8e7112d545561f300c89f369ac2d47d482))
+- plan 33 review hardening — InFlight casing, guard shape ([`204fc4d`](https://github.com/jwitmann/opencode-dev-framework/commit/204fc4dc36bf5f8a70d5bd9e25414845fff6216a))
+- emit TUI declarations for package exports ([`a91c60f`](https://github.com/jwitmann/opencode-dev-framework/commit/a91c60f6d39e234311c80abf65ff02566a8de30d))
+
 ## [v1.15.0] - 2026-12-01
 
 ### Features
