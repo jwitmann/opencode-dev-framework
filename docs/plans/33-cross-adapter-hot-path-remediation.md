@@ -1,6 +1,9 @@
 # Plan 33 — Cross-adapter hot-path correctness and performance remediation
 
-**Status: audit consolidated 2026-12-02; implementation not started.**
+**Status: implementation landed 2026-12-02 — slices 1–7 per checklist §47,
+plus DSH dispose hardening and the review-coverage / ancestry-sharing /
+null-constitution disposition updates. Measurements and conditional
+dispositions recorded below.**
 
 **Audited revision:** `c0f178245029ac3f2b0caec56a67df02d7bd3404`.
 

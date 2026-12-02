@@ -2255,6 +2255,25 @@ Conditional/measure-first dispositions (go/no-go):
 - WP-05 direct-command docs: verified — `docs/user/configuration.md`
   carries the portability limits (entrypoint/POSIX/layout/verify-your-path).
 
+## DSH dispose teardown — generation-guarded listeners, post-gate re-check (2026-12-02)
+
+Post-slice-7 hardening, committed as `9671f1d` (local only): `apply()` now
+returns a dispose closure, the synchronous mirror of the OpenCode setup
+teardown. `ctx.on` returns void, so DSH listeners cannot be unregistered —
+every listener (`tools/pre-execute`, `tools/post-execute`,
+`agent/pre-step`, `agent/turn-stopping`) instead no-ops when it is no
+longer the live generation (`getActiveState() !== state` → pass-through,
+void return on the terminal hook), and dispose clears the singleton only
+when it is still ours (reload race). Short-lived calls admitted before
+teardown complete under their admitted generation; a turn-stopping gate
+that settles after teardown drops its stamp, spawn, and steer at a
+post-gate generation re-check (the in-flight gate slot is already released
+by the `finally`, so the live generation runs its own suite for the
+event). A re-apply with a broken config keeps the previous live
+generation — the early return touches nothing, and the load-failure path
+returns a no-op closure. Three fail-sensitive pins (dispose pins plus a
+mid-gate generation-replacement pin) fail without the change.
+
 ## References
 
 - OpenCode plugin docs: <https://opencode.ai/docs/plugins>

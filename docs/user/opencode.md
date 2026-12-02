@@ -182,7 +182,8 @@ the shared [troubleshooting guide](troubleshooting.md).
 ### Duplicate plugin ID
 
 Each project must register the plugin **exactly once**. Plugin arrays **merge**
-across config files (global `opencode.jsonc`, project `./opencode.jsonc`,
+across config files (global `~/.config/opencode/cli.json` `"plugins"` list,
+global `opencode.jsonc`, project `./opencode.jsonc`,
 `./.opencode/opencode.json[c]`), so a second entry in another file — even one
 pointing at a different path of the same repo such as `dist/` — loads the same
 plugin ID twice and the duplicate fails. A leftover `tui.json` entry for the
