@@ -40,6 +40,7 @@ import {
 } from "../../core/goal.js";
 import {
   artifactStateFirst,
+  type CompletionVerdict,
   childArtifactDenial,
   createPassCache,
   isReviewArtifact,
@@ -1021,6 +1022,7 @@ export function apply(ctx: DshContext): void {
     sessionIgnores: [],
     lastConfigCheck: 0,
     lastIdleHandled: new Map<string, number>(),
+    inFlightGate: new Set<string>(),
     // Probed once at mount so `df-status` reads degraded mounts as
     // degraded. Never throws: every seam degrades to false.
     seams: {
@@ -1643,7 +1645,18 @@ export function apply(ctx: DshContext): void {
       if (isProfileOff(state)) {
         return;
       }
-      const verdict = await runCompletion(state, sessionID);
+      // Single-flight: overlapping turn-stopping evaluations for one
+      // session must not run two suites (same OpenCode-shaped guard).
+      if (state.inFlightGate.has(sessionID)) {
+        return;
+      }
+      state.inFlightGate.add(sessionID);
+      let verdict: CompletionVerdict;
+      try {
+        verdict = await runCompletion(state, sessionID);
+      } finally {
+        state.inFlightGate.delete(sessionID);
+      }
       const message = await actOnVerdict(state, verdict);
       // Refresh the `df-runtime` snapshot: a block prevents termination and
       // continues the same turn ("idle" = gate failures continue the same

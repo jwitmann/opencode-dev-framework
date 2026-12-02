@@ -36,6 +36,7 @@ import { createChangedFileTracker } from "../../core/gate.js";
 import type { GoalDelegate } from "../../core/goal.js";
 import {
   artifactStateFirst,
+  type CompletionVerdict,
   childArtifactDenial,
   createPassCache,
   isReviewArtifact,
@@ -51,6 +52,7 @@ import {
   extractFilePath,
   extractRedirectTargets,
   FILE_TOOLS,
+  guardErrorDecision,
   SHELL_TOOLS,
   toPermissionGuard,
 } from "../../core/protect.js";
@@ -210,6 +212,7 @@ const plugin = Plugin.define({
       sessionIgnores: [],
       lastConfigCheck: 0,
       lastIdleHandled: new Map<string, number>(),
+      inFlightGate: new Set<string>(),
     };
     setActiveState(state);
     // Child-session detection for the review-duty guard (plan 23 phase 1):
@@ -397,38 +400,51 @@ const plugin = Plugin.define({
         // Short window on purpose: any legitimate re-fire needs a full
         // model round-trip first, which never lands inside a second.
         if (wasIdleHandledRecently(state, sessionID, 1_000)) return;
-        const verdict = await runCompletion(state, sessionID);
-        const message = await actOnVerdict(state, verdict);
-        if (message === null || verdict.decision !== "blocked") {
-          // Pass/stand-down: completed evaluation, nothing to admit.
+        // In-flight guard: a second lever firing while this session's gate
+        // is still running sees no completion stamp yet and would start a
+        // second full suite (2× commands, 2× block increments, 2× prompts).
+        // Checked-and-set synchronously — no await between check and add.
+        if (state.inFlightGate.has(sessionID)) return;
+        state.inFlightGate.add(sessionID);
+        try {
+          const verdict = await runCompletion(state, sessionID);
+          const message = await actOnVerdict(state, verdict);
+          if (message === null || verdict.decision !== "blocked") {
+            // Pass/stand-down: completed evaluation, nothing to admit.
+            stampIdleHandled(state, sessionID);
+            state.continuationLevel = "idle";
+            stampRuntimeStatus(state.directory, idleHookVia, "idle");
+            return;
+          }
+          // Blocked: admit a synthetic continuation (same execution).
+          // `background` is intentionally ignored — the gate evaluates the
+          // working tree, it never waits on running work.
+          if (typeof ctx.session.synthetic !== "function") {
+            await safeLog(state, "warn", "gate blocked but no session.synthetic API available", {
+              sessionID,
+            });
+            return;
+          }
+          // Stale-closure recheck: a teardown + newer setup() mid-evaluation
+          // owns this boundary now — do not admit with stale state/verdict.
+          if (getActiveState() !== state) return;
+          await ctx.session.synthetic({ sessionID, text: message });
           stampIdleHandled(state, sessionID);
           state.continuationLevel = "idle";
           stampRuntimeStatus(state.directory, idleHookVia, "idle");
-          return;
+          await safeLog(
+            state,
+            "info",
+            `completion gate continued session ${sessionID} via idle hook`,
+            {
+              sessionID,
+              blockCount: verdict.blockCount,
+              maxBlocks: verdict.maxBlocks,
+            },
+          );
+        } finally {
+          state.inFlightGate.delete(sessionID);
         }
-        // Blocked: admit a synthetic continuation (same execution).
-        // `background` is intentionally ignored — the gate evaluates the
-        // working tree, it never waits on running work.
-        if (typeof ctx.session.synthetic !== "function") {
-          await safeLog(state, "warn", "gate blocked but no session.synthetic API available", {
-            sessionID,
-          });
-          return;
-        }
-        await ctx.session.synthetic({ sessionID, text: message });
-        stampIdleHandled(state, sessionID);
-        state.continuationLevel = "idle";
-        stampRuntimeStatus(state.directory, idleHookVia, "idle");
-        await safeLog(
-          state,
-          "info",
-          `completion gate continued session ${sessionID} via idle hook`,
-          {
-            sessionID,
-            blockCount: verdict.blockCount,
-            maxBlocks: verdict.maxBlocks,
-          },
-        );
       } catch (error) {
         try {
           await safeLog(
@@ -485,104 +501,141 @@ const plugin = Plugin.define({
           if (getActiveState() !== state) return;
           await reloadConfigIfChanged(state);
           if (state.config.profile === "off") return;
-          const action = event.action;
-          const target = event.resources[0];
-          const baseExtra = {
-            action,
-            resources: [...event.resources],
-            sessionID: event.sessionID,
-          };
-          // Already denied by the host/engine: abstain so its verdict and
-          // message survive untouched (mirrors the backstop's hostDenies
-          // stand-down; the mapper must never overwrite a denial).
-          if (event.effect === "deny") {
-            await safeLog(
-              state,
-              "debug",
-              `permission.evaluate action=${action} already denied; leaving host/engine verdict untouched`,
-              { ...baseExtra, message: event.message },
-            );
-            return;
-          }
-          // Pre-flight (mirrors execute.before; the artifact itself stays
-          // writable). Deny/warn per profile, exactly like the backstop.
-          if (state.config.preflight.length > 0 && action === "edit") {
-            const artifact = await artifactStateFirst(state.directory, PREFLIGHT_RELS);
-            const reason = preflightBlockReason(state.config, "edit", target, artifact);
-            if (reason !== null) {
-              if (state.config.profile === "advisory") {
-                // Debug, not warn: execute.before runs first and already
-                // warned for this exact call (same double-noise rule as the
-                // guardrail warn path below).
-                await safeLog(state, "debug", reason, {
+          try {
+            // Host shape guard: a core build dispatching `evaluate` without
+            // `resources` (or with non-string entries) must abstain, never
+            // throw into the host pipeline.
+            const resources = Array.isArray(event.resources)
+              ? event.resources.filter((r): r is string => typeof r === "string")
+              : [];
+            if (resources.length === 0) return;
+            const action = event.action;
+            const target = resources[0];
+            const baseExtra = {
+              action,
+              resources: [...resources],
+              sessionID: event.sessionID,
+            };
+            // Already denied by the host/engine: abstain so its verdict and
+            // message survive untouched (mirrors the backstop's hostDenies
+            // stand-down; the mapper must never overwrite a denial).
+            if (event.effect === "deny") {
+              await safeLog(
+                state,
+                "debug",
+                `permission.evaluate action=${action} already denied; leaving host/engine verdict untouched`,
+                { ...baseExtra, message: event.message },
+              );
+              return;
+            }
+            // Pre-flight (mirrors execute.before; the artifact itself stays
+            // writable). Deny/warn per profile, exactly like the backstop.
+            if (state.config.preflight.length > 0 && action === "edit") {
+              const artifact = await artifactStateFirst(state.directory, PREFLIGHT_RELS);
+              const reason = preflightBlockReason(
+                state.config,
+                "edit",
+                target,
+                artifact,
+                state.directory,
+              );
+              if (reason !== null) {
+                if (state.config.profile === "advisory") {
+                  // Debug, not warn: execute.before runs first and already
+                  // warned for this exact call (same double-noise rule as the
+                  // guardrail warn path below).
+                  await safeLog(state, "debug", reason, {
+                    ...baseExtra,
+                    artifact: PREFLIGHT_ARTIFACT_REL,
+                  });
+                  return;
+                }
+                event.effect = "deny";
+                event.message = reason;
+                await safeLog(state, "error", reason, {
                   ...baseExtra,
                   artifact: PREFLIGHT_ARTIFACT_REL,
                 });
                 return;
               }
-              event.effect = "deny";
-              event.message = reason;
-              await safeLog(state, "error", reason, {
-                ...baseExtra,
-                artifact: PREFLIGHT_ARTIFACT_REL,
-              });
-              return;
             }
-          }
-          // Child sessions never write the parent's review artifact (plan 23
-          // phase 1, defense-in-depth behind execute.before). Checked before
-          // guardrails so the specific duty message wins and a future
-          // pipeline reorder cannot strand this check behind a guardrail
-          // early-return. Consulted only for artifact targets.
-          {
-            let resourceHitsArtifact = false;
-            if (action === "edit") {
-              resourceHitsArtifact = event.resources.some(
-                (r) => r !== undefined && isReviewArtifact(r, state.directory),
-              );
-            } else if (action === "shell" && event.resources[0] !== undefined) {
-              resourceHitsArtifact = extractRedirectTargets(event.resources[0]).some((t) =>
-                isReviewArtifact(t, state.directory),
-              );
-            }
-            if (resourceHitsArtifact) {
-              const childID = typeof event.sessionID === "string" ? event.sessionID : "";
-              const child = await resolveChildSession(childID, sessionGetter);
-              if (child.isChild) {
-                const reason = childArtifactDenial();
-                if (state.config.profile === "advisory") {
-                  await safeLog(state, "debug", reason, { ...baseExtra, depth: child.depth });
-                } else {
-                  event.effect = "deny";
-                  event.message = reason;
-                  await safeLog(state, "error", reason, { ...baseExtra, depth: child.depth });
+            // Child sessions never write the parent's review artifact (plan 23
+            // phase 1, defense-in-depth behind execute.before). Checked before
+            // guardrails so the specific duty message wins and a future
+            // pipeline reorder cannot strand this check behind a guardrail
+            // early-return. Consulted only for artifact targets.
+            {
+              let resourceHitsArtifact = false;
+              if (action === "edit") {
+                resourceHitsArtifact = resources.some(
+                  (r) => r !== undefined && isReviewArtifact(r, state.directory),
+                );
+              } else if (action === "shell" && resources[0] !== undefined) {
+                resourceHitsArtifact = extractRedirectTargets(resources[0]).some((t) =>
+                  isReviewArtifact(t, state.directory),
+                );
+              }
+              if (resourceHitsArtifact) {
+                const childID = typeof event.sessionID === "string" ? event.sessionID : "";
+                const child = await resolveChildSession(childID, sessionGetter);
+                if (child.isChild) {
+                  const reason = childArtifactDenial();
+                  if (state.config.profile === "advisory") {
+                    await safeLog(state, "debug", reason, { ...baseExtra, depth: child.depth });
+                  } else {
+                    event.effect = "deny";
+                    event.message = reason;
+                    await safeLog(state, "error", reason, { ...baseExtra, depth: child.depth });
+                  }
+                  return;
                 }
-                return;
               }
             }
+            const verdict = toPermissionGuard(state.config, action, resources, state.directory);
+            if (verdict === null) {
+              await safeLog(
+                state,
+                "debug",
+                `permission.evaluate action=${action} effect=${event.effect} (no guardrail verdict; engine default wins)`,
+                { ...baseExtra, effect: event.effect },
+              );
+              return;
+            }
+            const message = verdict.reason ?? "blocked by guardrails";
+            const extra = { ...baseExtra, pattern: verdict.matchedPattern };
+            if (verdict.decision === "warn") {
+              // Advisory: stay silent at warn level — `execute.before` runs
+              // first in the pipeline and already warned for this exact call.
+              // A debug trace keeps the layer observable without double noise.
+              await safeLog(state, "debug", message, extra);
+              return; // leave the engine verdict untouched
+            }
+            event.effect = "deny";
+            event.message = message;
+            await safeLog(state, "error", message, extra);
+          } catch (error) {
+            // Evaluation failure (not a verdict): profile-dependent, like
+            // DSH/Pi via `guardErrorDecision` — advisory reports and allows,
+            // standard/strict fail closed.
+            const guardMessage = `permission.evaluate guard error: ${error instanceof Error ? error.message : String(error)}`;
+            if (guardErrorDecision(state.config.profile) === "deny") {
+              try {
+                event.effect = "deny";
+                event.message = guardMessage;
+              } catch {
+                // host event may be frozen — the safeLog below still records
+              }
+              await safeLog(state, "error", guardMessage, {
+                action: event.action,
+                sessionID: event.sessionID,
+              });
+            } else {
+              await safeLog(state, "warn", guardMessage, {
+                action: event.action,
+                sessionID: event.sessionID,
+              });
+            }
           }
-          const verdict = toPermissionGuard(state.config, action, event.resources, state.directory);
-          if (verdict === null) {
-            await safeLog(
-              state,
-              "debug",
-              `permission.evaluate action=${action} effect=${event.effect} (no guardrail verdict; engine default wins)`,
-              { ...baseExtra, effect: event.effect },
-            );
-            return;
-          }
-          const message = verdict.reason ?? "blocked by guardrails";
-          const extra = { ...baseExtra, pattern: verdict.matchedPattern };
-          if (verdict.decision === "warn") {
-            // Advisory: stay silent at warn level — `execute.before` runs
-            // first in the pipeline and already warned for this exact call.
-            // A debug trace keeps the layer observable without double noise.
-            await safeLog(state, "debug", message, extra);
-            return; // leave the engine verdict untouched
-          }
-          event.effect = "deny";
-          event.message = message;
-          await safeLog(state, "error", message, extra);
         }),
       );
     } catch {
@@ -615,74 +668,96 @@ const plugin = Plugin.define({
         }
         await reloadConfigIfChanged(state);
         if (state.config.profile === "off") return;
-        // V2 event shapes: { tool, sessionID, agent, messageID, id, input: unknown }
-        const toolName = event.tool;
-        const input = event.input;
-        const sessionID = event.sessionID;
+        try {
+          // V2 event shapes: { tool, sessionID, agent, messageID, id, input: unknown }
+          const toolName = event.tool;
+          const input = event.input;
+          const sessionID = event.sessionID;
 
-        // Child sessions never write the parent's review artifact (plan 23
-        // phase 1). Checked only for artifact targets so ordinary calls pay
-        // zero lookup cost. Covers edit tools by target path and shell tools
-        // by redirect/`tee` target: a bare mention of the path in a command
-        // (grep, cat without redirect) is not a write and stays allowed.
-        const editTarget = extractFilePath(input);
-        const writesArtifact =
-          (editTarget !== undefined &&
-            FILE_TOOLS.has(toolName) &&
-            isReviewArtifact(editTarget, state.directory)) ||
-          (SHELL_TOOLS.has(toolName) &&
-            extractRedirectTargets(extractCommand(input) ?? "").some((t) =>
-              isReviewArtifact(t, state.directory),
-            ));
-        if (writesArtifact) {
-          const childID = typeof sessionID === "string" ? sessionID : "";
-          const child = await resolveChildSession(childID, sessionGetter);
-          if (child.isChild) {
-            const reason = childArtifactDenial();
-            const extra = { tool: toolName, sessionID, depth: child.depth };
-            if (state.config.profile === "advisory") {
-              await safeLog(state, "warn", reason, extra);
-            } else {
-              await safeLog(state, "error", reason, extra);
-              throw new Error(`[opencode-dev-framework] ${reason}`);
+          // Child sessions never write the parent's review artifact (plan 23
+          // phase 1). Checked only for artifact targets so ordinary calls pay
+          // zero lookup cost. Covers edit tools by target path and shell tools
+          // by redirect/`tee` target: a bare mention of the path in a command
+          // (grep, cat without redirect) is not a write and stays allowed.
+          const editTarget = extractFilePath(input);
+          const writesArtifact =
+            (editTarget !== undefined &&
+              FILE_TOOLS.has(toolName) &&
+              isReviewArtifact(editTarget, state.directory)) ||
+            (SHELL_TOOLS.has(toolName) &&
+              extractRedirectTargets(extractCommand(input) ?? "").some((t) =>
+                isReviewArtifact(t, state.directory),
+              ));
+          if (writesArtifact) {
+            const childID = typeof sessionID === "string" ? sessionID : "";
+            const child = await resolveChildSession(childID, sessionGetter);
+            if (child.isChild) {
+              const reason = childArtifactDenial();
+              const extra = { tool: toolName, sessionID, depth: child.depth };
+              if (state.config.profile === "advisory") {
+                await safeLog(state, "warn", reason, extra);
+              } else {
+                await safeLog(state, "error", reason, extra);
+                throw new Error(`[opencode-dev-framework] ${reason}`);
+              }
             }
           }
-        }
 
-        // Pre-flight harness: when `preflight:` tasks are configured, file
-        // edits are denied (standard/strict) until the pre-flight artifact
-        // exists. This is a true hard gate — it runs before the edit lands.
-        if (state.config.preflight.length > 0) {
-          const artifact = await artifactStateFirst(state.directory, PREFLIGHT_RELS);
-          const reason = preflightBlockReason(
-            state.config,
-            toolName,
-            extractFilePath(input),
-            artifact,
-            state.directory,
-          );
-          if (reason !== null) {
-            const extra = { tool: toolName, sessionID, artifact: PREFLIGHT_ARTIFACT_REL };
-            if (state.config.profile === "advisory") {
-              await safeLog(state, "warn", reason, extra);
-            } else {
-              await safeLog(state, "error", reason, extra);
-              throw new Error(`[opencode-dev-framework] ${reason}`);
+          // Pre-flight harness: when `preflight:` tasks are configured, file
+          // edits are denied (standard/strict) until the pre-flight artifact
+          // exists. This is a true hard gate — it runs before the edit lands.
+          if (state.config.preflight.length > 0) {
+            const artifact = await artifactStateFirst(state.directory, PREFLIGHT_RELS);
+            const reason = preflightBlockReason(
+              state.config,
+              toolName,
+              extractFilePath(input),
+              artifact,
+              state.directory,
+            );
+            if (reason !== null) {
+              const extra = { tool: toolName, sessionID, artifact: PREFLIGHT_ARTIFACT_REL };
+              if (state.config.profile === "advisory") {
+                await safeLog(state, "warn", reason, extra);
+              } else {
+                await safeLog(state, "error", reason, extra);
+                throw new Error(`[opencode-dev-framework] ${reason}`);
+              }
             }
           }
-        }
 
-        // hostPermissions: not available in V2 permission model; pass undefined (conservative — still guard)
-        const result = checkToolCall(state.config, toolName, input, state.directory, undefined);
-        if (result.decision === "allow") return;
-        const message = result.reason ?? "blocked by guardrails";
-        const extra = { tool: toolName, sessionID, pattern: result.matchedPattern };
-        if (result.decision === "warn") {
-          await safeLog(state, "warn", message, extra);
-          return;
+          // hostPermissions: not available in V2 permission model; pass undefined (conservative — still guard)
+          const result = checkToolCall(state.config, toolName, input, state.directory, undefined);
+          if (result.decision === "allow") return;
+          const message = result.reason ?? "blocked by guardrails";
+          const extra = { tool: toolName, sessionID, pattern: result.matchedPattern };
+          if (result.decision === "warn") {
+            await safeLog(state, "warn", message, extra);
+            return;
+          }
+          await safeLog(state, "error", message, extra);
+          throw new Error(`[opencode-dev-framework] ${message}`);
+        } catch (error) {
+          // Evaluation failure (not a verdict): profile-dependent, like
+          // DSH/Pi via `guardErrorDecision` — advisory reports and allows,
+          // standard/strict fail closed. Thrown guard verdicts above pass
+          // through untouched (they already carry the denial).
+          if (error instanceof Error && error.message.startsWith("[opencode-dev-framework] ")) {
+            throw error;
+          }
+          const guardMessage = `execute.before guard error: ${error instanceof Error ? error.message : String(error)}`;
+          if (guardErrorDecision(state.config.profile) === "deny") {
+            await safeLog(state, "error", guardMessage, {
+              tool: event.tool,
+              sessionID: event.sessionID,
+            });
+            throw new Error(`[opencode-dev-framework] ${guardMessage}`);
+          }
+          await safeLog(state, "warn", guardMessage, {
+            tool: event.tool,
+            sessionID: event.sessionID,
+          });
         }
-        await safeLog(state, "error", message, extra);
-        throw new Error(`[opencode-dev-framework] ${message}`);
       }),
     );
 
@@ -1312,47 +1387,60 @@ const plugin = Plugin.define({
             // the hook stamps, so a hook that never fires can never be
             // starved by the net.)
             if (wasIdleHandledRecently(state, sessionID)) continue;
-
-            const verdict = await runCompletion(state, sessionID);
-            if (state.continuationLevel === undefined) {
-              state.continuationLevel = "fallback";
-              stampRuntimeStatus(state.directory, idleHookVia, "fallback");
-            }
-            const message = await actOnVerdict(state, verdict);
-            if (message === null) continue;
-            const blockInfo =
-              verdict.decision === "blocked"
-                ? ` (block ${verdict.blockCount}/${verdict.maxBlocks})`
-                : "";
-            // blocked -> admit a continuation (net for the boundaries the
-            // hook skipped: interruption, failure, steer-parked drains).
+            // In-flight guard (mirrors the hook lever): a hook evaluation
+            // still running for this session means this boundary is already
+            // being evaluated — do not start a second suite. Held through
+            // the admit below: a hook firing mid-admit must see this
+            // boundary as in-flight, not start a second suite.
+            if (state.inFlightGate.has(sessionID)) continue;
+            state.inFlightGate.add(sessionID);
             try {
-              // Prefer synthetic (quiet wake, no user turn); fallback to prompt if synthetic not available
-              if (typeof ctx.session.synthetic === "function") {
-                await ctx.session.synthetic({ sessionID, text: message });
-              } else if (typeof ctx.session.prompt === "function") {
-                await ctx.session.prompt({ sessionID, text: message });
-              } else {
+              const verdict: CompletionVerdict = await runCompletion(state, sessionID);
+              if (state.continuationLevel === undefined) {
+                state.continuationLevel = "fallback";
+                stampRuntimeStatus(state.directory, idleHookVia, "fallback");
+              }
+              const message = await actOnVerdict(state, verdict);
+              if (message === null) continue;
+              const blockInfo =
+                verdict.decision === "blocked"
+                  ? ` (block ${verdict.blockCount}/${verdict.maxBlocks})`
+                  : "";
+              // blocked -> admit a continuation (net for the boundaries the
+              // hook skipped: interruption, failure, steer-parked drains).
+              try {
+                // Stale-loop recheck: a teardown + newer setup() mid-gate owns
+                // this boundary now — do not admit with stale state/verdict.
+                if (getActiveState() !== state) return;
+                // Prefer synthetic (quiet wake, no user turn); fallback to prompt if synthetic not available
+                if (typeof ctx.session.synthetic === "function") {
+                  await ctx.session.synthetic({ sessionID, text: message });
+                } else if (typeof ctx.session.prompt === "function") {
+                  await ctx.session.prompt({ sessionID, text: message });
+                } else {
+                  await safeLog(
+                    state,
+                    "error",
+                    `gate blocked but no session prompt API available: ${message}`,
+                  );
+                }
+                await safeLog(
+                  state,
+                  "info",
+                  `completion gate re-prompted session ${sessionID}${blockInfo}`,
+                );
+              } catch (err) {
                 await safeLog(
                   state,
                   "error",
-                  `gate blocked but no session prompt API available: ${message}`,
+                  `failed to re-prompt session ${sessionID} after gate block: ${String(err)}`,
+                  {
+                    sessionID,
+                  },
                 );
               }
-              await safeLog(
-                state,
-                "info",
-                `completion gate re-prompted session ${sessionID}${blockInfo}`,
-              );
-            } catch (err) {
-              await safeLog(
-                state,
-                "error",
-                `failed to re-prompt session ${sessionID} after gate block: ${String(err)}`,
-                {
-                  sessionID,
-                },
-              );
+            } finally {
+              state.inFlightGate.delete(sessionID);
             }
           }
         }

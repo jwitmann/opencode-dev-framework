@@ -36,6 +36,7 @@ import {
   REVIEW_RELS,
   RUNTIME_STATUS_RELS,
 } from "./paths.js";
+import { FILE_TOOLS } from "./protect.js";
 import {
   assessReviewContent,
   findUncoveredFiles,
@@ -385,7 +386,6 @@ export function preflightBlockReason(
   if (config.preflight.length === 0) return null;
   if (config.profile === "off") return null;
   if (artifact === "present") return null;
-  const FILE_TOOLS = new Set(["edit", "write", "patch"]);
   if (!FILE_TOOLS.has(toolName)) return null;
   // The artifact is always writable so the agent can comply — by
   // project-relative or absolute spelling (mirrors `isReviewArtifact`:
@@ -1217,7 +1217,11 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
     });
 
   if (!gateFailed && !reviewMissing && !preflightOpen && !weakened) {
-    tracker.clearChangedFiles();
+    // Per-session verdict on a shared per-directory tracker: remove only
+    // the evaluated snapshot so other sessions' not-yet-evaluated files
+    // survive the pass. Git-tracked files re-merge on the next inspection
+    // anyway; this matters for gitignored tracker-only files.
+    tracker.removeFiles(changedFiles, directory);
     await blockCounts.clear(sessionID);
     await stuckSnapshots.clear(sessionID);
     // Skipped evaluations stay silent: they ran no commands and consulted
@@ -1284,7 +1288,7 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
     previous.files.every((f, i) => f === files[i]);
   const repeats = noProgress ? previous.repeats + 1 : 0;
   if (repeats >= NO_PROGRESS_REPEATS) {
-    tracker.clearChangedFiles();
+    tracker.removeFiles(changedFiles, directory);
     await blockCounts.clear(sessionID);
     await stuckSnapshots.clear(sessionID);
     const stuckSummary =
@@ -1301,7 +1305,7 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
   const blockCount = await blockCounts.increment(sessionID);
 
   if (blockCount > maxBlocks) {
-    tracker.clearChangedFiles();
+    tracker.removeFiles(changedFiles, directory);
     await blockCounts.clear(sessionID);
     await stuckSnapshots.clear(sessionID);
     const standdownSummary =

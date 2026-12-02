@@ -114,6 +114,33 @@ describe("checkToolCall: shell tools", () => {
       "allow",
     );
   });
+
+  it("denies a shell redirect into a protected path (same seam as DSH/Pi)", () => {
+    const config = resolve({ profile: "standard", protect: PROTECT });
+    const result = checkToolCall(config, "bash", { command: "echo x > .env" }, "/project");
+    expect(result.decision).toBe("deny");
+    expect(result.matchedPattern).toBe(".env*");
+  });
+
+  it("denies a tee into a protected path", () => {
+    const config = resolve({ profile: "standard", protect: PROTECT });
+    const result = checkToolCall(config, "bash", { command: "echo x | tee go.sum" }, "/project");
+    expect(result.decision).toBe("deny");
+    expect(result.matchedPattern).toBe("go.sum");
+  });
+
+  it("allows a shell redirect into an unprotected path", () => {
+    const config = resolve({ profile: "standard", protect: PROTECT });
+    expect(
+      checkToolCall(config, "bash", { command: "echo x > /tmp/scratch.txt" }, "/project").decision,
+    ).toBe("allow");
+  });
+
+  it("warns on a protected redirect in advisory profile", () => {
+    const config = resolve({ profile: "advisory", protect: PROTECT });
+    const result = checkToolCall(config, "bash", { command: "echo x > .env" }, "/project");
+    expect(result.decision).toBe("warn");
+  });
 });
 
 describe("checkToolCall: disabled protection", () => {

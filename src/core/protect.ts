@@ -382,7 +382,21 @@ export function checkToolCall(
     if (command === undefined) {
       return { decision: "allow" };
     }
-    return decideShellGuard(config, command, hostPermissions, tool);
+    const shellVerdict = decideShellGuard(config, command, hostPermissions, tool);
+    if (shellVerdict.decision !== "allow") {
+      return shellVerdict;
+    }
+    // Shell writes bypass file-tool hooks by design (redirects, tee, cp/mv
+    // overwrite the target without tripping an edit tool). DSH/Pi already
+    // tier redirect targets through the file guard; the OpenCode backstop
+    // reaches the same seam here so one logic covers all three wirings.
+    for (const target of extractRedirectTargets(command)) {
+      const fileVerdict = decideFileGuard(config, target, directory, hostPermissions, tool);
+      if (fileVerdict.decision !== "allow") {
+        return fileVerdict;
+      }
+    }
+    return { decision: "allow" };
   }
 
   return { decision: "allow" };
@@ -432,8 +446,9 @@ export function toPermissionGuard(
  * off report and allow; standard/strict fail closed (unknown =
  * untrusted). Pure for testability. (`off` never reaches evaluation —
  * the kill switch returns first — but mapping it to allow keeps the
- * helper safe under any future call ordering.) Shared by the DSH and Pi
- * adapters (previously a per-adapter twin in each).
+ * helper safe under any future call ordering.) Shared by all three
+ * adapters — OpenCode (permission.evaluate + execute.before), DSH, and Pi
+ * (previously a per-adapter twin in DSH/Pi).
  */
 export function guardErrorDecision(profile: Profile): "allow" | "deny" {
   return profile === "advisory" || profile === "off" ? "allow" : "deny";

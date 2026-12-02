@@ -36,6 +36,13 @@ export interface ChangedFileTracker {
   /** Monotonic mutation generation; increments on every accepted add and clear. */
   getGeneration: () => number;
   clearChangedFiles: () => void;
+  /**
+   * Remove exactly the evaluated snapshot (per-session verdicts on a
+   * shared per-directory tracker). Other sessions' not-yet-evaluated
+   * files survive; `clearChangedFiles` stays for whole-tree resets.
+   * Bumps the generation when anything was removed.
+   */
+  removeFiles: (files: string[], directory?: string) => void;
 }
 
 /** True when a normalized candidate escapes the project directory. */
@@ -81,6 +88,17 @@ export function createChangedFileTracker(): ChangedFileTracker {
     },
     getGeneration() {
       return generation;
+    },
+    removeFiles(filesToRemove, directory) {
+      let removed = false;
+      for (const file of filesToRemove) {
+        if (files.delete(normalizeTrackedPath(file, directory))) {
+          removed = true;
+        }
+      }
+      if (removed) {
+        generation += 1;
+      }
     },
     clearChangedFiles() {
       files.clear();

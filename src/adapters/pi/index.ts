@@ -56,6 +56,7 @@ import {
 } from "../../core/goal.js";
 import {
   artifactStateFirst,
+  type CompletionVerdict,
   childArtifactDenial,
   createPassCache,
   isReviewArtifact,
@@ -843,6 +844,7 @@ export default function (pi: PiApi): void {
       sessionIgnores: [],
       lastConfigCheck: 0,
       lastIdleHandled: new Map<string, number>(),
+      inFlightGate: new Set<string>(),
     };
   }
 
@@ -982,6 +984,7 @@ export default function (pi: PiApi): void {
         configReloadGeneration: 1,
         lastConfigCheck: startedAt,
         lastIdleHandled: new Map<string, number>(),
+        inFlightGate: new Set<string>(),
       };
       directory = dir;
       sessions.clear();
@@ -1492,7 +1495,18 @@ export default function (pi: PiApi): void {
       if (current === null || current !== scope.state) {
         return undefined;
       }
-      const verdict = await runCompletion(current, sessionId);
+      // Single-flight: overlapping settlement evaluations for one session
+      // must not run two suites (same OpenCode-shaped guard).
+      if (current.inFlightGate.has(sessionId)) {
+        return undefined;
+      }
+      current.inFlightGate.add(sessionId);
+      let verdict: CompletionVerdict;
+      try {
+        verdict = await runCompletion(current, sessionId);
+      } finally {
+        current.inFlightGate.delete(sessionId);
+      }
       // Shutdown/restart/project replacement and abort all invalidate the
       // generation that started this evaluation. Never look up-and-create
       // a replacement scope after an await.

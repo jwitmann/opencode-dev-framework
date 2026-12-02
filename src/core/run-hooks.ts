@@ -118,6 +118,14 @@ export interface HookState {
    * twice. Memory-only; worst case on reload is one extra suite run.
    */
   lastIdleHandled: Map<string, number>;
+  /**
+   * In-flight gate evaluations by sessionID. Checked-and-set synchronously
+   * before `runCompletion` at every gate entry point (both OpenCode levers,
+   * DSH turn-stopping, Pi settlement) so overlapping fires for one
+   * session never run two full suites for one logical boundary. Cleared
+   * in a `finally`; the completion stamp above stays the sequential dedup.
+   */
+  inFlightGate: Set<string>;
 }
 
 /**

@@ -66,6 +66,19 @@ describe("changed-file tracker", () => {
     expect(tracker.getChangedFiles()).toEqual([]);
   });
 
+  it("removeFiles drops only the evaluated snapshot (cross-session survival)", () => {
+    const tracker = createChangedFileTracker();
+    tracker.add("src/a.ts");
+    tracker.add("src/b.ts");
+    tracker.removeFiles(["src/a.ts"]);
+    expect(tracker.getChangedFiles()).toEqual(["src/b.ts"]);
+    // Removing an unevaluated file is a no-op (generation stable).
+    const generation = tracker.getGeneration();
+    tracker.removeFiles(["src/c.ts"]);
+    expect(tracker.getChangedFiles()).toEqual(["src/b.ts"]);
+    expect(tracker.getGeneration()).toBe(generation);
+  });
+
   it("tracks mutation generation on duplicate edits and clears", () => {
     const tracker = createChangedFileTracker();
     expect(tracker.getGeneration()).toBe(0);
