@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,6 +28,7 @@ import {
   decideShellGuard,
   guardErrorDecision,
 } from "../src/core/protect";
+import { getActiveState } from "../src/core/run-hooks.js";
 
 function writeConfig(directory: string, body: string): void {
   writeFileSync(join(directory, ".opencode-dev-framework.yml"), body);
@@ -87,6 +96,7 @@ interface Captured {
 function stubContext(
   spawn?: { exitCode?: number; stdout?: string; stderr?: string },
   commandNames: string[] | undefined = ["goal"],
+  gateSpawn?: (argv: string[]) => Promise<void> | void,
 ): {
   ctx: DshContext;
   captured: Captured;
@@ -107,8 +117,15 @@ function stubContext(
     subprocess: {
       spawn: (spec: { argv: string[] }) => {
         spawned.push(spec.argv);
+        // Optional rendezvous: lets a test pause one command (e.g. the
+        // first lint) until a sibling post-execute has arrived, forcing
+        // the interleaving the final-content drain exists for.
+        const gate = gateSpawn?.(spec.argv);
         return {
-          done: Promise.resolve({ exitCode: spawn?.exitCode ?? 0, signal: null }),
+          done: (async () => {
+            await gate;
+            return { exitCode: spawn?.exitCode ?? 0, signal: null };
+          })(),
           collected: {
             stdout: { readFrom: () => ({ text: spawn?.stdout ?? "" }) },
             stderr: { readFrom: () => ({ text: spawn?.stderr ?? "" }) },
@@ -721,6 +738,189 @@ describe("DSH adapter (plan 25 slice 4)", () => {
         .additionalContexts?.[0].content[0].text,
     ).toContain("lint failed for bad.ts");
     expect(captured.warns.length).toBe(0);
+  });
+
+  it("drains a trailing lint when a second same-file edit lands mid-lint", async () => {
+    writeConfig(
+      directory,
+      'profile: standard\ncommands:\n  lint:\n    ".ts": "lint-stub {file}"\n  format:\n    ".ts": "format-stub {file}"\non_edit:\n  format: true\n  lint: true\n',
+    );
+    writeFileSync(join(directory, "a.ts"), "v1\n");
+    // Rendezvous: the first lint waits until the sibling post-execute has
+    // arrived, forcing the interleaving the final-content drain exists
+    // for. Every lint spawn records the live file bytes it observes.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let lintCalls = 0;
+    const observed: string[] = [];
+    const { ctx, captured, spawned } = stubContext(undefined, undefined, async (argv) => {
+      if (argv[0] === "lint-stub") {
+        observed.push(readFileSync(join(directory, "a.ts"), "utf8"));
+        if (lintCalls++ === 0) {
+          await gate;
+        }
+      }
+    });
+    apply(ctx);
+    const postNext = async () => ({ kind: "accept" as const });
+    const exec = { name: "write", arguments: { file_path: "a.ts" } };
+    const firstP = captured.post?.(exec, { isError: false }, postNext);
+    for (let i = 0; i < 500 && !spawned.some((argv) => argv[0] === "lint-stub"); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    writeFileSync(join(directory, "a.ts"), "v2\n");
+    // Parked, not awaited: awaiting the coalesced handler before release
+    // would deadlock by construction (quiescence needs the release).
+    const secondP = captured.post?.(exec, { isError: false }, postNext);
+    release();
+    const [first, second] = await Promise.all([firstP, secondP]);
+    // Initial cycle plus one trailing cycle: the final bytes are linted,
+    // and both same-turn surfaces report the final outcome.
+    expect(spawned.filter((argv) => argv[0] === "lint-stub")).toHaveLength(2);
+    expect(observed).toEqual(["v1\n", "v2\n"]);
+    for (const decision of [first, second]) {
+      expect(decision?.kind).toBe("accept");
+      const contexts = (
+        decision as { additionalContexts?: Array<{ content: Array<{ text: string }> }> }
+      ).additionalContexts;
+      expect(contexts?.[0].content[0].text).toContain("lint passed for a.ts");
+    }
+  });
+
+  it("coalesces a third edit during the trailing lint instead of cutting off", async () => {
+    writeConfig(
+      directory,
+      'profile: standard\ncommands:\n  lint:\n    ".ts": "lint-stub {file}"\n  format:\n    ".ts": "format-stub {file}"\non_edit:\n  format: true\n  lint: true\n',
+    );
+    writeFileSync(join(directory, "a.ts"), "v1\n");
+    const gates: Array<() => void> = [];
+    let lintCalls = 0;
+    const observed: string[] = [];
+    const { ctx, captured, spawned } = stubContext(undefined, undefined, async (argv) => {
+      if (argv[0] === "lint-stub") {
+        observed.push(readFileSync(join(directory, "a.ts"), "utf8"));
+        const call = lintCalls++;
+        if (call < 2) {
+          await new Promise<void>((resolve) => {
+            gates.push(resolve);
+          });
+        }
+      }
+    });
+    apply(ctx);
+    const postNext = async () => ({ kind: "accept" as const });
+    const exec = { name: "write", arguments: { file_path: "a.ts" } };
+    const firstP = captured.post?.(exec, { isError: false }, postNext);
+    for (let i = 0; i < 500 && !spawned.some((argv) => argv[0] === "lint-stub"); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    writeFileSync(join(directory, "a.ts"), "v2\n");
+    const secondP = captured.post?.(exec, { isError: false }, postNext);
+    // Let the first cycle finish so the trailing cycle starts and gates on
+    // its own lint; the third edit must land while THAT lint is active.
+    gates[0]?.();
+    for (let i = 0; i < 500 && spawned.filter((a) => a[0] === "lint-stub").length < 2; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    // Third edit lands while the trailing cycle is still gated: the drain
+    // must re-arm, not stop after one retry.
+    writeFileSync(join(directory, "a.ts"), "v3\n");
+    const thirdP = captured.post?.(exec, { isError: false }, postNext);
+    gates[1]?.();
+    const decisions = await Promise.all([firstP, secondP, thirdP]);
+    expect(spawned.filter((argv) => argv[0] === "lint-stub")).toHaveLength(3);
+    expect(observed).toEqual(["v1\n", "v2\n", "v3\n"]);
+    for (const decision of decisions) {
+      expect(decision?.kind).toBe("accept");
+    }
+  });
+
+  it("treats path aliases as one drain slot, not duplicate work", async () => {
+    writeConfig(
+      directory,
+      'profile: standard\ncommands:\n  lint:\n    ".ts": "lint-stub {file}"\n  format:\n    ".ts": "format-stub {file}"\non_edit:\n  format: true\n  lint: true\n',
+    );
+    writeFileSync(join(directory, "a.ts"), "v1\n");
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let lintCalls = 0;
+    const { ctx, captured, spawned } = stubContext(undefined, undefined, async (argv) => {
+      if (argv[0] === "lint-stub" && lintCalls++ === 0) {
+        await gate;
+      }
+    });
+    apply(ctx);
+    const postNext = async () => ({ kind: "accept" as const });
+    const firstP = captured.post?.(
+      { name: "write", arguments: { file_path: "a.ts" } },
+      { isError: false },
+      postNext,
+    );
+    for (let i = 0; i < 500 && !spawned.some((argv) => argv[0] === "lint-stub"); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    // Same file, different spelling: must coalesce into the active slot,
+    // never occupy a second one while the first lint is still running.
+    const secondP = captured.post?.(
+      { name: "write", arguments: { file_path: "./a.ts" } },
+      { isError: false },
+      postNext,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(spawned.filter((argv) => argv[0] === "format-stub")).toHaveLength(1);
+    expect(spawned.filter((argv) => argv[0] === "lint-stub")).toHaveLength(1);
+    release();
+    const [first, second] = await Promise.all([firstP, secondP]);
+    expect(spawned.filter((argv) => argv[0] === "lint-stub")).toHaveLength(2);
+    expect(first?.kind).toBe("accept");
+    expect(second?.kind).toBe("accept");
+  });
+
+  it("ends a deletion mid-drain in a ghost skip, not a stale block", async () => {
+    writeConfig(
+      directory,
+      'profile: standard\ncommands:\n  lint:\n    ".ts": "lint-stub {file}"\n  format:\n    ".ts": "format-stub {file}"\non_edit:\n  format: true\n  lint: true\n',
+    );
+    writeFileSync(join(directory, "a.ts"), "v1\n");
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let lintCalls = 0;
+    // Every lint reports a model fault while the file exists: only the
+    // trailing ghost skip may suppress the block, never a stale result.
+    const { ctx, captured, spawned } = stubContext(
+      { exitCode: 1, stdout: "finding: bad" },
+      undefined,
+      async (argv) => {
+        if (argv[0] === "lint-stub" && lintCalls++ === 0) {
+          await gate;
+        }
+      },
+    );
+    apply(ctx);
+    const postNext = async () => ({ kind: "accept" as const });
+    const exec = { name: "write", arguments: { file_path: "a.ts" } };
+    const firstP = captured.post?.(exec, { isError: false }, postNext);
+    for (let i = 0; i < 500 && !spawned.some((argv) => argv[0] === "lint-stub"); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    rmSync(join(directory, "a.ts"), { force: true });
+    const secondP = captured.post?.(exec, { isError: false }, postNext);
+    release();
+    const [first, second] = await Promise.all([firstP, secondP]);
+    // The superseded fault is discarded; the trailing cycle sees the
+    // deletion and skips, so neither surface blocks on stale bytes. Both
+    // fall through to `next()`: a bare accept with no lint evidence —
+    // never a block, never a stale finding. Tracking survives: the gate
+    // still sees the (deleted) edit.
+    expect(first).toEqual({ kind: "accept" });
+    expect(second).toEqual({ kind: "accept" });
+    expect(getActiveState()?.tracker.getChangedFiles()).toContain("a.ts");
   });
 
   it("lintBlockLines blames findings, excuses timeouts/skips/infra", () => {

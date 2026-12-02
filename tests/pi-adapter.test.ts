@@ -1235,17 +1235,70 @@ describe("pi adapter slice 3: tracking and post-edit format/lint", () => {
     ).toBeUndefined();
   });
 
-  it("shares one lint run between same-file concurrent results", async () => {
-    const dir = isolatedDir(`${FORMAT_LINT_CONFIG}\n`);
-    writeProjectFile(dir, "a.ts");
+  it("isolates replaced projects: same relative names drain independently", async () => {
+    const dirA = isolatedDir(`${FORMAT_LINT_CONFIG}\n`);
+    const dirB = isolatedDir(`${FORMAT_LINT_CONFIG}\n`);
+    writeProjectFile(dirA, "a.ts");
+    writeProjectFile(dirB, "a.ts");
     const spawned: string[][] = [];
-    // Rendezvous: the first format call waits until the sibling result
-    // has arrived, forcing the interleaving the inflight set exists for.
+    // The first lint waits while the project is replaced underneath it.
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const safety = setTimeout(release, 5000);
+    let lintCalls = 0;
+    const execImpl: ExecImpl = async (command, args, options) => {
+      spawned.push([command, ...args]);
+      if (command === "lint-stub" && lintCalls++ === 0) {
+        await gate;
+      }
+      // Per-project findings prove feedback never crosses the generation.
+      const finding = options?.cwd === dirB ? "finding B" : "finding A";
+      return { stdout: finding, stderr: "", code: 1, killed: false };
+    };
+    const { pi, handlers, notified } = stubApi();
+    piFactory(pi);
+    const ctxA = stubCtx(dirA, "s-1", notified, false, execImpl);
+    await handlers.session_start?.(startEvent(), ctxA);
+    const firstP = handlers.tool_result?.(
+      resultEvent("write", { path: "a.ts", content: "x" }),
+      ctxA,
+    );
+    for (let i = 0; i < 500 && !spawned.some((argv) => argv[0] === "lint-stub"); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    // Replace the project while old work is still paused: identical
+    // relative names in the new generation must neither suppress the old
+    // work nor inherit its feedback.
+    const ctxB = stubCtx(dirB, "s-2", notified, false, execImpl);
+    await handlers.session_start?.(startEvent(), ctxB);
+    const secondP = handlers.tool_result?.(
+      resultEvent("write", { path: "a.ts", content: "y" }),
+      ctxB,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(spawned.filter((argv) => argv[0] === "lint-stub")).toHaveLength(2);
+    release();
+    const [first, second] = await Promise.all([firstP, secondP]);
+    expect(first?.isError).toBe(true);
+    expect(second?.isError).toBe(true);
+    expect(first?.content?.at(-1)?.text ?? "").toContain("finding A");
+    expect(second?.content?.at(-1)?.text ?? "").toContain("finding B");
+  });
+
+  it("drains a trailing lint for same-file concurrent results", async () => {
+    const dir = isolatedDir(`${FORMAT_LINT_CONFIG}\n`);
+    writeProjectFile(dir, "a.ts");
+    const spawned: string[][] = [];
+    // Rendezvous: the first format call waits until the sibling result
+    // has arrived, forcing the interleaving the drain exists for (the
+    // second arrival lands while the first lint is still checking old
+    // bytes). Under the old whole-operation skip the second result was
+    // dropped and its final bytes never linted.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     let waiting = false;
     const { handlers, ctx } = await mountWithExec(
       dir,
@@ -1259,30 +1312,29 @@ describe("pi adapter slice 3: tracking and post-edit format/lint", () => {
         }
       },
     );
-    try {
-      const firstP = handlers.tool_result?.(
-        resultEvent("write", { path: "a.ts", content: "x" }),
-        ctx,
-      );
-      for (let i = 0; i < 500 && !spawned.some((argv) => argv[0] === "format-stub"); i++) {
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      }
-      const second = await handlers.tool_result?.(
-        resultEvent("edit", { path: "a.ts", edits: [] }),
-        ctx,
-      );
-      release();
-      const first = await firstP;
-      // Both edits are tracked, but the file is formatted and linted once:
-      // the interleaved loser contributes no duplicate feedback.
-      expect(getActiveState()?.tracker.getChangedFiles()).toEqual(["a.ts"]);
-      expect(spawned.filter((argv) => argv[0] === "lint-stub")).toHaveLength(1);
-      const patches = [first, second].filter((patch) => patch !== undefined);
-      expect(patches).toHaveLength(1);
-      expect(patches[0]?.isError).toBe(true);
-    } finally {
-      clearTimeout(safety);
+    const firstP = handlers.tool_result?.(
+      resultEvent("write", { path: "a.ts", content: "x" }),
+      ctx,
+    );
+    for (let i = 0; i < 500 && !spawned.some((argv) => argv[0] === "format-stub"); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
     }
+    // Parked, not awaited: awaiting the coalesced handler before release
+    // would deadlock by construction (quiescence needs the release).
+    const secondP = handlers.tool_result?.(resultEvent("edit", { path: "a.ts", edits: [] }), ctx);
+    release();
+    const [first, second] = await Promise.all([firstP, secondP]);
+    // Both edits are tracked, and every quiescent sequence ends with lint
+    // evidence for the final bytes: the initial cycle plus one trailing
+    // cycle, each format-then-lint. Both same-turn surfaces report the
+    // final outcome — never a superseded intermediate, never nothing.
+    expect(getActiveState()?.tracker.getChangedFiles()).toEqual(["a.ts"]);
+    expect(spawned.filter((argv) => argv[0] === "format-stub")).toHaveLength(2);
+    expect(spawned.filter((argv) => argv[0] === "lint-stub")).toHaveLength(2);
+    expect(first?.isError).toBe(true);
+    expect(second?.isError).toBe(true);
+    expect(first?.content?.at(-1)?.text ?? "").toContain("finding: bad");
+    expect(second?.content?.at(-1)?.text ?? "").toContain("finding: bad");
   });
 
   it("fails open when guard evaluation itself throws", async () => {
@@ -2388,6 +2440,7 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
       piThrows?: unknown;
       signal?: AbortSignal;
       onPiSpawn?: () => void;
+      gatePiSpawn?: () => Promise<void>;
       onCommand?: (command: string) => void;
     } = {},
   ): Promise<Slice6Harness> {
@@ -2403,6 +2456,9 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
         spawned.push({ command, args, options });
         if (args.includes("--mode")) {
           opts.onPiSpawn?.();
+          // Rendezvous for overlap tests: hold the reviewer phase open
+          // until the test releases it.
+          await opts.gatePiSpawn?.();
           if (opts.piThrows !== undefined) {
             throw opts.piThrows;
           }
@@ -2518,6 +2574,205 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
     getActiveState()?.tracker.add("a.ts", dir);
     expect((await harness.settle(settleEvent()))?.continue).toBe(true);
     expect(piCalls()).toHaveLength(6);
+  });
+
+  it("holds one settlement pipeline per session through specialist dispatch", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const harness = await mountSlice6(dir, "s-1", {
+      model: { provider: "kimi-coding", id: "kimi-for-coding" },
+      gatePiSpawn: () => gate,
+    });
+    trackFile("a.ts", dir);
+    const foreign = {
+      type: "custom_message",
+      customType: "other-extension",
+      content: "foreign",
+      display: true,
+    } as never;
+    const firstP = harness.settle(settleEvent([foreign]));
+    // Wait until the first settlement reaches specialist dispatch, then
+    // fire an overlapping settlement for the same session.
+    for (
+      let i = 0;
+      i < 500 && harness.spawned.filter((call) => call.args.includes("--mode")).length < 1;
+      i++
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    const second = await harness.settle(settleEvent());
+    // The overlap exits without side effects: no inspection, no block
+    // advance, no second fan-out, and no continuation lacking the first
+    // dispatch's findings.
+    expect(second).toBeUndefined();
+    release();
+    const first = await firstP;
+    expect(first?.continue).toBe(true);
+    const piCalls = harness.spawned.filter((call) => call.args.includes("--mode"));
+    expect(piCalls).toHaveLength(3);
+    expect(getActiveState()?.blocks.size).toBe(1);
+    // Other extensions' entries survive, with exactly one ODF entry.
+    const entries = (first?.entries ?? []) as Array<{ customType?: string }>;
+    expect(entries.filter((entry) => entry.customType === "other-extension")).toHaveLength(1);
+    expect(entries.filter((entry) => entry.customType === PI_COMPLETION_GATE_TYPE)).toHaveLength(1);
+  });
+
+  it("lets another session settle while one session's dispatch is held", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { pi, handlers, notified } = stubApi();
+    piFactory(pi);
+    const model = { provider: "kimi-coding", id: "kimi-for-coding" };
+    const spawned: SpawnRecord[] = [];
+    const execImpl = async (command: string, args: string[], options?: never) => {
+      spawned.push({ command, args, options });
+      if (args.includes("--mode")) {
+        await gate;
+      }
+      return {
+        stdout: `[{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"finding"}]}}]\n`,
+        stderr: "",
+        code: 0,
+        killed: false,
+      };
+    };
+    const ctxA = { ...stubCtx(dir, "s-1", notified), model, exec: execImpl };
+    const ctxB = { ...stubCtx(dir, "s-2", notified), model, exec: execImpl };
+    await handlers.session_start?.(startEvent(), ctxA);
+    await handlers.session_start?.(startEvent(), ctxB);
+    getActiveState()?.tracker.add("a.ts", dir);
+    const settleA = (event: PiAgentBeforeSettleEvent) =>
+      handlers.agent_before_settle?.(event, ctxA);
+    const settleB = (event: PiAgentBeforeSettleEvent) =>
+      handlers.agent_before_settle?.(event, ctxB);
+    const firstP = settleA(settleEvent());
+    for (
+      let i = 0;
+      i < 500 && spawned.filter((call) => call.args.includes("--mode")).length < 3;
+      i++
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    // Same-session overlap is still rejected while the other session runs
+    // its own independent pipeline.
+    const overlap = await settleA(settleEvent());
+    expect(overlap).toBeUndefined();
+    release();
+    const [first, other] = await Promise.all([firstP, settleB(settleEvent())]);
+    expect(first?.continue).toBe(true);
+    expect(other?.continue).toBe(true);
+    expect(spawned.filter((call) => call.args.includes("--mode"))).toHaveLength(6);
+  });
+
+  it("releases ownership when specialist dispatch fails, so the next block retries", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const harness = await mountSlice6(dir, "s-1", {
+      model: { provider: "kimi-coding", id: "kimi-for-coding" },
+      piThrows: new Error("spawn pi ENOENT"),
+    });
+    trackFile("a.ts", dir);
+    // The failed dispatch degrades to an inline note, still continuing.
+    expect((await harness.settle(settleEvent()))?.continue).toBe(true);
+    const piCalls = () => harness.spawned.filter((call) => call.args.includes("--mode"));
+    expect(piCalls()).toHaveLength(3);
+    // Ownership was released and the failure pinned nothing: an identical
+    // repeat block dispatches fresh instead of wedging or reusing silence.
+    expect((await harness.settle(settleEvent()))?.continue).toBe(true);
+    expect(piCalls()).toHaveLength(6);
+  });
+
+  it("re-dispatches when the same paths carry changed bytes", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const harness = await mountSlice6(dir, "s-1", {
+      model: { provider: "kimi-coding", id: "kimi-for-coding" },
+    });
+    writeFileSync(join(dir, "a.ts"), "v1\n", "utf8");
+    getActiveState()?.tracker.add("a.ts", dir);
+    expect((await harness.settle(settleEvent()))?.continue).toBe(true);
+    const piCalls = () => harness.spawned.filter((call) => call.args.includes("--mode"));
+    expect(piCalls()).toHaveLength(3);
+    // Same names, changed bytes: the stale findings must not be reused.
+    writeFileSync(join(dir, "a.ts"), "v2\n", "utf8");
+    getActiveState()?.tracker.add("a.ts", dir);
+    expect((await harness.settle(settleEvent()))?.continue).toBe(true);
+    expect(piCalls()).toHaveLength(6);
+    // (Identical-bytes reuse is covered by "dispatches once per gate
+    // signature": a third identical block here would stand down on the
+    // no-progress budget, not on dispatch identity.)
+  });
+
+  it("dispatches every block for unknown sessions, never deduping degraded identity", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const harness = await mountSlice6(dir, "unknown", {
+      model: { provider: "kimi-coding", id: "kimi-for-coding" },
+    });
+    trackFile("a.ts", dir);
+    expect((await harness.settle(settleEvent()))?.continue).toBe(true);
+    expect((await harness.settle(settleEvent()))?.continue).toBe(true);
+    expect(harness.spawned.filter((call) => call.args.includes("--mode"))).toHaveLength(6);
+  });
+
+  it("re-dispatches when a reviewer brief override changes", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const harness = await mountSlice6(dir, "s-1", {
+      model: { provider: "kimi-coding", id: "kimi-for-coding" },
+    });
+    trackFile("a.ts", dir);
+    expect((await harness.settle(settleEvent()))?.continue).toBe(true);
+    const piCalls = () => harness.spawned.filter((call) => call.args.includes("--mode"));
+    expect(piCalls()).toHaveLength(3);
+    // A project brief override edits the reviewer's instructions, so the
+    // previous findings no longer describe this dispatch.
+    mkdirSync(join(dir, ".dev-framework", "agents"), { recursive: true });
+    writeFileSync(
+      join(dir, ".dev-framework", "agents", "pattern-guardian.md"),
+      "Project pattern brief: prefer early returns over nesting.\n",
+      "utf8",
+    );
+    expect((await harness.settle(settleEvent()))?.continue).toBe(true);
+    expect(piCalls()).toHaveLength(6);
+  });
+
+  it("emits content-free specialist-dispatch counters", async () => {
+    const warned: string[] = [];
+    const spy = vi.spyOn(console, "warn").mockImplementation((text: unknown) => {
+      warned.push(String(text));
+    });
+    try {
+      const model = { provider: "kimi-coding", id: "kimi-for-coding" };
+      // Reuse arm: identical bytes re-dispatch nothing.
+      const dirA = isolatedDir("profile: standard\n");
+      const reuseHarness = await mountSlice6(dirA, "s-1", { model });
+      trackFile("a.ts", dirA);
+      await reuseHarness.settle(settleEvent());
+      await reuseHarness.settle(settleEvent());
+      // Freshness arm: changed bytes supersede the previous key.
+      const dirB = isolatedDir("profile: standard\n");
+      const freshHarness = await mountSlice6(dirB, "s-1", { model });
+      writeFileSync(join(dirB, "a.ts"), "v1\n", "utf8");
+      getActiveState()?.tracker.add("a.ts", dirB);
+      await freshHarness.settle(settleEvent());
+      writeFileSync(join(dirB, "a.ts"), "v2\n", "utf8");
+      getActiveState()?.tracker.add("a.ts", dirB);
+      await freshHarness.settle(settleEvent());
+    } finally {
+      spy.mockRestore();
+    }
+    const events = warned
+      .filter((line) => line.includes("specialist-dispatch "))
+      .map((line) => JSON.parse(line.split("specialist-dispatch ")[1] ?? "null"));
+    expect(events).toEqual([
+      { sessionID: "s-1", decision: "launched", reason: "review", superseded: false },
+      { sessionID: "s-1", decision: "reused", reason: "review", superseded: false },
+      { sessionID: "s-1", decision: "launched", reason: "review", superseded: false },
+      { sessionID: "s-1", decision: "launched", reason: "review", superseded: true },
+    ]);
   });
 
   it("turns child failure, timeout, and spawn errors into loud inline notes", async () => {

@@ -31,6 +31,7 @@ import {
   verifyGate,
 } from "../../core/commands.js";
 import { CONFIG_FILE_PRECEDENCE, clearConfigCache, loadConfig } from "../../core/config.js";
+import { FileEditDrain } from "../../core/edit-drain.js";
 import { renderHelp, renderRuntimeStatus, renderStatus } from "../../core/format-status.js";
 import { createChangedFileTracker } from "../../core/gate.js";
 import {
@@ -1039,9 +1040,20 @@ export function apply(ctx: DshContext): void {
   // "armed" until a gate evaluation reports otherwise.
   stampRuntimeStatus(state.directory, "turn-stopping", "armed", DSH_SKILL_ROOTS[0]);
 
-  // Re-entrancy guard: `formatFile` mutates, so it re-fires `post-execute`.
+  // Final-content lint drain (plan 33 WP-02): one quiescence slot per
+  // generated file key. A second same-file arrival while work is active
+  // schedules a trailing cycle instead of skipping the only lint of the
+  // final bytes; aliases share the slot, generations drain independently.
   // The guard lives here, never in core (plan 25 §Risks).
-  const inflight = new Set<string>();
+  const editDrain = new FileEditDrain<{ reports: string[]; lintOutcomes: LintOutcome[] }>({
+    onEvent: (event) => {
+      void safeLog(state, "debug", "edit-drain", {
+        trailing: event.trailing,
+        keyKind: event.keyKind,
+        outcome: event.outcome,
+      });
+    },
+  });
 
   // Sessions that already received the constitution prepend, mapped to the
   // config mtime it was built from: a mid-session config change refreshes
@@ -1395,60 +1407,70 @@ export function apply(ctx: DshContext): void {
       const reports: string[] = [];
       const lintOutcomes: LintOutcome[] = [];
       for (const filePath of paths) {
-        if (inflight.has(filePath)) {
-          continue;
-        }
-        inflight.add(filePath);
-        try {
-          await state.lintLimiter.run(async () => {
-            // Format-then-lint: a formatter that rewrites must run before the
-            // linter reads, so the linter never flags what the formatter fixes.
-            // Skips stay at debug (core `runPerEditLint` contract) — only real
-            // outcomes reach `reports` and the agent context.
-            if (state.config.on_edit.format === true) {
-              const formatted = await formatFile(run, state.config, filePath, {
-                cwd: state.directory,
-                timeout,
-              });
-              if (formatted.skipped) {
-                await safeLog(state, "debug", summarizeFormat(formatted), { filePath });
-              } else {
-                reports.push(summarizeFormat(formatted));
-              }
-              if (isFormatFailure(formatted)) {
-                await safeLog(state, "error", summarizeFormat(formatted), {
-                  filePath,
-                  command: formatted.command?.join(" "),
-                  stdout: formatted.result?.stdout,
-                  stderr: formatted.result?.stderr,
+        // Final-content drain (plan 33 WP-02): overlapping same-file work
+        // coalesces into trailing lint cycles instead of skipping the only
+        // lint of the final bytes. Every participant receives the final
+        // cycle's outcome, so each same-turn surface reports final content.
+        // The generation is constant here: one DSH mount serves one
+        // project, and a replacement mount builds a new closure and drain.
+        const outcome = await editDrain.run({
+          filePath,
+          generation: 0,
+          directory: state.directory,
+          work: () =>
+            state.lintLimiter.run(async () => {
+              const cycleReports: string[] = [];
+              const cycleOutcomes: LintOutcome[] = [];
+              // Format-then-lint: a formatter that rewrites must run before
+              // the linter reads, so the linter never flags what the
+              // formatter fixes. Skips stay at debug (core `runPerEditLint`
+              // contract) — only real outcomes reach `reports` and the
+              // agent context.
+              if (state.config.on_edit.format === true) {
+                const formatted = await formatFile(run, state.config, filePath, {
+                  cwd: state.directory,
+                  timeout,
                 });
+                if (formatted.skipped) {
+                  await safeLog(state, "debug", summarizeFormat(formatted), { filePath });
+                } else {
+                  cycleReports.push(summarizeFormat(formatted));
+                }
+                if (isFormatFailure(formatted)) {
+                  await safeLog(state, "error", summarizeFormat(formatted), {
+                    filePath,
+                    command: formatted.command?.join(" "),
+                    stdout: formatted.result?.stdout,
+                    stderr: formatted.result?.stderr,
+                  });
+                }
               }
-            }
-            if (state.config.on_edit.lint === true) {
-              const linted = await lintFile(run, state.config, filePath, {
-                cwd: state.directory,
-                timeout,
-                precommitAvailable: state.precommitAvailable,
-              });
-              if (linted.skipped) {
-                await safeLog(state, "debug", summarizeLint(linted), { filePath });
-              } else {
-                reports.push(summarizeLint(linted));
-                lintOutcomes.push(linted);
+              if (state.config.on_edit.lint === true) {
+                const linted = await lintFile(run, state.config, filePath, {
+                  cwd: state.directory,
+                  timeout,
+                  precommitAvailable: state.precommitAvailable,
+                });
+                if (linted.skipped) {
+                  await safeLog(state, "debug", summarizeLint(linted), { filePath });
+                } else {
+                  cycleReports.push(summarizeLint(linted));
+                  cycleOutcomes.push(linted);
+                }
+                if (!linted.skipped) {
+                  await safeLog(
+                    state,
+                    isLintFailure(linted) ? "error" : "info",
+                    summarizeLint(linted),
+                    { filePath },
+                  );
+                }
               }
-              if (!linted.skipped) {
-                await safeLog(
-                  state,
-                  isLintFailure(linted) ? "error" : "info",
-                  summarizeLint(linted),
-                  { filePath },
-                );
-              }
-            }
-          });
-        } finally {
-          inflight.delete(filePath);
-        }
+              return { reports: cycleReports, lintOutcomes: cycleOutcomes };
+            }),
+        });
+        reports.push(...outcome.reports);
+        lintOutcomes.push(...outcome.lintOutcomes);
       }
       // Model-fault lint findings fail the tool call itself (`block` turns
       // the result into a model-facing error): the agent fixes its edit in

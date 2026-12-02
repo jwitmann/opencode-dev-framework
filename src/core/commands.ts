@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { z } from "zod";
-import { splitCommand } from "./command-utils.js";
+import { invalidateGlobMatchers, splitCommand } from "./command-utils.js";
 import { existingConfigPath, loadConfig } from "./config.js";
 import type { GateReport } from "./gate.js";
 import { type CompletionInspection, inspectCompletion } from "./harness.js";
@@ -164,10 +164,15 @@ export interface DfIgnoreResult {
 
 /**
  * Run the `/df-ignore` hotlist command: session add/remove in place (the
- * caller's live array, so the shared glob-matcher cache stays hot),
- * optional `-s` persistence to the config file, `-l`/bare listing of both
- * sources. Storing writes the file but does not reload it — the caller
- * refreshes its in-memory config the way `/df-profile` does.
+ * caller's live array, so existing references keep working), optional `-s`
+ * persistence to the config file, `-l`/bare listing of both sources.
+ * Storing writes the file but does not reload it — the caller refreshes
+ * its in-memory config the way `/df-profile` does.
+ *
+ * The session array is the cache key for the shared glob-matcher cache
+ * (see `compileGlobMatchers`), so every invocation that actually adds or
+ * removes at least one pattern invalidates that array's cached compilation.
+ * No-op invocations leave the cache untouched.
  */
 export async function dfIgnore(
   directory: string,
@@ -197,6 +202,12 @@ export async function dfIgnore(
       sessionIgnores.push(pattern);
       added.push(pattern);
     }
+  }
+  // The session array keys the shared glob-matcher cache by identity, so a
+  // mutation that changed its contents must drop the stale compilation.
+  // No-op invocations (only already-present / not-found) keep the cache.
+  if (added.length > 0 || removed.length > 0) {
+    invalidateGlobMatchers(sessionIgnores);
   }
   const lines: string[] = [];
   if (added.length > 0) {

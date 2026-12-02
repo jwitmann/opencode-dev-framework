@@ -73,6 +73,13 @@ export interface GlobMatcher {
  * pays matching only. A re-resolved config carries new arrays and naturally
  * recompiles once. Shared by protected-path and exclude matching so the
  * cache scheme exists exactly once.
+ *
+ * The cache key is the array identity, so callers must never mutate a
+ * compiled array in place. The one exception is the session-ignore hotlist
+ * (`HookState.sessionIgnores`), which `/df-ignore` appends to and removes
+ * from live: after such a mutation the caller must invoke
+ * `invalidateGlobMatchers` on that array, or the gate keeps matching the
+ * stale compilation (too much or too little ignored).
  */
 const globMatcherCache = new WeakMap<readonly string[], GlobMatcher[]>();
 
@@ -87,4 +94,14 @@ export function compileGlobMatchers(patterns: readonly string[]): GlobMatcher[] 
   }));
   globMatcherCache.set(patterns, compiled);
   return compiled;
+}
+
+/**
+ * Drop the cached compilation for a mutated pattern array. Call once after
+ * an in-place add/remove that actually changed the array contents; no-op
+ * mutations need not invalidate. The next `compileGlobMatchers` call for
+ * the same array recompiles from the current contents.
+ */
+export function invalidateGlobMatchers(patterns: readonly string[]): void {
+  globMatcherCache.delete(patterns);
 }

@@ -47,6 +47,7 @@ import {
   verifyGate,
 } from "../../core/commands.js";
 import { clearConfigCache, configMtimeMs, loadConfig } from "../../core/config.js";
+import { FileEditDrain } from "../../core/edit-drain.js";
 import { renderHelp, renderRuntimeStatus, renderStatus } from "../../core/format-status.js";
 import { createChangedFileTracker } from "../../core/gate.js";
 import {
@@ -56,7 +57,6 @@ import {
 } from "../../core/goal.js";
 import {
   artifactStateFirst,
-  type CompletionVerdict,
   childArtifactDenial,
   createPassCache,
   isReviewArtifact,
@@ -77,7 +77,6 @@ import {
   summarizeFormat,
   summarizeLint,
 } from "../../core/lint.js";
-
 import { PREFLIGHT_RELS } from "../../core/paths.js";
 import {
   decideFileGuard,
@@ -85,7 +84,6 @@ import {
   type GuardResult,
   guardErrorDecision,
 } from "../../core/protect.js";
-
 import { renderDutyRoster } from "../../core/roster.js";
 import { loadConstitution } from "../../core/rules.js";
 import {
@@ -99,6 +97,10 @@ import {
   stampRuntimeStatus,
 } from "../../core/run-hooks.js";
 import { readRuntimeStatus } from "../../core/runtime-status.js";
+import {
+  canonicalReviewConfig,
+  computeSpecialistSignature,
+} from "../../core/specialist-signature.js";
 import type { Profile, ResolvedConfig } from "../../core/types.js";
 import {
   checkTemplateUpdates,
@@ -670,11 +672,35 @@ export default function (pi: PiApi): void {
   /** `/df-goal` registers once, on the first session that lists a provider. */
   let goalCommandRegistered = false;
 
-  // Re-entrancy guard: format-then-lint runs through the shared limiter,
-  // and this set keeps two interleaved `tool_result` handlers (Pi runs
-  // sibling tools concurrently) from formatting/linting the same file
-  // twice. Lives here, never in core.
-  const inflight = new Set<string>();
+  // Final-content lint drain (plan 33 WP-02): one quiescence slot per
+  // generated file key. Pi runs sibling tools concurrently, so two
+  // interleaved `tool_result` handlers for one file coalesce here instead
+  // of one skipping the only lint of the final bytes. The project
+  // generation (bumped on every project replacement/teardown below)
+  // keeps replaced projects from suppressing each other. Lives here,
+  // never in core.
+  const editDrain = new FileEditDrain<{ reports: string[]; lintOutcomes: LintOutcome[] }>({
+    onEvent: (event) => {
+      void safeLog(hook, "debug", "edit-drain", {
+        trailing: event.trailing,
+        keyKind: event.keyKind,
+        outcome: event.outcome,
+      });
+    },
+  });
+
+  /** Project generation for drain keys: bumped on every replacement/teardown. */
+  let projectGeneration = 0;
+
+  /**
+   * Owner's current settlement phase per session (plan 33 §16
+   * `settlement-singleflight` observability): set on ownership acquire,
+   * refreshed at each milestone, cleared with the ownership. Overlap
+   * rejections read the live owner's phase so the counter names what the
+   * rejected settlement was waiting on. Content-free (no paths, prompts,
+   * or review text).
+   */
+  const settlementPhase = new Map<string, string>();
 
   /** Best-effort extra rendering: never throws into the log path. */
   function formatExtra(extra: Record<string, unknown> | undefined): string {
@@ -935,6 +961,10 @@ export default function (pi: PiApi): void {
       clearActiveIfOwned();
       hook = null;
       directory = "";
+      // A torn-down project must not share drain keys with the next mount
+      // of the same directory: stale in-flight work keeps the old
+      // generation, new arrivals drain independently.
+      projectGeneration += 1;
       sessions.clear();
       unknownScope = null;
       return;
@@ -955,6 +985,7 @@ export default function (pi: PiApi): void {
       clearActiveIfOwned();
       hook = null;
       directory = dir;
+      projectGeneration += 1;
       sessions.clear();
       unknownScope = null;
       return;
@@ -989,6 +1020,10 @@ export default function (pi: PiApi): void {
       directory = dir;
       sessions.clear();
       unknownScope = null;
+      // New project, new drain generation: in-flight work for the replaced
+      // project keeps its keys, and identical relative names in the new
+      // project neither suppress old work nor inherit its feedback.
+      projectGeneration += 1;
     } else {
       // Same project, new lifecycle generation: shared resources survive,
       // while the new session alone gets the fresh enforceable baseline.
@@ -1032,6 +1067,11 @@ export default function (pi: PiApi): void {
       unknownScope = null;
     } else {
       sessions.delete(sessionId);
+      // Factory-level phase tag for the `settlement-singleflight`
+      // counter: the ownership `finally` clears it on every evaluated
+      // path, but a shutdown landing mid-settlement would otherwise
+      // orphan the entry and mislabel a later same-id overlap rejection.
+      settlementPhase.delete(sessionId);
     }
     // The active state is only a status projection. Clear it when this
     // exact session owns it; a sibling shutting down must not clear it.
@@ -1339,60 +1379,67 @@ export default function (pi: PiApi): void {
       const reports: string[] = [];
       const lintOutcomes: LintOutcome[] = [];
       for (const filePath of paths) {
-        if (inflight.has(filePath)) {
-          continue;
-        }
-        inflight.add(filePath);
-        try {
-          await current.lintLimiter.run(async () => {
-            // Format-then-lint: a formatter that rewrites must run before
-            // the linter reads, so the linter never flags what the
-            // formatter fixes. Skips stay at debug — only real outcomes
-            // reach `reports` and the model context.
-            if (current.config.on_edit.format === true) {
-              const formatted = await formatFile(current.run, current.config, filePath, {
-                cwd: current.directory,
-                timeout,
-              });
-              if (formatted.skipped) {
-                await safeLog(current, "debug", summarizeFormat(formatted), { filePath });
-              } else {
-                reports.push(summarizeFormat(formatted));
-              }
-              if (isFormatFailure(formatted)) {
-                await safeLog(current, "error", summarizeFormat(formatted), {
-                  filePath,
-                  command: formatted.command?.join(" "),
-                  stdout: formatted.result?.stdout,
-                  stderr: formatted.result?.stderr,
+        // Final-content drain (plan 33 WP-02): overlapping same-file work
+        // coalesces into trailing lint cycles instead of skipping the only
+        // lint of the final bytes. The generation separates replaced
+        // projects sharing this factory; aliases share one drain slot.
+        const outcome = await editDrain.run({
+          filePath,
+          generation: projectGeneration,
+          directory: current.directory,
+          work: () =>
+            current.lintLimiter.run(async () => {
+              const cycleReports: string[] = [];
+              const cycleOutcomes: LintOutcome[] = [];
+              // Format-then-lint: a formatter that rewrites must run before
+              // the linter reads, so the linter never flags what the
+              // formatter fixes. Skips stay at debug — only real outcomes
+              // reach `reports` and the model context.
+              if (current.config.on_edit.format === true) {
+                const formatted = await formatFile(current.run, current.config, filePath, {
+                  cwd: current.directory,
+                  timeout,
                 });
+                if (formatted.skipped) {
+                  await safeLog(current, "debug", summarizeFormat(formatted), { filePath });
+                } else {
+                  cycleReports.push(summarizeFormat(formatted));
+                }
+                if (isFormatFailure(formatted)) {
+                  await safeLog(current, "error", summarizeFormat(formatted), {
+                    filePath,
+                    command: formatted.command?.join(" "),
+                    stdout: formatted.result?.stdout,
+                    stderr: formatted.result?.stderr,
+                  });
+                }
               }
-            }
-            if (current.config.on_edit.lint === true) {
-              const linted = await lintFile(current.run, current.config, filePath, {
-                cwd: current.directory,
-                timeout,
-                precommitAvailable: current.precommitAvailable,
-              });
-              if (linted.skipped) {
-                await safeLog(current, "debug", summarizeLint(linted), { filePath });
-              } else {
-                reports.push(summarizeLint(linted));
-                lintOutcomes.push(linted);
+              if (current.config.on_edit.lint === true) {
+                const linted = await lintFile(current.run, current.config, filePath, {
+                  cwd: current.directory,
+                  timeout,
+                  precommitAvailable: current.precommitAvailable,
+                });
+                if (linted.skipped) {
+                  await safeLog(current, "debug", summarizeLint(linted), { filePath });
+                } else {
+                  cycleReports.push(summarizeLint(linted));
+                  cycleOutcomes.push(linted);
+                }
+                if (!linted.skipped) {
+                  await safeLog(
+                    current,
+                    isLintFailure(linted) ? "error" : "info",
+                    summarizeLint(linted),
+                    { filePath },
+                  );
+                }
               }
-              if (!linted.skipped) {
-                await safeLog(
-                  current,
-                  isLintFailure(linted) ? "error" : "info",
-                  summarizeLint(linted),
-                  { filePath },
-                );
-              }
-            }
-          });
-        } finally {
-          inflight.delete(filePath);
-        }
+              return { reports: cycleReports, lintOutcomes: cycleOutcomes };
+            }),
+        });
+        reports.push(...outcome.reports);
+        lintOutcomes.push(...outcome.lintOutcomes);
       }
       // Model-fault lint findings fail the tool call itself (`isError`
       // turns the result into a model-facing error): the agent fixes its
@@ -1495,135 +1542,170 @@ export default function (pi: PiApi): void {
       if (current === null || current !== scope.state) {
         return undefined;
       }
-      // Single-flight: overlapping settlement evaluations for one session
-      // must not run two suites (same OpenCode-shaped guard).
+      // Whole-settlement single-flight (plan 33 WP-03): one ODF
+      // settlement policy pipeline per session, including the reviewer
+      // phase. A second settlement arriving while the first is still
+      // inspecting, handling its verdict, or awaiting reviewers observes
+      // the ownership and exits without side effects — no second
+      // inspection, no block-state advance, no second fan-out, and no
+      // continuation lacking the first dispatch's findings. Released in
+      // one `finally` covering every return and throw path, so a pass,
+      // stand-down, abort, generation replacement, specialist failure, or
+      // unexpected throw never wedges a later live settlement.
       if (current.inFlightGate.has(sessionId)) {
+        await safeLog(current, "debug", "settlement-singleflight", {
+          sessionID: sessionId,
+          decision: "rejected",
+          phase: settlementPhase.get(sessionId) ?? "unknown",
+        });
         return undefined;
       }
       current.inFlightGate.add(sessionId);
-      let verdict: CompletionVerdict;
+      settlementPhase.set(sessionId, "evaluating");
+      let phase = "evaluating";
       try {
-        verdict = await runCompletion(current, sessionId);
-      } finally {
-        current.inFlightGate.delete(sessionId);
-      }
-      // Shutdown/restart/project replacement and abort all invalidate the
-      // generation that started this evaluation. Never look up-and-create
-      // a replacement scope after an await.
-      if (isAborted() || !isCurrentGeneration()) {
-        return undefined;
-      }
-      if (verdict.decision !== "blocked") {
-        scope.settlementDispatched = false;
-        // A pass/stand-down consumes the previous dispatch: a later
-        // re-break re-verifies from scratch, including fresh specialists.
-        scope.lastDispatchedSignature = null;
-        await actOnVerdict(current, verdict);
-        if (isCurrentGeneration()) {
-          stampRuntimeStatus(current.directory, "settlement", "armed");
+        const verdict = await runCompletion(current, sessionId);
+        // Shutdown/restart/project replacement and abort all invalidate
+        // the generation that started this evaluation. Never look
+        // up-and-create a replacement scope after an await.
+        if (isAborted() || !isCurrentGeneration()) {
+          phase = "aborted";
+          return undefined;
         }
-        return undefined;
-      }
-      const message = await actOnVerdict(current, verdict);
-      if (!isCurrentGeneration()) {
-        return undefined;
-      }
-      if (message === null) {
-        // Unreachable armor: a blocked verdict always yields text, but
-        // the contract types the message nullable, so degrade to a
-        // re-armed settle instead of crashing into the host.
-        scope.settlementDispatched = false;
-        scope.lastDispatchedSignature = null;
-        stampRuntimeStatus(current.directory, "settlement", "armed");
-        return undefined;
-      }
-      // Blocked: run the read-only specialists first (each may take up
-      // to its timeout), then ask for exactly one more provider request
-      // carrying both the gate work and the folded findings. The
-      // adapter's own prior gate entry is filtered first so repeated
-      // blocks stay idempotent whether or not the host carries
-      // handler-added entries into the next settle. An unconditional
-      // continuation would loop forever; existing block budgets,
-      // no-progress stand-down, and per-signature dispatch dedup bound it.
-      // "idle" is the ContinuationState hook-fired value (same overload
-      // as the DSH turn-stopping site), not an idle-hook claim.
-      const model = ctx.model;
-      const modelRef =
-        model !== undefined && model.provider !== "" && model.id !== ""
-          ? `${model.provider}/${model.id}`
-          : undefined;
-      // Dispatch is defense-in-depth fallible: any unexpected throw
-      // degrades to an inline-review note rather than swallowing the
-      // red gate (the per-child paths already convert every known
-      // failure into notes; this guards the unknown-unknowns).
-      let findings: string[];
-      try {
-        findings = await dispatchSpecialists({
-          state: current,
-          sessionId,
-          reason: verdict.reason,
-          changedFiles: verdict.changedFiles,
-          gateSummary: message,
-          modelRef,
-          directory: current.directory,
-          signal: ctx.signal ?? undefined,
-          scope,
-          exec: (command, args, signal) => {
-            const hostExec = resolveExec(ctx);
-            if (hostExec === undefined) {
-              return runCommand([command, ...args], {
+        if (verdict.decision !== "blocked") {
+          phase = verdict.decision;
+          settlementPhase.set(sessionId, phase);
+          scope.settlementDispatched = false;
+          // A pass/stand-down consumes the previous dispatch: a later
+          // re-break re-verifies from scratch, including fresh specialists.
+          scope.lastDispatchedSignature = null;
+          await actOnVerdict(current, verdict);
+          if (isCurrentGeneration()) {
+            stampRuntimeStatus(current.directory, "settlement", "armed");
+          }
+          return undefined;
+        }
+        phase = "verdict-handled";
+        settlementPhase.set(sessionId, phase);
+        const message = await actOnVerdict(current, verdict);
+        if (!isCurrentGeneration()) {
+          phase = "stale";
+          return undefined;
+        }
+        if (message === null) {
+          // Unreachable armor: a blocked verdict always yields text, but
+          // the contract types the message nullable, so degrade to a
+          // re-armed settle instead of crashing into the host.
+          phase = "degraded";
+          scope.settlementDispatched = false;
+          scope.lastDispatchedSignature = null;
+          stampRuntimeStatus(current.directory, "settlement", "armed");
+          return undefined;
+        }
+        // Blocked: run the read-only specialists first (each may take up
+        // to its timeout), then ask for exactly one more provider request
+        // carrying both the gate work and the folded findings. The
+        // adapter's own prior gate entry is filtered first so repeated
+        // blocks stay idempotent whether or not the host carries
+        // handler-added entries into the next settle. An unconditional
+        // continuation would loop forever; existing block budgets,
+        // no-progress stand-down, and per-signature dispatch dedup bound it.
+        // "idle" is the ContinuationState hook-fired value (same overload
+        // as the DSH turn-stopping site), not an idle-hook claim.
+        const model = ctx.model;
+        const modelRef =
+          model !== undefined && model.provider !== "" && model.id !== ""
+            ? `${model.provider}/${model.id}`
+            : undefined;
+        // Dispatch is defense-in-depth fallible: any unexpected throw
+        // degrades to an inline-review note rather than swallowing the
+        // red gate (the per-child paths already convert every known
+        // failure into notes; this guards the unknown-unknowns).
+        phase = "dispatching";
+        settlementPhase.set(sessionId, phase);
+        let findings: string[];
+        try {
+          findings = await dispatchSpecialists({
+            state: current,
+            sessionId,
+            reason: verdict.reason,
+            changedFiles: verdict.changedFiles,
+            gateSummary: message,
+            modelRef,
+            directory: current.directory,
+            signal: ctx.signal ?? undefined,
+            scope,
+            exec: (command, args, signal) => {
+              const hostExec = resolveExec(ctx);
+              if (hostExec === undefined) {
+                return runCommand([command, ...args], {
+                  cwd: current.directory,
+                  timeout: SPECIALIST_TIMEOUT_MS / 1000,
+                }).then((result) => ({
+                  stdout: result.stdout,
+                  stderr: result.stderr,
+                  code: result.exitCode,
+                  killed: result.timedOut,
+                }));
+              }
+              return hostExec(command, args, {
                 cwd: current.directory,
-                timeout: SPECIALIST_TIMEOUT_MS / 1000,
-              }).then((result) => ({
-                stdout: result.stdout,
-                stderr: result.stderr,
-                code: result.exitCode,
-                killed: result.timedOut,
-              }));
-            }
-            return hostExec(command, args, {
-              cwd: current.directory,
-              timeout: SPECIALIST_TIMEOUT_MS,
-              signal,
-            });
-          },
+                timeout: SPECIALIST_TIMEOUT_MS,
+                signal,
+              });
+            },
+          });
+        } catch (error) {
+          await safeLog(
+            current,
+            "warn",
+            `specialist dispatch failed (inline review applies): ${String(error)}`,
+            {
+              sessionID: sessionId,
+            },
+          );
+          findings = [
+            "- [dispatch] unavailable (dispatch failed): perform the pattern/style/correctness review inline and write the fresh review artifact.",
+          ];
+        }
+        const body =
+          findings.length > 0
+            ? `${message}\n\nSpecialist review (read-only children — address each finding or rebut it with evidence, then write the fresh review artifact):\n${findings.join("\n")}`
+            : message;
+        // Specialists may take minutes; shutdown/restart or an abort during
+        // their run wins over continuation and metadata writes.
+        if (isAborted() || !isCurrentGeneration()) {
+          phase = "aborted";
+          return undefined;
+        }
+        phase = "continued";
+        scope.settlementDispatched = true;
+        stampRuntimeStatus(current.directory, "settlement", "idle");
+        return {
+          entries: [
+            ...event.entries.filter((entry) => entry.customType !== PI_COMPLETION_GATE_TYPE),
+            {
+              type: "custom_message",
+              customType: PI_COMPLETION_GATE_TYPE,
+              content: body,
+              display: false,
+            },
+          ],
+          continue: true,
+        };
+      } finally {
+        // Whole-settlement ownership ends here: every exit above (pass,
+        // stand-down, abort, stale generation, degraded message,
+        // continuation, dispatch throw, or unexpected throw) releases the
+        // session before the outer fail-open handler runs.
+        current.inFlightGate.delete(sessionId);
+        settlementPhase.delete(sessionId);
+        await safeLog(current, "debug", "settlement-singleflight", {
+          sessionID: sessionId,
+          decision: "completed",
+          phase,
         });
-      } catch (error) {
-        await safeLog(
-          current,
-          "warn",
-          `specialist dispatch failed (inline review applies): ${String(error)}`,
-          {
-            sessionID: sessionId,
-          },
-        );
-        findings = [
-          "- [dispatch] unavailable (dispatch failed): perform the pattern/style/correctness review inline and write the fresh review artifact.",
-        ];
       }
-      const body =
-        findings.length > 0
-          ? `${message}\n\nSpecialist review (read-only children — address each finding or rebut it with evidence, then write the fresh review artifact):\n${findings.join("\n")}`
-          : message;
-      // Specialists may take minutes; shutdown/restart or an abort during
-      // their run wins over continuation and metadata writes.
-      if (isAborted() || !isCurrentGeneration()) {
-        return undefined;
-      }
-      scope.settlementDispatched = true;
-      stampRuntimeStatus(current.directory, "settlement", "idle");
-      return {
-        entries: [
-          ...event.entries.filter((entry) => entry.customType !== PI_COMPLETION_GATE_TYPE),
-          {
-            type: "custom_message",
-            customType: PI_COMPLETION_GATE_TYPE,
-            content: body,
-            display: false,
-          },
-        ],
-        continue: true,
-      };
     } catch (error) {
       await makeLog(ctx)(
         "warn",
@@ -1792,6 +1874,9 @@ export default function (pi: PiApi): void {
   /** Monotonic child-session stem (avoids reusing one directory twice). */
   let childCounter = 0;
 
+  /** Degraded-identity dispatch generations: every unknown-session call differs. */
+  let unknownDispatchCounter = 0;
+
   /**
    * Run one read-only reviewer as an isolated `pi` subprocess (JSON
    * mode, ephemeral session in a disposable dir, read/search tools
@@ -1804,6 +1889,7 @@ export default function (pi: PiApi): void {
   async function spawnSpecialist(input: {
     state: HookState;
     kind: SpecialistKind;
+    brief: string;
     sessionId: string;
     changedFiles: string[];
     gateSummary: string;
@@ -1815,8 +1901,8 @@ export default function (pi: PiApi): void {
       args: string[],
       signal: AbortSignal | undefined,
     ) => Promise<PiExecResult>;
-  }): Promise<string> {
-    const { state, kind, sessionId, changedFiles, gateSummary, modelRef, directory, signal, exec } =
+  }): Promise<{ line: string; ok: boolean }> {
+    const { state, kind, brief, sessionId, changedFiles, gateSummary, modelRef, signal, exec } =
       input;
     const stamp = `${Date.now().toString(36)}-${process.pid.toString(36)}-${childCounter++}`;
     const childSessionId = `${PI_CHILD_SESSION_PREFIX}${kind}-${stamp}`;
@@ -1838,7 +1924,6 @@ export default function (pi: PiApi): void {
         kind,
       });
     }
-    const brief = await loadSpecialistBrief(kind, directory);
     const prompt =
       `${brief}\n\nYou are an ODF specialist reviewer child process ` +
       `(child session ${childSessionId}, parent session ${sessionId}). ` +
@@ -1892,7 +1977,10 @@ export default function (pi: PiApi): void {
       await safeLog(state, "warn", `specialist spawn failed (${kind}): ${String(error)}`, {
         sessionID: sessionId,
       });
-      return `- [${kind}] unavailable (spawn failed): perform this review inline.`;
+      return {
+        line: `- [${kind}] unavailable (spawn failed): perform this review inline.`,
+        ok: false,
+      };
     }
     if (timer !== undefined) {
       clearTimeout(timer);
@@ -1901,7 +1989,10 @@ export default function (pi: PiApi): void {
       await safeLog(state, "warn", `specialist timed out or aborted (${kind})`, {
         sessionID: sessionId,
       });
-      return `- [${kind}] unavailable (timed out or aborted): perform this review inline.`;
+      return {
+        line: `- [${kind}] unavailable (timed out or aborted): perform this review inline.`,
+        ok: false,
+      };
     }
     if (result.code !== 0) {
       const detail = result.stderr.trim().slice(0, 200);
@@ -1909,7 +2000,10 @@ export default function (pi: PiApi): void {
         sessionID: sessionId,
         stderr: detail,
       });
-      return `- [${kind}] unavailable (exit ${result.code}${detail !== "" ? `: ${detail}` : ""}): perform this review inline.`;
+      return {
+        line: `- [${kind}] unavailable (exit ${result.code}${detail !== "" ? `: ${detail}` : ""}): perform this review inline.`,
+        ok: false,
+      };
     }
     const findings = extractPiAssistantText(result.stdout);
     if (findings === null) {
@@ -1918,7 +2012,10 @@ export default function (pi: PiApi): void {
         sessionID: sessionId,
         stdout: excerpt,
       });
-      return `- [${kind}] finished with no parseable findings: perform this review inline.`;
+      return {
+        line: `- [${kind}] finished with no parseable findings: perform this review inline.`,
+        ok: false,
+      };
     }
     const folded = `- [${kind}] ${capFinding(findings)}`;
     // Best-effort cleanup of the disposable session dir; the finding is
@@ -1928,19 +2025,24 @@ export default function (pi: PiApi): void {
     } catch {
       // Disposable by design; the OS temp cleaner reclaims strays.
     }
-    return folded;
+    return { line: folded, ok: true };
   }
 
   /**
    * Dispatch every specialist kind for a blocked gate and fold their
    * closing text into continuation lines. Review-block scoped:
    * test-grounding stays a lead duty (it needs an execution-capable
-   * context, not a read-only child). A gate signature is dispatched at
-   * most once per session — a repeat block reuses the already
-   * delivered findings instead of fanning out again. Absent model or
-   * repeated signature degrades to inline review, loudly: the
-   * continuation still carries the gate work plus the fallback note.
-   * Unknown (`"unknown"`) sessions get a throwaway scope, so their
+   * context, not a read-only child). A content-aware gate signature
+   * (plan 33 WP-04: reason, exact scope, file contents, generation,
+   * review config, brief contents) is dispatched at most once per
+   * session — a repeat block reuses the already delivered findings
+   * instead of fanning out again. Same names with changed bytes, a
+   * changed scope, edited briefs, or a changed review config dispatch
+   * fresh; spawn failure, timeout, or unparseable output never consumes
+   * the reuse key. Absent model, unreadable content, or repeated
+   * signature degrades to inline review, loudly: the continuation still
+   * carries the gate work plus the fallback note.
+   * Unknown (`"unknown"`) sessions get a per-call generation, so their
    * dedup never hits: degraded identity dispatches every block rather
    * than risk skipping enforcement. Note: each child mounts the
    * adapter in its own process and its `session_start` stamps the
@@ -1975,16 +2077,6 @@ export default function (pi: PiApi): void {
       scope,
       exec,
     } = input;
-    const signature = `${reason}:${[...changedFiles].sort().join(",")}`;
-    if (scope.lastDispatchedSignature === signature) {
-      await safeLog(
-        state,
-        "debug",
-        "specialists already dispatched for this gate signature; not respawning",
-        { sessionID: sessionId },
-      );
-      return [];
-    }
     // Review blocks only (DSH parity): a red tree needs the lead to fix
     // code first, and the gate already reports gate failures — burning
     // three child runs for findings the gate states would waste model
@@ -2007,14 +2099,48 @@ export default function (pi: PiApi): void {
         "- [dispatch] specialists unavailable (no session model): perform the pattern/style/correctness review inline and write the fresh review artifact.",
       ];
     }
-    // Record only actual dispatches: a missing model must not consume
-    // the signature, or a later block with a model would wrongly skip.
-    scope.lastDispatchedSignature = signature;
-    const lines = await Promise.all(
-      SPECIALIST_KINDS.map((kind) =>
+    // Briefs load once here (bounded: one small read per kind) and serve
+    // both the content-aware signature below and the child prompts: the
+    // same bytes identify the dispatch and instruct it, with no extra I/O.
+    // Order follows dispatch order.
+    const briefTexts = await Promise.all(
+      SPECIALIST_KINDS.map((kind) => loadSpecialistBrief(kind, directory)),
+    );
+    const signature = await computeSpecialistSignature({
+      reason,
+      changedFiles,
+      directory,
+      // Degraded identity must never dedup: an unknown session gets a
+      // fresh generation on every call, so its key can never repeat.
+      generation:
+        sessionId === "unknown"
+          ? `unknown:${unknownDispatchCounter++}`
+          : `${projectGeneration}:${sessionId}`,
+      reviewConfig: canonicalReviewConfig(state.config),
+      briefTexts,
+    });
+    if (signature !== null && scope.lastDispatchedSignature === signature) {
+      await safeLog(
+        state,
+        "debug",
+        "specialists already dispatched for this gate signature; not respawning",
+        { sessionID: sessionId },
+      );
+      await safeLog(state, "debug", "specialist-dispatch", {
+        sessionID: sessionId,
+        decision: "reused",
+        reason,
+        superseded: false,
+      });
+      return [];
+    }
+    const superseded = scope.lastDispatchedSignature !== null;
+    const results = await Promise.all(
+      SPECIALIST_KINDS.map((kind, index) =>
         spawnSpecialist({
           state,
           kind,
+          brief: briefTexts[index] ?? "",
           sessionId,
           changedFiles,
           gateSummary,
@@ -2025,8 +2151,23 @@ export default function (pi: PiApi): void {
         }),
       ),
     );
+    const lines = results.map((result) => result.line);
+    const successful = results.every((result) => result.ok);
+    if (signature !== null && successful) {
+      // Only a genuinely successful dispatch consumes the reuse key:
+      // spawn failure, timeout, or unparseable output must never pin a
+      // permanent successful-dedup key, and unreadable content (a null
+      // signature) never consults or records one.
+      scope.lastDispatchedSignature = signature;
+    }
     await safeLog(state, "info", `specialist reviews collected (${lines.length} kinds)`, {
       sessionID: sessionId,
+    });
+    await safeLog(state, "debug", "specialist-dispatch", {
+      sessionID: sessionId,
+      decision: successful ? "launched" : "failure",
+      reason,
+      superseded,
     });
     return lines;
   }

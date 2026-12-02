@@ -84,8 +84,10 @@ export interface HookState {
   /**
    * This session's gate-ignore hotlist (`/df-ignore` additions, bare form).
    * Session-scoped by design: permanence is an explicit act (`-s|--store`
-   * writes config instead). Mutated in place so the shared glob-matcher
-   * cache stays hot; read at every gate evaluation via `runCompletion`.
+   * writes config instead). Mutated in place by `dfIgnore`, which
+   * invalidates the array's shared glob-matcher compilation whenever the
+   * contents actually change; read at every gate evaluation via
+   * `runCompletion`.
    */
   sessionIgnores: string[];
   /**

@@ -1156,9 +1156,9 @@ claimed or implemented yet.
 - [x] 47.0 Consolidate all shared-core/OpenCode/DSH/Pi audit findings into one
   traceable plan, including correctness constraints, measured evidence,
   low-priority items, rejected caches, and test contracts.
-- [ ] 47.1 Slice 0: add fail-before correctness reproductions and content-free
+- [x] 47.1 Slice 0: add fail-before correctness reproductions and content-free
   observability; confirm each defect fails for the intended reason.
-- [ ] 47.2 Slice 1: WP-01 ignore-cache invalidation, WP-02 final-content lint
+- [x] 47.2 Slice 1: WP-01 ignore-cache invalidation, WP-02 final-content lint
   drain/identity, WP-03 whole-settlement Pi single-flight, and WP-04 fresh
   specialist identity foundation.
 - [ ] 47.3 Slice 2: direct-local-command guidance, eligibility/initialization

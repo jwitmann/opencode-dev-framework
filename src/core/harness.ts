@@ -318,8 +318,9 @@ export function mergeChangedFiles(trackerFiles: string[], gitFiles: string[]): s
  * matching pattern, or undefined. Mirrors `matchExclude` semantics — paths
  * resolve against the project directory, and patterns without a slash also
  * match basenames at any depth. Matchers compile once per pattern array via
- * the shared `compileGlobMatchers` cache, so callers pass the live arrays
- * (never a spread copy) to keep the cache hot.
+ * the shared `compileGlobMatchers` cache. The session array is mutated in
+ * place by `dfIgnore`, which invalidates its cached compilation on every
+ * effective change, so matching always reflects the current contents.
  */
 export function matchGateIgnore(
   config: ResolvedConfig,
@@ -617,8 +618,11 @@ export type CacheDecision = "hit" | "stored" | "cleared" | "miss" | "unused";
  * disables caching. Deletions fingerprint the deletion itself. Any other
  * unreadable state returns null — an unreadable input can never prove the
  * tree unchanged, so null forces a re-run (the safe direction).
+ *
+ * Also reused for specialist dispatch identity (plan 33 WP-04): scope
+ * content identity must never be names or mtimes alone.
  */
-async function fingerprintPath(directory: string, rel: string): Promise<string | null> {
+export async function fingerprintPath(directory: string, rel: string): Promise<string | null> {
   const full = join(directory, rel);
   let fileStat: Stats;
   try {
