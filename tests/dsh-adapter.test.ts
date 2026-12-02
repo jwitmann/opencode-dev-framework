@@ -2929,6 +2929,154 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
     expect(steerText(second)).toContain("FALLBACK-PROSE");
     expect(steerText(second)).not.toContain("(structured)");
   });
+
+  it("reuses delivered findings on an identical repeat block without respawning (plan 33 WP-12)", async () => {
+    writeConfig(directory, "profile: standard\n");
+    const { ctx, captured } = stubContext();
+    const started = withSubagents(ctx);
+    apply(ctx);
+    await blockOnce(captured);
+    expect(started).toHaveLength(3);
+    const names = (started as Array<Record<string, unknown>>).map(
+      (request) => request.name as string,
+    );
+    const noticeFor = (name: string, closing: string) => ({
+      role: "user",
+      content: [
+        {
+          type: "text",
+          text:
+            `Background subagent ${name} finished and will do no further ` +
+            `work unless you send it more. Its closing message: ${closing}`,
+        },
+      ],
+      source: { kind: "subagent" },
+    });
+    for (const [index, name] of names.entries()) {
+      await captured.preStep?.(
+        {
+          agent: { session: { header: { id: "ses-spec" } } },
+          messages: [noticeFor(name, `FINDING-${index}`)],
+          turn: 2,
+        },
+        async () => ({ kind: "enter", messages: [] }),
+      );
+    }
+    const stopAgain = async (turn: number) => {
+      const agent = {
+        steer: vi.fn(),
+        followup: vi.fn(),
+        session: { header: { id: "ses-spec" } },
+      };
+      await captured.stopping?.({ agent, turn });
+      expect(agent.steer).toHaveBeenCalledTimes(1);
+      return agent;
+    };
+    // Same files, same bytes: the findings fold, and the identical live
+    // signature suppresses a second fan-out. Without reuse this block
+    // would respawn all three finished kinds.
+    const second = await stopAgain(2);
+    expect(steerText(second)).toContain("FINDING-0");
+    expect(started).toHaveLength(3);
+    // Drift forces fresh eyes: a new file changes the scope, so all
+    // three kinds dispatch again under the new signature.
+    writeFileSync(join(directory, "more.ts"), "export const x = 1;\n");
+    const postNext = async () => ({ kind: "accept" as const });
+    await captured.post?.(
+      { name: "write", arguments: { file_path: "more.ts" } },
+      { isError: false },
+      postNext,
+    );
+    const third = await stopAgain(3);
+    expect(steerText(third)).not.toContain("FINDING-0");
+    expect(started).toHaveLength(6);
+  });
+
+  it("changed bytes dispatch fresh reviewers, never reused findings (plan 33 WP-12)", async () => {
+    writeConfig(directory, "profile: standard\n");
+    const { ctx, captured } = stubContext();
+    const started = withSubagents(ctx);
+    apply(ctx);
+    await blockOnce(captured);
+    expect(started).toHaveLength(3);
+    const names = (started as Array<Record<string, unknown>>).map(
+      (request) => request.name as string,
+    );
+    for (const name of names) {
+      await captured.preStep?.(
+        {
+          agent: { session: { header: { id: "ses-spec" } } },
+          messages: [
+            {
+              role: "user",
+              content: [
+                {
+                  type: "text",
+                  text:
+                    `Background subagent ${name} finished and will do no further ` +
+                    "work unless you send it more. Its closing message: STALE-FINDING",
+                },
+              ],
+              source: { kind: "subagent" },
+            },
+          ],
+          turn: 2,
+        },
+        async () => ({ kind: "enter", messages: [] }),
+      );
+    }
+    // Same paths, new bytes: the live signature differs, so all three
+    // kinds dispatch fresh. The just-collected findings still fold once.
+    writeFileSync(join(directory, "work.ts"), "export const x = 2; // changed\n");
+    const postNext = async () => ({ kind: "accept" as const });
+    await captured.post?.(
+      { name: "write", arguments: { file_path: "work.ts" } },
+      { isError: false },
+      postNext,
+    );
+    const second = {
+      steer: vi.fn(),
+      followup: vi.fn(),
+      session: { header: { id: "ses-spec" } },
+    };
+    await captured.stopping?.({ agent: second, turn: 2 });
+    expect(second.steer).toHaveBeenCalledTimes(1);
+    expect(steerText(second)).toContain("STALE-FINDING");
+    expect(steerText(second)).not.toContain("(reused");
+    expect(started).toHaveLength(6);
+  });
+
+  it("a partial dispatch never records the reuse key (plan 33 WP-12)", async () => {
+    writeConfig(directory, "profile: standard\n");
+    const { ctx, captured } = stubContext();
+    const started: Array<Record<string, unknown>> = [];
+    (ctx as unknown as Record<string, unknown>).subagents = {
+      getProvider: (name: string) => ({ name }),
+      startActivation: async (request: Record<string, unknown>) => {
+        started.push(request);
+        if ((request.label as string).includes("style-enforcer")) {
+          throw new Error("spawn exploded");
+        }
+        return { name: request.name };
+      },
+    };
+    apply(ctx);
+    await blockOnce(captured);
+    // Three attempts, one failure: the key must not pin a round it did
+    // not earn, so the identical repeat dispatches fresh, not reused.
+    expect(started).toHaveLength(3);
+    const second = {
+      steer: vi.fn(),
+      followup: vi.fn(),
+      session: { header: { id: "ses-spec" } },
+    };
+    await captured.stopping?.({ agent: second, turn: 2 });
+    expect(second.steer).toHaveBeenCalledTimes(1);
+    expect(steerText(second)).not.toContain("(reused");
+    // Two kinds still pending: only the failed kind retries.
+    expect(started).toHaveLength(4);
+    expect((started[3].label as string).includes("style-enforcer")).toBe(true);
+  });
 });
 
 describe("extractStructuredFindings (plan 27)", () => {

@@ -79,6 +79,10 @@ import {
   guardErrorDecision,
 } from "../../core/protect.js";
 
+import {
+  canonicalReviewConfig,
+  computeSpecialistSignature,
+} from "../../core/specialist-signature.js";
 import { renderDutyRoster } from "../../core/roster.js";
 import { loadConstitution } from "../../core/rules.js";
 import {
@@ -1133,6 +1137,15 @@ export function apply(ctx: DshContext): void {
   const dispatchedSpecialists = new Map<string, Map<SpecialistKind, string>>();
   const specialistFindings = new Map<string, string[]>();
   let specialistCounter = 0;
+  // Completed-dispatch reuse (plan 33 WP-12): the last fully-dispatched
+  // content-aware signature per session. A repeat block with a live-
+  // revalidated identical signature never respawns — pending children
+  // still report, and finished kinds were already reviewed under these
+  // exact bytes (their findings fold above). Drift, unreadable scope
+  // (null signature), and partial/failed dispatch (which never records)
+  // all dispatch fresh. Only the no-progress stand-down bounds identical
+  // repeats, exactly as before.
+  const dshDispatchedSignatures = new Map<string, string>();
   // Whether the read-only reviewer preset registered (plan 26.3). Set
   // asynchronously at apply; spawn reads it at dispatch time, so an
   // early block simply spawns preset-less and degrades gracefully.
@@ -1198,6 +1211,7 @@ export function apply(ctx: DshContext): void {
     changedFiles: string[],
     gateSummary: string,
     signal?: AbortSignal,
+    briefOverride?: string,
   ): Promise<string | null> {
     let subagents: DshSubagents | undefined;
     try {
@@ -1222,7 +1236,9 @@ export function apply(ctx: DshContext): void {
     try {
       specialistCounter += 1;
       const name = `${SPECIALIST_NAME_STEMS[kind]}-${specialistCounter}`;
-      const brief = await loadSpecialistBrief(kind, state.directory);
+      // Pre-loaded by the caller for the dispatch signature; loaded here
+      // only when the caller did not supply one.
+      const brief = briefOverride ?? (await loadSpecialistBrief(kind, state.directory));
       const prompt =
         `${brief}\n\nYou are investigating, not implementing: report findings ` +
         `as text, do not edit anything.\nChanged files under review:\n` +
@@ -1776,6 +1792,10 @@ export function apply(ctx: DshContext): void {
       // Fold collected specialist findings (plan 26), then clear: each
       // finding steers exactly one block, never a stale copy.
       let steerText = message;
+      // One stable scope snapshot for the fold record, the reuse check,
+      // and every reviewer below: the tracker may move across the awaits
+      // (plan 33 WP-12.2 — snapshot once, use everywhere).
+      const scopeFiles = state.tracker.getChangedFiles();
       const collected = specialistFindings.get(sessionID);
       if (collected !== undefined && collected.length > 0) {
         specialistFindings.delete(sessionID);
@@ -1799,28 +1819,58 @@ export function apply(ctx: DshContext): void {
         (state.config.profile === "standard" || state.config.profile === "strict") &&
         state.seams?.subagents === true
       ) {
-        const dispatched: string[] = [];
+        // Briefs feed both the content-aware signature and every child
+        // prompt: the same bytes identify the dispatch and instruct it.
+        const briefTexts: string[] = [];
         for (const kind of SPECIALIST_KINDS) {
-          if (pendingSpecialist(sessionID, kind) !== undefined) {
-            continue;
-          }
-          const name = await spawnSpecialist(
-            sessionID,
-            kind,
-            agent,
-            state.tracker.getChangedFiles(),
-            message,
-            signal,
-          );
-          if (name !== null) {
-            dispatched.push(name);
-          }
+          briefTexts.push(await loadSpecialistBrief(kind, state.directory));
         }
-        if (dispatched.length > 0) {
-          specialistLine =
-            `\n\nSpecialist review dispatched (${dispatched.join(", ")}): their ` +
-            "completion notices will arrive shortly — incorporate their findings " +
-            "alongside this summary before writing the review artifact.";
+        // Live revalidation (plan 33 WP-12.1): the signature fingerprints
+        // current scope bytes, config, and briefs right now. Equality with
+        // the last fully-dispatched signature proves nothing drifted.
+        const liveSignature = await computeSpecialistSignature({
+          reason: "review",
+          changedFiles: scopeFiles,
+          directory: state.directory,
+          generation: `${state.configMtime ?? "unmounted"}:${sessionID}`,
+          reviewConfig: canonicalReviewConfig(state.config),
+          briefTexts,
+        });
+        const storedSignature = dshDispatchedSignatures.get(sessionID);
+        if (liveSignature !== null && liveSignature === storedSignature) {
+          // Identical live scope: the last full dispatch already reviewed
+          // these exact bytes. No kind respawns — not pending ones (they
+          // still report) and not free ones (their review stands).
+        } else if (liveSignature === null || liveSignature !== storedSignature) {
+          const dispatched: string[] = [];
+          for (const [index, kind] of SPECIALIST_KINDS.entries()) {
+            if (pendingSpecialist(sessionID, kind) !== undefined) {
+              continue;
+            }
+            const name = await spawnSpecialist(
+              sessionID,
+              kind,
+              agent,
+              scopeFiles,
+              message,
+              signal,
+              briefTexts[index],
+            );
+            if (name !== null) {
+              dispatched.push(name);
+            }
+          }
+          // Only a complete dispatch records the reuse key: a partial or
+          // failed round must retry fresh, never pin a key it did not earn.
+          if (liveSignature !== null && dispatched.length === SPECIALIST_KINDS.length) {
+            dshDispatchedSignatures.set(sessionID, liveSignature);
+          }
+          if (dispatched.length > 0) {
+            specialistLine =
+              `\n\nSpecialist review dispatched (${dispatched.join(", ")}): their ` +
+              "completion notices will arrive shortly — incorporate their findings " +
+              "alongside this summary before writing the review artifact.";
+          }
         }
       }
       // Blocked: prevent termination by steering the gate summary into the
