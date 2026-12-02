@@ -1447,7 +1447,7 @@ describe("pi adapter slice 3: tracking and post-edit format/lint", () => {
     expect(patch?.content?.at(-1)?.text ?? "").toContain("[odf post-edit]");
   });
 
-  it("forwards the live abort signal to lint subprocesses", async () => {
+  it("never spawns lint into a pre-aborted turn", async () => {
     const dir = isolatedDir(FORMAT_LINT_CONFIG);
     writeProjectFile(dir, "a.ts");
     const controller = new AbortController();
@@ -1468,11 +1468,15 @@ describe("pi adapter slice 3: tracking and post-edit format/lint", () => {
       },
     };
     await handlers.session_start?.(startEvent(), ctx);
-    await handlers.tool_result?.(resultEvent("edit", { path: "a.ts", edits: [] }), ctx);
-    // A pre-aborted event reaches the linter already aborted: the combined
-    // post-edit signal tracks the event signal (plan 33 WP-13.2).
-    expect(captured.length).toBeGreaterThan(0);
-    expect(captured.some((call) => call.options?.signal?.aborted === true)).toBe(true);
+    const patch = await handlers.tool_result?.(
+      resultEvent("edit", { path: "a.ts", edits: [] }),
+      ctx,
+    );
+    // A pre-aborted event spawns nothing (plan 33 review hardening): the
+    // pre-abort short-circuit returns cancelled without calling exec, so
+    // no lint failure is reported and the patch carries no error.
+    expect(captured).toHaveLength(0);
+    expect(patch?.isError).toBeUndefined();
   });
 
   it("ignores unknown tools and stays dormant before any session start", async () => {
@@ -3008,6 +3012,51 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
     // (Identical-bytes reuse is covered by "dispatches once per gate
     // signature": a third identical block here would stand down on the
     // no-progress budget, not on dispatch identity.)
+  });
+
+  it("an aborted dispatch records no reuse key (plan 33 review hardening)", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const controller = new AbortController();
+    let markParked!: () => void;
+    const parked = new Promise<void>((resolve) => {
+      markParked = resolve;
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let firstSpawn = true;
+    const harness = await mountSlice6(dir, "s-1", {
+      model: { provider: "kimi-coding", id: "kimi-for-coding" },
+      signal: controller.signal,
+      onPiSpawn: () => {
+        if (firstSpawn) {
+          firstSpawn = false;
+          markParked();
+        }
+      },
+      gatePiSpawn: () => gate,
+    });
+    trackFile("a.ts", dir);
+    const pending = harness.settle(settleEvent());
+    await parked;
+    // Abort lands mid-dispatch while the children are parked: they still
+    // resolve successfully, but their findings are discarded downstream —
+    // so the round must pin no reuse key.
+    controller.abort();
+    release();
+    await pending;
+    const piCalls = () => harness.spawned.filter((call) => call.args.includes("--mode"));
+    expect(piCalls()).toHaveLength(3);
+    // Identical repeat on a live signal (same session, fresh ctx signal —
+    // the aborted controller stays dead by design) dispatches fresh
+    // reviewers instead of reusing the aborted round's discarded findings.
+    const retry = await harness.handlers.agent_before_settle?.(settleEvent(), {
+      ...harness.ctx,
+      signal: new AbortController().signal,
+    });
+    expect(retry?.continue).toBe(true);
+    expect(piCalls()).toHaveLength(6);
   });
 
   it("dispatches every block for unknown sessions, never deduping degraded identity", async () => {

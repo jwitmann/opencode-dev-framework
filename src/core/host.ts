@@ -39,11 +39,8 @@ export interface RunCommandOptions {
 export type RunCommand = (command: string[], options?: RunCommandOptions) => Promise<CommandResult>;
 
 /**
- * Live abort check (plan 33 WP-13). Reads `.aborted` fresh on every call:
- * unlike an inline `signal?.aborted === true` comparison placed after an
- * early return on the same expression (which TypeScript narrows to
- * `false`), this helper never goes stale under narrowing. An abort that
- * lands between two checks is always visible to the next call.
+ * Live abort check (plan 33 WP-13). Reads `.aborted` fresh on every call —
+ * callers must re-read it after each await rather than caching the boolean.
  */
 export function isAbortedSignal(signal?: AbortSignal): boolean {
   return signal?.aborted === true;

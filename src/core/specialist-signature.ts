@@ -75,18 +75,18 @@ export interface SpecialistSignatureInput {
  * scope file's content identity is unavailable. Scope fingerprints reuse
  * the pass-cache content encoding (`path:sha256:…`, `path:deleted`);
  * brief texts hash in memory. The returned key is a compact
- * `specialist/v1/<sha256>` over the canonical inputs.
+ * `specialist/v1:<sha256>` over the canonical inputs.
  */
 export async function computeSpecialistSignature(
   input: SpecialistSignatureInput,
 ): Promise<string | null> {
   const scope: string[] = [];
   for (const file of [...new Set(input.changedFiles)].sort()) {
-    const fingerprinted = await fingerprintPath(input.directory, file);
-    if (fingerprinted === null) {
+    const fingerprintedFile = await fingerprintPath(input.directory, file);
+    if (fingerprintedFile === null) {
       return null;
     }
-    scope.push(fingerprinted);
+    scope.push(fingerprintedFile);
   }
   const briefs = input.briefTexts.map((text) =>
     createHash("sha256").update(text, "utf8").digest("hex"),

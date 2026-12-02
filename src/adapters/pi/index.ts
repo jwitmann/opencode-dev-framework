@@ -828,6 +828,12 @@ export default function (pi: PiApi): void {
       if (head === undefined) {
         return { stdout: "", stderr: "empty command", exitCode: 127, timedOut: false };
       }
+      // Pre-abort short-circuit (plan 33 review hardening): never spawn
+      // into a dead turn — mirrors DSH runOverSubprocess and core
+      // runCommand, which both return a cancelled result without spawning.
+      if (isAbortedSignal(options.signal ?? signal)) {
+        return { stdout: "", stderr: "aborted", exitCode: 0, timedOut: false, cancelled: true };
+      }
       const exec = resolveExec(ctx);
       if (exec === undefined) {
         // Fallback path (plan 33 WP-13.2): the core runner honors the
@@ -1475,7 +1481,14 @@ export default function (pi: PiApi): void {
                       timeout,
                       signal: postEditAbort.signal,
                     });
-                    if (formatted.result?.cancelled === true) {
+                    // A host-exec kill on an aborted scope reads as a timeout
+                    // failure; it is the abort, not evidence. A completed
+                    // failure on an aborted scope still surfaces — it is
+                    // real evidence, and the replaced-project drain pins
+                    // that independence.
+                    const formatKilledOnAbort =
+                      postEditAbort.signal.aborted && formatted.result?.timedOut === true;
+                    if (formatted.result?.cancelled === true || formatKilledOnAbort) {
                       // An aborted formatter proves nothing: no positive
                       // feedback, no fault — the gate re-verifies (WP-13.2).
                       await safeLog(current, "debug", `format cancelled for ${filePath}`, {
@@ -1486,7 +1499,7 @@ export default function (pi: PiApi): void {
                     } else {
                       cycleReports.push(summarizeFormat(formatted));
                     }
-                    if (isFormatFailure(formatted)) {
+                    if (isFormatFailure(formatted) && !formatKilledOnAbort) {
                       await safeLog(current, "error", summarizeFormat(formatted), {
                         filePath,
                         command: formatted.command?.join(" "),
@@ -1502,7 +1515,10 @@ export default function (pi: PiApi): void {
                       precommitAvailable: current.precommitAvailable,
                       signal: postEditAbort.signal,
                     });
-                    if (linted.result?.cancelled === true) {
+                    // Same kill-vs-evidence split as the formatter above.
+                    const lintKilledOnAbort =
+                      postEditAbort.signal.aborted && linted.result?.timedOut === true;
+                    if (linted.result?.cancelled === true || lintKilledOnAbort) {
                       // An aborted lint proves nothing: never the only lint
                       // evidence (the gate backstop still runs), never
                       // positive same-turn feedback (WP-13.2).
@@ -1515,7 +1531,11 @@ export default function (pi: PiApi): void {
                       cycleReports.push(summarizeLint(linted));
                       cycleOutcomes.push(linted);
                     }
-                    if (!linted.skipped && linted.result?.cancelled !== true) {
+                    if (
+                      !linted.skipped &&
+                      linted.result?.cancelled !== true &&
+                      !lintKilledOnAbort
+                    ) {
                       await safeLog(
                         current,
                         isLintFailure(linted) ? "error" : "info",
@@ -1775,6 +1795,7 @@ export default function (pi: PiApi): void {
                 return runCommand([command, ...args], {
                   cwd: current.directory,
                   timeout: SPECIALIST_TIMEOUT_MS / 1000,
+                  signal,
                 }).then((result) => ({
                   stdout: result.stdout,
                   stderr: result.stderr,
@@ -2295,11 +2316,14 @@ export default function (pi: PiApi): void {
     );
     const lines = results.map((result) => result.line);
     const successful = results.every((result) => result.ok);
-    if (signature !== null && successful) {
+    if (signature !== null && successful && !isAbortedSignal(signal)) {
       // Only a genuinely successful dispatch consumes the reuse key:
       // spawn failure, timeout, or unparseable output must never pin a
       // permanent successful-dedup key, and unreadable content (a null
-      // signature) never consults or records one.
+      // signature) never consults or records one. An aborted round records
+      // nothing even when every child launched: its findings are discarded
+      // downstream, so a pinned key would let the next identical block
+      // reuse an empty round.
       scope.lastDispatchedSignature = signature;
     }
     await safeLog(state, "info", `specialist reviews collected (${lines.length} kinds)`, {

@@ -478,7 +478,7 @@ function runOverSubprocess(ctx: DshContext, directory: string) {
         stderr,
         exitCode: outcome.exitCode ?? 1,
         timedOut,
-        cancelled: outerAborted || undefined,
+        cancelled: outerAborted ? true : undefined,
       };
     } catch (error) {
       if (outerAborted) {
@@ -1820,6 +1820,10 @@ export function apply(ctx: DshContext): void {
         DSH_SKILL_ROOTS[0],
       );
       if (message === null) {
+        // Pass/standdown consumes the round: drop the reuse key for parity
+        // with Pi, so a byte-identical re-edit never reuses already-consumed
+        // findings (plan 33 review hardening).
+        dshDispatchedSignatures.delete(sessionID);
         return;
       }
       // Fold collected specialist findings (plan 26), then clear: each
@@ -1883,12 +1887,15 @@ export function apply(ctx: DshContext): void {
           reviewConfig: canonicalReviewConfig(state.config),
           briefTexts,
         });
+        // Reuse when the live signature matches the last fully-dispatched
+        // key (identical live scope: the last full dispatch already reviewed
+        // these exact bytes — no kind respawns); otherwise dispatch fresh.
         const storedSignature = dshDispatchedSignatures.get(sessionID);
-        if (liveSignature !== null && liveSignature === storedSignature) {
-          // Identical live scope: the last full dispatch already reviewed
-          // these exact bytes. No kind respawns — not pending ones (they
-          // still report) and not free ones (their review stands).
-        } else if (liveSignature === null || liveSignature !== storedSignature) {
+        // The degraded turn-unknown identity is stable across turns, so it
+        // never reuses: without a real turn number the key cannot prove the
+        // last dispatch belongs to this turn.
+        const reusableIdentity = !sessionID.startsWith("turn-");
+        if (liveSignature === null || liveSignature !== storedSignature || !reusableIdentity) {
           const dispatched: string[] = [];
           for (const [index, kind] of SPECIALIST_KINDS.entries()) {
             if (pendingSpecialist(sessionID, kind) !== undefined) {
@@ -1911,7 +1918,14 @@ export function apply(ctx: DshContext): void {
           }
           // Only a complete dispatch records the reuse key: a partial or
           // failed round must retry fresh, never pin a key it did not earn.
-          if (liveSignature !== null && dispatched.length === SPECIALIST_KINDS.length) {
+          // An aborted round records nothing even when every child launched:
+          // findings gathered after the abort are discarded downstream, so a
+          // pinned key would let the next identical block reuse an empty round.
+          if (
+            liveSignature !== null &&
+            dispatched.length === SPECIALIST_KINDS.length &&
+            !isAbortedSignal(signal)
+          ) {
             dshDispatchedSignatures.set(sessionID, liveSignature);
           }
           if (dispatched.length > 0) {

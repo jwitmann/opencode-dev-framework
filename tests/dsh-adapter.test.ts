@@ -3146,6 +3146,214 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
     await blockOnce(captured);
     expect(probes).toBe(1);
   });
+
+  it("degraded turn-unknown identity never reuses across turns (plan 33 review hardening)", async () => {
+    writeConfig(directory, "profile: standard\n");
+    const { ctx, captured } = stubContext();
+    const started = withSubagents(ctx);
+    apply(ctx);
+    writeFileSync(join(directory, "work.ts"), "export const x = 1;\n");
+    const postNext = async () => ({ kind: "accept" as const });
+    await captured.post?.(
+      { name: "write", arguments: { file_path: "work.ts" } },
+      { isError: false },
+      postNext,
+    );
+    // No session header, no agent id, no turn number: the degraded
+    // `turn-unknown` identity is stable across calls, so it must never
+    // prove a past dispatch belongs to this turn.
+    const noIdentity = () => ({ steer: vi.fn(), followup: vi.fn() });
+    const first = noIdentity();
+    await captured.stopping?.({ agent: first });
+    expect(first.steer).toHaveBeenCalledTimes(1);
+    expect(started).toHaveLength(3);
+    const names = (started as Array<Record<string, unknown>>).map(
+      (request) => request.name as string,
+    );
+    for (const [index, name] of names.entries()) {
+      await captured.preStep?.(
+        {
+          agent: noIdentity(),
+          messages: [
+            {
+              role: "user",
+              content: [
+                {
+                  type: "text",
+                  text:
+                    `Background subagent ${name} finished and will do no further ` +
+                    `work unless you send it more. Its closing message: FINDING-${index}`,
+                },
+              ],
+              source: { kind: "subagent" },
+            },
+          ],
+        },
+        async () => ({ kind: "enter", messages: [] }),
+      );
+    }
+    const second = noIdentity();
+    await captured.stopping?.({ agent: second });
+    expect(second.steer).toHaveBeenCalledTimes(1);
+    // Identical bytes, completed round — but the degraded identity pins
+    // nothing, so all three kinds dispatch fresh.
+    expect(started).toHaveLength(6);
+  });
+
+  it("a pass clears the reuse key so identical bytes dispatch fresh (plan 33 review hardening)", async () => {
+    writeConfig(directory, "profile: standard\n");
+    const { ctx, captured } = stubContext();
+    const started = withSubagents(ctx);
+    apply(ctx);
+    await blockOnce(captured);
+    expect(started).toHaveLength(3);
+    const names = (started as Array<Record<string, unknown>>).map(
+      (request) => request.name as string,
+    );
+    for (const [index, name] of names.entries()) {
+      await captured.preStep?.(
+        {
+          agent: { session: { header: { id: "ses-spec" } } },
+          messages: [
+            {
+              role: "user",
+              content: [
+                {
+                  type: "text",
+                  text:
+                    `Background subagent ${name} finished and will do no further ` +
+                    `work unless you send it more. Its closing message: FINDING-${index}`,
+                },
+              ],
+              source: { kind: "subagent" },
+            },
+          ],
+          turn: 2,
+        },
+        async () => ({ kind: "enter", messages: [] }),
+      );
+    }
+    // A substantive review artifact passes the gate and consumes the round.
+    const artifact = join(directory, ".dev-framework", "review.md");
+    mkdirSync(dirname(artifact), { recursive: true });
+    writeFileSync(
+      artifact,
+      "Scope: work.ts was edited for the pass-clears-key test. " +
+        "Findings: pattern-guardian found no duplicated abstractions, style-enforcer found no " +
+        "style violations, code-reviewer found no correctness defects, and the lead checked " +
+        "the relevant evidence. Resolutions: no blocking findings remained after the review. " +
+        "Verification: the gate commands were observed passing with exit 0.",
+    );
+    const passing = {
+      steer: vi.fn(),
+      followup: vi.fn(),
+      session: { header: { id: "ses-spec" } },
+    };
+    await captured.stopping?.({ agent: passing, turn: 2 });
+    // Re-break with identical bytes and no artifact: the consumed round
+    // must not be reused — fresh reviewers dispatch.
+    rmSync(artifact);
+    writeFileSync(join(directory, "work.ts"), "export const x = 1;\n");
+    await captured.post?.(
+      { name: "write", arguments: { file_path: "work.ts" } },
+      { isError: false },
+      async () => ({ kind: "accept" as const }),
+    );
+    const rebroke = {
+      steer: vi.fn(),
+      followup: vi.fn(),
+      session: { header: { id: "ses-spec" } },
+    };
+    await captured.stopping?.({ agent: rebroke, turn: 3 });
+    expect(rebroke.steer).toHaveBeenCalledTimes(1);
+    expect(steerText(rebroke)).not.toContain("(reused");
+    expect(started).toHaveLength(6);
+  });
+
+  it("an aborted round records no reuse key (plan 33 review hardening)", async () => {
+    writeConfig(directory, "profile: standard\n");
+    const { ctx, captured } = stubContext();
+    const started: Array<Record<string, unknown>> = [];
+    let markParked!: () => void;
+    const parked = new Promise<void>((resolve) => {
+      markParked = resolve;
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let firstSpawn = true;
+    (ctx as unknown as Record<string, unknown>).subagents = {
+      getProvider: (name: string) => ({ name }),
+      startActivation: async (request: Record<string, unknown>) => {
+        if (firstSpawn) {
+          firstSpawn = false;
+          markParked();
+        }
+        await gate;
+        started.push(request);
+        return { name: request.name };
+      },
+    };
+    apply(ctx);
+    writeFileSync(join(directory, "work.ts"), "export const x = 1;\n");
+    await captured.post?.(
+      { name: "write", arguments: { file_path: "work.ts" } },
+      { isError: false },
+      async () => ({ kind: "accept" as const }),
+    );
+    const controller = new AbortController();
+    const first = {
+      steer: vi.fn(),
+      followup: vi.fn(),
+      session: { header: { id: "ses-spec" } },
+    };
+    const pending = captured.stopping?.({ agent: first, turn: 2, signal: controller.signal });
+    await parked;
+    // Abort lands mid-dispatch while the children are parked: they still
+    // resolve, but the round pins no reuse key and steers nothing.
+    controller.abort();
+    release();
+    await pending;
+    expect(first.steer).not.toHaveBeenCalled();
+    expect(started).toHaveLength(3);
+    const names = (started as Array<Record<string, unknown>>).map(
+      (request) => request.name as string,
+    );
+    for (const [index, name] of names.entries()) {
+      await captured.preStep?.(
+        {
+          agent: { session: { header: { id: "ses-spec" } } },
+          messages: [
+            {
+              role: "user",
+              content: [
+                {
+                  type: "text",
+                  text:
+                    `Background subagent ${name} finished and will do no further ` +
+                    `work unless you send it more. Its closing message: FINDING-${index}`,
+                },
+              ],
+              source: { kind: "subagent" },
+            },
+          ],
+          turn: 2,
+        },
+        async () => ({ kind: "enter", messages: [] }),
+      );
+    }
+    // Identical repeat on a live signal dispatches fresh instead of
+    // reusing the aborted round's discarded findings.
+    const second = {
+      steer: vi.fn(),
+      followup: vi.fn(),
+      session: { header: { id: "ses-spec" } },
+    };
+    await captured.stopping?.({ agent: second, turn: 3, signal: new AbortController().signal });
+    expect(second.steer).toHaveBeenCalledTimes(1);
+    expect(started).toHaveLength(6);
+  });
 });
 
 describe("extractStructuredFindings (plan 27)", () => {

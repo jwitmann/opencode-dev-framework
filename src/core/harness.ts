@@ -1001,9 +1001,17 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
     return disabled;
   }
 
-  const gitFiles = await gitChangedFiles(run, directory);
   // A pre-aborted evaluation discovers nothing: return before any gate
-  // command, review read, or cache decision (plan 33 WP-13).
+  // command (including the git discovery below), review read, or cache
+  // decision (plan 33 WP-13).
+  if (isAbortedSignal(deps.signal)) {
+    return cancelledInspection(
+      filterGateIgnored(config, deps.sessionIgnores ?? [], trackerFiles, directory),
+    );
+  }
+  const gitFiles = await gitChangedFiles(run, directory);
+  // An abort that landed during git discovery also ends the evaluation:
+  // the re-read (not a cached boolean) honors aborts that arrived mid-await.
   if (isAbortedSignal(deps.signal)) {
     return cancelledInspection(
       filterGateIgnored(
