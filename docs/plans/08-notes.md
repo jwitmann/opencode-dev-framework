@@ -2201,8 +2201,12 @@ Conditional/measure-first dispositions (go/no-go):
   the stop condition holds, per-session mechanism retained.
 - WP-18 lifecycle cleanup: DEFERRED — no verified host session-end/deleted
   events and no demonstrated many-session cost.
-- Review-coverage regex/scan CPU: NO-GO — never profiled; optimization would
-  risk escaped-path matching for unknown gain.
+- Review-coverage regex/scan CPU: LANDED as a simplification, not a
+  claimed speedup — `findUncoveredFiles` skips the per-file regex build
+  when the literal path is absent from the content (miss-case 50x faster
+  on a scratch bench; hit-case within noise). Exact-results preservation
+  (substring is necessary for the boundary-guarded literal match) pinned
+  by the existing boundary-trap tests (`src/b-a.ts`, `src/a.tsx`, case).
 - DSH subprocess output materialization: NO-GO — no per-consumer diagnostics
   contract; truncating gate failures to save memory is not justified.
 - Absent Pi goal-provider probing: LEAVE UNCHANGED per plan (supports
@@ -2217,8 +2221,14 @@ Conditional/measure-first dispositions (go/no-go):
 - WP-16 null-constitution caching: NOT LANDED — caching null needs
   file-input invalidation semantics the plan leaves open; repeated probes
   stand.
-- WP-16 OpenCode child-ancestry lookup sharing: NOT LANDED — no measurement
-  of concurrent first-lookup cost.
+- WP-16 OpenCode child-ancestry lookup sharing: LANDED — concurrent
+  first-walks share one in-flight promise (identity-guarded settle
+  cleanup); generation-guarded commit so a `session.deleted` eviction
+  mid-walk neither joins post-eviction callers nor commits stale state.
+  Eviction rides the existing `clearSessionDirectory` path, already wired
+  to `session.deleted` in the OpenCode adapter. Fail-sensitive pins for
+  sharing and mid-walk deletion; walk cannot reject (all awaits guarded),
+  so no rejection fan-out.
 - WP-14 killed-path scratch dirs: documented choice — a kill proves neither
   death nor winner (watchdog may outrun a live child; host may ignore
   abort), so settled-failure cleanup skips the killed path by design.
