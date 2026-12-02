@@ -1586,9 +1586,8 @@ describe("pi adapter slice 3: tracking and post-edit format/lint", () => {
     writeProjectFile(dir, "a.ts");
     const spawned: string[][] = [];
     // Rendezvous: the first format call waits until the sibling result
-    // has arrived, forcing the interleaving the drain exists for (the
-    // second arrival lands while the first lint is still checking old
-    // bytes). Under the old whole-operation skip the second result was
+    // has arrived, forcing a second arrival during the first format/lint
+    // cycle. Under the old whole-operation skip the second result was
     // dropped and its final bytes never linted.
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
@@ -1630,6 +1629,71 @@ describe("pi adapter slice 3: tracking and post-edit format/lint", () => {
     expect(second?.isError).toBe(true);
     expect(first?.content?.at(-1)?.text ?? "").toContain("finding: bad");
     expect(second?.content?.at(-1)?.text ?? "").toContain("finding: bad");
+  });
+
+  async function runCrossSessionDrainRace(
+    shutdown: "older" | "newer",
+  ): Promise<Array<{ sessionId: string; bytes: string }>> {
+    const dir = isolatedDir('profile: standard\ncommands:\n  lint: "lint-stub {file}"\n');
+    writeFileSync(join(dir, "a.ts"), "v1\n", "utf8");
+    const calls: Array<{ sessionId: string; bytes: string }> = [];
+    let markFirstLint!: () => void;
+    const firstLint = new Promise<void>((resolve) => {
+      markFirstLint = resolve;
+    });
+    let releaseFirstLint!: () => void;
+    const held = new Promise<void>((resolve) => {
+      releaseFirstLint = resolve;
+    });
+    const { pi, handlers, notified } = stubApi();
+    piFactory(pi);
+    const execFor =
+      (sessionId: string): ExecImpl =>
+      async (command, _args, _options) => {
+        if (command === "lint-stub") {
+          calls.push({ sessionId, bytes: readFileSync(join(dir, "a.ts"), "utf8") });
+          if (sessionId === "s-A" && calls.length === 1) {
+            markFirstLint();
+            await held;
+          }
+        }
+        return { stdout: "", stderr: "", code: 0, killed: false };
+      };
+    const ctxA = stubCtx(dir, "s-A", notified, false, execFor("s-A"));
+    const ctxB = stubCtx(dir, "s-B", notified, false, execFor("s-B"));
+    await handlers.session_start?.(startEvent(), ctxA);
+    await handlers.session_start?.(startEvent(), ctxB);
+    const first = handlers.tool_result?.(
+      resultEvent("write", { path: "a.ts", content: "v1" }),
+      ctxA,
+    );
+    await firstLint;
+    writeFileSync(join(dir, "a.ts"), "v2\n", "utf8");
+    // The default fixture deliberately reuses one toolCallId. Result
+    // ownership comes from each handler call, not an ID-based early return.
+    const second = handlers.tool_result?.(resultEvent("edit", { path: "a.ts", edits: [] }), ctxB);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await handlers.session_shutdown?.(
+      { type: "session_shutdown", reason: "quit" },
+      shutdown === "older" ? ctxA : ctxB,
+    );
+    releaseFirstLint();
+    await Promise.all([first, second]);
+    return calls;
+  }
+
+  it("runs trailing same-file work with the newest session's live context", async () => {
+    expect(await runCrossSessionDrainRace("older")).toEqual([
+      { sessionId: "s-A", bytes: "v1\n" },
+      { sessionId: "s-B", bytes: "v2\n" },
+    ]);
+  });
+
+  it("falls back to a live arrival when the newest session shuts down", async () => {
+    expect(await runCrossSessionDrainRace("newer")).toEqual([
+      { sessionId: "s-A", bytes: "v1\n" },
+      { sessionId: "s-A", bytes: "v2\n" },
+    ]);
   });
 
   it("fails open when guard evaluation itself throws", async () => {
@@ -3135,6 +3199,65 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
     });
     expect(retry?.continue).toBe(true);
     expect(piCalls()).toHaveLength(6);
+  });
+
+  it("restores a prior reuse key when abort lands after reviewer collection", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const controller = new AbortController();
+    let abortOnCollection = false;
+    const spy = vi.spyOn(console, "warn").mockImplementation((text: unknown) => {
+      if (abortOnCollection && String(text).includes("specialist reviews collected")) {
+        controller.abort();
+      }
+    });
+    try {
+      const harness = await mountSlice6(dir, "s-1", {
+        model: { provider: "kimi-coding", id: "kimi-for-coding" },
+        signal: controller.signal,
+      });
+      const piCalls = () => harness.spawned.filter((call) => call.args.includes("--mode"));
+      const resetPolicyBudget = async () => {
+        // Isolate specialist identity from the core no-progress stand-down:
+        // repeated review blocks intentionally share one reason and file set.
+        await getActiveState()?.stuckSnapshots.clear("s-1");
+        await getActiveState()?.blocks.clear("s-1");
+      };
+      const settleLive = () =>
+        harness.handlers.agent_before_settle?.(settleEvent(), {
+          ...harness.ctx,
+          signal: new AbortController().signal,
+        });
+      writeFileSync(join(dir, "a.ts"), "v1\n", "utf8");
+      getActiveState()?.tracker.add("a.ts", dir);
+      expect((await harness.settle(settleEvent()))?.continue).toBe(true);
+      expect(piCalls()).toHaveLength(3);
+      await resetPolicyBudget();
+
+      // A different signature earns a key, then aborts after collection.
+      abortOnCollection = true;
+      writeFileSync(join(dir, "a.ts"), "v2\n", "utf8");
+      getActiveState()?.tracker.add("a.ts", dir);
+      expect(await harness.settle(settleEvent())).toBeUndefined();
+      expect(piCalls()).toHaveLength(6);
+      abortOnCollection = false;
+      await resetPolicyBudget();
+
+      // Rolling back to the prior bytes must restore the prior non-null key:
+      // a null key would respawn here instead of reusing the delivered round.
+      writeFileSync(join(dir, "a.ts"), "v1\n", "utf8");
+      getActiveState()?.tracker.add("a.ts", dir);
+      expect((await settleLive())?.continue).toBe(true);
+      expect(piCalls()).toHaveLength(6);
+      await resetPolicyBudget();
+
+      // The aborted v2 round itself pinned nothing, so v2 dispatches fresh.
+      writeFileSync(join(dir, "a.ts"), "v2\n", "utf8");
+      getActiveState()?.tracker.add("a.ts", dir);
+      expect((await settleLive())?.continue).toBe(true);
+      expect(piCalls()).toHaveLength(9);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("dispatches every block for unknown sessions, never deduping degraded identity", async () => {

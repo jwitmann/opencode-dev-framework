@@ -105,6 +105,18 @@ describe("block store (Phase 23)", () => {
     expect(await store.increment("s")).toBe(1);
   });
 
+  it("set restores an observed count through storage and the live map", async () => {
+    const { storage, data } = stubStorage();
+    const shared = new Map<string, number>();
+    const store = createBlockStore(storage, shared);
+    await store.increment("s");
+    await store.increment("s");
+    await store.set("s", 1);
+    expect(await store.get("s")).toBe(1);
+    expect(shared.get("s")).toBe(1);
+    expect(data.get(`${BLOCK_COUNT_KEY_PREFIX}s`)).toBe(1);
+  });
+
   it("write-through cache keeps the shared map live for status rendering", async () => {
     const { storage } = stubStorage();
     const shared = new Map<string, number>();

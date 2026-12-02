@@ -21,7 +21,7 @@ import { createHash } from "node:crypto";
 import type { Stats } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, normalize, relative } from "node:path";
-import type { BlockStore, StuckSnapshotStore } from "./block-store.js";
+import type { BlockStore, StuckSnapshot, StuckSnapshotStore } from "./block-store.js";
 import { compileGlobMatchers } from "./command-utils.js";
 import { type ChangedFileTracker, type GateReport, runGate, summarizeGate } from "./gate.js";
 import type { RunCommand } from "./host.js";
@@ -314,9 +314,14 @@ export function parseGitStatusPorcelain(stdout: string): string[] {
  * a git work tree or git is unavailable — the event tracker remains the
  * primary source in that case.
  */
-export async function gitChangedFiles(run: RunCommand, cwd: string): Promise<string[]> {
+export async function gitChangedFiles(
+  run: RunCommand,
+  cwd: string,
+  signal?: AbortSignal,
+): Promise<string[]> {
   const result = await run(["git", "status", "--porcelain=v1", "--untracked-files=normal"], {
     cwd,
+    signal,
   });
   if (result.timedOut || result.exitCode !== 0) return [];
   return parseGitStatusPorcelain(result.stdout);
@@ -823,6 +828,7 @@ async function tryReviewFirstDeferral(args: {
   getTrackerFiles?: () => string[];
   getTrackerGeneration?: () => number;
   trackerGeneration?: number;
+  signal?: AbortSignal;
 }): Promise<CompletionInspection | null> {
   const { run, config, directory, changedFiles, reviewRequired, weakenings } = args;
   if (!reviewRequired || weakenings.length > 0) return null;
@@ -834,7 +840,7 @@ async function tryReviewFirstDeferral(args: {
     return null;
   }
   const early = await readReviewAssessment(directory, changedFiles);
-  if (early.state === "present") return null;
+  if (early.state === "present" || isAbortedSignal(args.signal)) return null;
 
   // Revalidate around the cheap awaits above. A source, review, or
   // pre-flight mutation during assessment must not settle a stale verdict
@@ -850,7 +856,8 @@ async function tryReviewFirstDeferral(args: {
     sortedLatestTrackerFiles.length === changedFiles.length &&
     sortedLatestTrackerFiles.every((file, index) => file === changedFiles[index]);
   if (!generationStable || !trackerStable) return null;
-  const latestGitFiles = await gitChangedFiles(run, directory);
+  const latestGitFiles = await gitChangedFiles(run, directory, args.signal);
+  if (isAbortedSignal(args.signal)) return null;
   const currentFiles = filterGateIgnored(
     config,
     args.sessionIgnores ?? [],
@@ -874,6 +881,7 @@ async function tryReviewFirstDeferral(args: {
   // assessment await bumps generation without changing the file list, so
   // re-read synchronously and fall through rather than settling stale.
   if (args.getTrackerGeneration?.() !== args.trackerGeneration) return null;
+  if (isAbortedSignal(args.signal)) return null;
 
   if (args.passCache !== undefined) {
     args.passCache.key = null;
@@ -1009,7 +1017,7 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
       filterGateIgnored(config, deps.sessionIgnores ?? [], trackerFiles, directory),
     );
   }
-  const gitFiles = await gitChangedFiles(run, directory);
+  const gitFiles = await gitChangedFiles(run, directory, deps.signal);
   // An abort that landed during git discovery also ends the evaluation:
   // the re-read (not a cached boolean) honors aborts that arrived mid-await.
   if (isAbortedSignal(deps.signal)) {
@@ -1086,7 +1094,9 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
       getTrackerFiles: deps.getTrackerFiles,
       getTrackerGeneration: deps.getTrackerGeneration,
       trackerGeneration,
+      signal: deps.signal,
     });
+    if (isAbortedSignal(deps.signal)) return cancelledInspection(changedFiles);
     if (deferred !== null) return deferred;
   }
 
@@ -1097,6 +1107,7 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
     deps.passCache !== undefined
       ? await passCacheKey(config, directory, changedFiles, reviewRequired)
       : null;
+  if (isAbortedSignal(deps.signal)) return cancelledInspection(changedFiles);
 
   const stabilityStep = {
     name: "stability",
@@ -1112,13 +1123,14 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
       return { stable: true, currentFiles: changedFiles };
     }
     const latestTrackerFiles = deps.getTrackerFiles?.() ?? trackerFiles;
-    const latestGitFiles = await gitChangedFiles(run, directory);
+    const latestGitFiles = await gitChangedFiles(run, directory, deps.signal);
     const currentFiles = filterGateIgnored(
       config,
       deps.sessionIgnores ?? [],
       mergeChangedFiles(latestTrackerFiles, latestGitFiles),
       directory,
     );
+    if (isAbortedSignal(deps.signal)) return { stable: false, currentFiles };
     const currentFingerprint = await passCacheKey(config, directory, currentFiles, reviewRequired);
     // The Git/stat awaits above are themselves race windows. Read the live
     // tracker again synchronously after the last await: its generation
@@ -1161,6 +1173,7 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
   ) {
     if (fingerprint !== null && fingerprint === cachedKey) {
       const { stable, currentFiles } = await revalidate();
+      if (isAbortedSignal(deps.signal)) return cancelledInspection(currentFiles);
       if (stable) {
         return {
           changedFiles,
@@ -1213,12 +1226,14 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
     : { state: "present", uncovered: [], predatesChanges: false };
   const reviewState = reviewAssessment.state;
   const reviewMissing = reviewRequired && reviewState !== "present";
+  if (isAbortedSignal(deps.signal)) return cancelledInspection(changedFiles);
 
   // A clean command run proves only the tree it actually saw. Re-read the
   // live tracker, Git set, file stats, config inputs, and review artifact
   // after every gate/review await: an edit landing mid-run must retry, not
   // settle as PASS and store a cache entry over stale evidence.
   const { stable, currentFiles } = await revalidate();
+  if (isAbortedSignal(deps.signal)) return cancelledInspection(currentFiles);
 
   // Settle-time pre-flight backstop: the `tool.execute.before` hook gates
   // edit/write/patch, but shell redirects and scripts can change files
@@ -1310,6 +1325,24 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
  */
 export async function evaluateCompletion(deps: CompletionDeps): Promise<CompletionVerdict> {
   const { run, config, directory, sessionID, tracker, blockCounts, stuckSnapshots } = deps;
+  const passCacheBefore =
+    deps.passCache === undefined
+      ? undefined
+      : { key: deps.passCache.key, summary: deps.passCache.summary };
+  const cancelled = (changedFiles: string[]): CompletionVerdict => {
+    // Inspection normally avoids cache writes on abort. Restoring the exact
+    // incoming values also covers an abort racing a cache decision that had
+    // just completed at the inspection/policy boundary.
+    if (deps.passCache !== undefined && passCacheBefore !== undefined) {
+      deps.passCache.key = passCacheBefore.key;
+      deps.passCache.summary = passCacheBefore.summary;
+    }
+    return {
+      decision: "cancelled",
+      changedFiles,
+      summary: "completion gate cancelled (aborted); no verdict recorded — retry the evaluation.",
+    };
+  };
 
   if (config.profile === "off" || !config.gate) {
     return { decision: "pass", changedFiles: [] };
@@ -1318,12 +1351,17 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
   // A pre-aborted evaluation decides nothing: no inspection, no counters,
   // no block accounting, no cache effect (plan 33 WP-13).
   if (isAbortedSignal(deps.signal)) {
-    return {
-      decision: "cancelled",
-      changedFiles: tracker.getChangedFiles(),
-      summary: "completion gate cancelled (aborted); no verdict recorded — retry the evaluation.",
-    };
+    return cancelled(tracker.getChangedFiles());
   }
+
+  // Capture rollback state before inspection. In particular, PASS cleanup
+  // must not add fresh awaits between inspection's stability proof and its
+  // synchronous tracker commit: a same-file re-edit in that window would be
+  // removed without ever having been validated.
+  const policySnapshotBefore = await stuckSnapshots.get(sessionID);
+  if (isAbortedSignal(deps.signal)) return cancelled(tracker.getChangedFiles());
+  const policyBlockCountBefore = await blockCounts.get(sessionID);
+  if (isAbortedSignal(deps.signal)) return cancelled(tracker.getChangedFiles());
 
   const inspection = await inspectCompletion({
     run,
@@ -1348,11 +1386,7 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
   // updates: a cancelled evaluation must not become exit 127, an
   // ordinary red gate, a skipped PASS, or an empty successful result.
   if (inspection.cancelled === true || isAbortedSignal(deps.signal)) {
-    return {
-      decision: "cancelled",
-      changedFiles: inspection.changedFiles,
-      summary: inspection.summary,
-    };
+    return cancelled(inspection.changedFiles);
   }
   const { changedFiles, report } = inspection;
   const gateFailed = report.ran && !report.ok;
@@ -1388,19 +1422,59 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
       review: inspection.reviewRequired ? inspection.reviewState : "not-required",
     });
 
+  const restoreAccounting = async (
+    count: number,
+    snapshot: StuckSnapshot | undefined,
+  ): Promise<void> => {
+    if (count === 0) {
+      await blockCounts.clear(sessionID);
+    } else {
+      await blockCounts.set(sessionID, count);
+    }
+    if (snapshot === undefined) {
+      await stuckSnapshots.clear(sessionID);
+    } else {
+      await stuckSnapshots.record(sessionID, snapshot);
+    }
+  };
+  const cancelPolicyMutation = async (
+    count: number,
+    snapshot: StuckSnapshot | undefined,
+    trackedBefore?: string[],
+  ): Promise<CompletionVerdict> => {
+    // Re-add only entries this evaluation actually removed. Edits that
+    // arrived concurrently remain tracked, and Git-only files never become
+    // synthetic tracker entries merely because a pass was rolled back.
+    for (const file of trackedBefore ?? []) {
+      if (!tracker.has(file, directory)) tracker.add(file, directory);
+    }
+    await restoreAccounting(count, snapshot);
+    return cancelled(changedFiles);
+  };
+
   if (!gateFailed && !reviewMissing && !preflightOpen && !weakened) {
+    const trackedBefore = tracker.getChangedFiles();
     // Per-session verdict on a shared per-directory tracker: remove only
     // the evaluated snapshot so other sessions' not-yet-evaluated files
     // survive the pass. Git-tracked files re-merge on the next inspection
     // anyway; this matters for gitignored tracker-only files.
     tracker.removeFiles(changedFiles, directory);
     await blockCounts.clear(sessionID);
+    if (isAbortedSignal(deps.signal)) {
+      return cancelPolicyMutation(policyBlockCountBefore, policySnapshotBefore, trackedBefore);
+    }
     await stuckSnapshots.clear(sessionID);
+    if (isAbortedSignal(deps.signal)) {
+      return cancelPolicyMutation(policyBlockCountBefore, policySnapshotBefore, trackedBefore);
+    }
     // Skipped evaluations stay silent: they ran no commands and consulted
     // no cache, so there is nothing to count (and the skip path asserts
     // zero log entries).
     if (!inspection.skipped) {
       await emitCounters("pass", "none");
+      if (isAbortedSignal(deps.signal)) {
+        return cancelPolicyMutation(policyBlockCountBefore, policySnapshotBefore, trackedBefore);
+      }
     }
     return {
       decision: "pass",
@@ -1419,7 +1493,9 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
       "error",
       `completion gate (advisory — not blocking) saw problems:\n${advisorySummary}`,
     );
+    if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
     await emitCounters("pass", reason);
+    if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
     return {
       decision: "pass",
       changedFiles,
@@ -1453,6 +1529,7 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
         : `review:${inspection.reviewState}`;
   const files = [...changedFiles].sort();
   const previous = await stuckSnapshots.get(sessionID);
+  if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
   const noProgress =
     previous !== undefined &&
     previous.signature === signature &&
@@ -1460,37 +1537,78 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
     previous.files.every((f, i) => f === files[i]);
   const repeats = noProgress ? previous.repeats + 1 : 0;
   if (repeats >= NO_PROGRESS_REPEATS) {
+    const trackedBefore = tracker.getChangedFiles();
     tracker.removeFiles(changedFiles, directory);
     await blockCounts.clear(sessionID);
+    if (isAbortedSignal(deps.signal)) {
+      return cancelPolicyMutation(policyBlockCountBefore, policySnapshotBefore, trackedBefore);
+    }
     await stuckSnapshots.clear(sessionID);
+    if (isAbortedSignal(deps.signal)) {
+      return cancelPolicyMutation(policyBlockCountBefore, policySnapshotBefore, trackedBefore);
+    }
     const stuckSummary =
       `opencode-dev-framework completion gate has seen the identical failure across ` +
       `${repeats + 1} evaluations with no new changes and is standing down to avoid ` +
       `trapping you. The requirement is STILL unmet:\n\n${summary}\n\n` +
       `Do not claim the work is complete. Tell the user plainly what remains unmet and why.`;
     await deps.log("error", stuckSummary, { reason, sessionID });
+    if (isAbortedSignal(deps.signal)) {
+      return cancelPolicyMutation(policyBlockCountBefore, policySnapshotBefore, trackedBefore);
+    }
     await emitCounters("standdown", reason);
+    if (isAbortedSignal(deps.signal)) {
+      return cancelPolicyMutation(policyBlockCountBefore, policySnapshotBefore, trackedBefore);
+    }
     return { decision: "standdown", reason, summary: stuckSummary, changedFiles };
   }
   await stuckSnapshots.record(sessionID, { signature, files, repeats });
+  if (isAbortedSignal(deps.signal)) {
+    return cancelPolicyMutation(policyBlockCountBefore, policySnapshotBefore);
+  }
 
   const blockCount = await blockCounts.increment(sessionID);
+  if (isAbortedSignal(deps.signal)) {
+    // The store mutation may have completed while the abort was in flight.
+    // Restore the exact prior state instead of merely relabeling the now-
+    // observable block as cancelled (or clearing earlier legitimate blocks).
+    return cancelPolicyMutation(policyBlockCountBefore, policySnapshotBefore);
+  }
 
   if (blockCount > maxBlocks) {
+    const trackedBefore = tracker.getChangedFiles();
     tracker.removeFiles(changedFiles, directory);
     await blockCounts.clear(sessionID);
+    if (isAbortedSignal(deps.signal)) {
+      return cancelPolicyMutation(policyBlockCountBefore, policySnapshotBefore, trackedBefore);
+    }
     await stuckSnapshots.clear(sessionID);
+    if (isAbortedSignal(deps.signal)) {
+      return cancelPolicyMutation(policyBlockCountBefore, policySnapshotBefore, trackedBefore);
+    }
     const standdownSummary =
       `opencode-dev-framework completion gate has blocked ${maxBlocks} times and is standing ` +
       `down to avoid trapping you. The requirement is STILL unmet:\n\n${summary}\n\n` +
       `Do not claim the work is complete. Tell the user plainly what remains unmet and why.`;
     await deps.log("error", standdownSummary, { reason, sessionID });
+    if (isAbortedSignal(deps.signal)) {
+      return cancelPolicyMutation(policyBlockCountBefore, policySnapshotBefore, trackedBefore);
+    }
     await emitCounters("standdown", reason);
+    if (isAbortedSignal(deps.signal)) {
+      return cancelPolicyMutation(policyBlockCountBefore, policySnapshotBefore, trackedBefore);
+    }
     return { decision: "standdown", reason, summary: standdownSummary, changedFiles };
   }
 
   await deps.log("error", summary, { reason, sessionID, blockCount, maxBlocks });
+  if (isAbortedSignal(deps.signal)) {
+    return cancelPolicyMutation(policyBlockCountBefore, policySnapshotBefore);
+  }
   await emitCounters("blocked", reason);
+  if (isAbortedSignal(deps.signal)) {
+    return cancelPolicyMutation(policyBlockCountBefore, policySnapshotBefore);
+  }
   return {
     decision: "blocked",
     reason,

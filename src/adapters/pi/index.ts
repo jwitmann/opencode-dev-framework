@@ -1546,6 +1546,7 @@ export default function (pi: PiApi): void {
                   }
                   return { reports: cycleReports, lintOutcomes: cycleOutcomes };
                 }),
+              isLive: () => !postEditAbort.signal.aborted,
             }),
           {
             directory: current.directory,
@@ -1725,21 +1726,25 @@ export default function (pi: PiApi): void {
         if (verdict.decision !== "blocked") {
           phase = verdict.decision;
           settlementPhase.set(sessionId, phase);
+          await actOnVerdict(current, verdict);
+          if (isAborted() || !isCurrentGeneration()) {
+            phase = "aborted";
+            return undefined;
+          }
           scope.settlementDispatched = false;
           // A pass/stand-down consumes the previous dispatch: a later
           // re-break re-verifies from scratch, including fresh specialists.
+          // Delay the reset until after the logging await so an aborted
+          // evaluation cannot consume reuse evidence it never delivered.
           scope.lastDispatchedSignature = null;
-          await actOnVerdict(current, verdict);
-          if (isCurrentGeneration()) {
-            stampRuntimeStatus(current.directory, "settlement", "armed");
-          }
+          stampRuntimeStatus(current.directory, "settlement", "armed");
           return undefined;
         }
         phase = "verdict-handled";
         settlementPhase.set(sessionId, phase);
         const message = await actOnVerdict(current, verdict);
-        if (!isCurrentGeneration()) {
-          phase = "stale";
+        if (isAborted() || !isCurrentGeneration()) {
+          phase = isAborted() ? "aborted" : "stale";
           return undefined;
         }
         if (message === null) {
@@ -1774,6 +1779,7 @@ export default function (pi: PiApi): void {
         phase = "dispatching";
         settlementPhase.set(sessionId, phase);
         let findings: string[];
+        const signatureBeforeDispatch = scope.lastDispatchedSignature;
         try {
           // One stable scope snapshot for dispatch, signature, and every
           // reviewer prompt below (plan 33 WP-12.2): the tracker may move
@@ -1811,6 +1817,9 @@ export default function (pi: PiApi): void {
             },
           });
         } catch (error) {
+          // A throw after children completed must not leave a reuse key for
+          // findings this settlement did not deliver.
+          scope.lastDispatchedSignature = signatureBeforeDispatch;
           await safeLog(
             current,
             "warn",
@@ -1830,6 +1839,10 @@ export default function (pi: PiApi): void {
         // Specialists may take minutes; shutdown/restart or an abort during
         // their run wins over continuation and metadata writes.
         if (isAborted() || !isCurrentGeneration()) {
+          // The dispatch may have earned a key before the abort landed.
+          // Its findings are discarded here, so restore the prior key and
+          // force the next live settlement to dispatch fresh reviewers.
+          scope.lastDispatchedSignature = signatureBeforeDispatch;
           phase = "aborted";
           return undefined;
         }
@@ -2213,15 +2226,15 @@ export default function (pi: PiApi): void {
    * instead of fanning out again. Same names with changed bytes, a
    * changed scope, edited briefs, or a changed review config dispatch
    * fresh; spawn failure, timeout, or unparseable output never consumes
-   * the reuse key. Absent model, unreadable content, or repeated
-   * signature degrades to inline review, loudly: the continuation still
-   * carries the gate work plus the fallback note.
+   * the reuse key. An absent model returns a loud inline-review fallback.
+   * A repeated signature returns no new findings because the earlier
+   * findings were already delivered; unreadable content produces no
+   * signature, so dispatch proceeds fresh without consuming a reuse key.
    * Unknown (`"unknown"`) sessions get a per-call generation, so their
    * dedup never hits: degraded identity dispatches every block rather
-   * than risk skipping enforcement. Note: each child mounts the
-   * adapter in its own process and its `session_start` stamps the
-   * shared runtime snapshot back to "armed" — harmless and
-   * self-healing (armed understates rather than invents enforcement).
+   * than risk skipping enforcement. Reviewer-child mounts do not stamp
+   * the shared runtime snapshot, so they cannot overwrite the parent's
+   * newer continuation state with their own initial "armed" state.
    */
   async function dispatchSpecialists(input: {
     state: HookState;

@@ -47,17 +47,18 @@ with evidence in [`30-pi-goal-integration.md`](30-pi-goal-integration.md) §6
 and Phase 46 of [`05-implementation-checklist.md`](05-implementation-checklist.md).
 Plan 31 session-efficiency work is also complete.
 
-The active implementation plan is Phase 47,
-[`33-cross-adapter-hot-path-remediation.md`](33-cross-adapter-hot-path-remediation.md).
-Its three-adapter audit is consolidated, but no remediation has landed. Start
-with Slice 0's fail-before reproductions and the WP-01 through WP-04
-correctness baseline before performance scheduling or additional reuse.
+Phase 47,
+[`33-cross-adapter-hot-path-remediation.md`](33-cross-adapter-hot-path-remediation.md),
+and its [independent-review remediation](33-independent-review.md) are
+complete. The final pass closed cancellation/accounting, newest-live drain,
+runtime-ordering/lifecycle, and Pi reuse-key edge cases, with source
+reconciliation for review citations that did not apply.
 
 1. Read plan 33 §2 before changing any hot path: live review/pre-flight/Git
    evidence, trailing race revalidation, per-session verdict policy, and all
    adapter completion contracts remain non-negotiable.
-2. Follow plan 33's independent slices and update the Phase 47 checklist only
-   after tests and review pass. Conditional cross-session/lifecycle items need
+2. Keep the Phase 47 regression contracts and update the checklist only after
+   tests and review pass. Conditional cross-session/lifecycle items still need
    their stated measurements or host capabilities first.
 3. `01-master-plan.md`, `03-config-spec.md`, and `02-architecture.md` remain
    historical background; current user behavior lives in `docs/user/`.

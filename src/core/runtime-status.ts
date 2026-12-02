@@ -59,15 +59,33 @@ export function snapshotPath(directory: string): string {
  * is a monotonically increasing request counter claimed synchronously at
  * stamp time, so an older scan that finishes late can recognize itself
  * as stale and skip its write instead of overwriting newer state.
- * Entries are removed when the tail drains; per-directory chains never
- * block each other.
+ * The entry retains the generation high-water mark only while an older
+ * claimed scan or a writer remains outstanding. Once every claim has
+ * reached the writer and every write has drained, no stale caller remains
+ * and the entry is reclaimed. Per-directory chains never block each other.
  */
 interface DirectoryWriteState {
   generation: number;
   tail: Promise<void>;
+  /** Claim IDs whose scans have not reached `writeRuntimeStatus` yet. */
+  claims: Set<number>;
+  activeWrites: number;
 }
 
 const directoryWrites = new Map<string, DirectoryWriteState>();
+
+function writeStateFor(directory: string): DirectoryWriteState {
+  const existing = directoryWrites.get(directory);
+  if (existing !== undefined) return existing;
+  const created: DirectoryWriteState = {
+    generation: 0,
+    tail: Promise.resolve(),
+    claims: new Set<number>(),
+    activeWrites: 0,
+  };
+  directoryWrites.set(directory, created);
+  return created;
+}
 
 /**
  * Claim the next snapshot request generation for a directory. Runs
@@ -77,9 +95,10 @@ const directoryWrites = new Map<string, DirectoryWriteState>();
  * unclaimed (legacy) write chains without the staleness guard.
  */
 export function claimSnapshotGeneration(directory: string): number {
-  const entry = directoryWrites.get(directory);
-  const generation = (entry?.generation ?? 0) + 1;
-  directoryWrites.set(directory, { generation, tail: entry?.tail ?? Promise.resolve() });
+  const entry = writeStateFor(directory);
+  const generation = entry.generation + 1;
+  entry.generation = generation;
+  entry.claims.add(generation);
   return generation;
 }
 
@@ -140,16 +159,19 @@ export async function writeRuntimeStatus(
   partial: { idleHookVia: IdleHookVia; continuation: ContinuationState; templates?: TemplateState },
   generation?: number,
 ): Promise<void> {
-  const entry = directoryWrites.get(directory);
-  const previous = entry?.tail ?? Promise.resolve();
+  const entry = writeStateFor(directory);
+  if (generation !== undefined) entry.claims.delete(generation);
+  const previous = entry.tail;
   let release!: () => void;
   const tail = new Promise<void>((resolve) => {
     release = resolve;
   });
-  directoryWrites.set(directory, {
-    generation: generation ?? entry?.generation ?? 0,
-    tail,
-  });
+  // Never lower the high-water mark when a stale claim arrives late. The
+  // generation check below compares against this value after the preceding
+  // write, including while an older claimed scan is still outstanding.
+  entry.generation = Math.max(entry.generation, generation ?? 0);
+  entry.activeWrites += 1;
+  entry.tail = tail;
   try {
     // Only the file write serializes: scans stay concurrent upstream
     // (sharing one operation via the WP-09.1 single-flight) while the
@@ -179,11 +201,14 @@ export async function writeRuntimeStatus(
       // Best-effort only: runtime reporting must never break the gate.
     }
   } finally {
-    const current = directoryWrites.get(directory);
-    if (current !== undefined && current.tail === tail) {
+    entry.activeWrites = Math.max(0, entry.activeWrites - 1);
+    release();
+    // Reclaim only when no writer and no claimed scan remains. An older
+    // outstanding claim still needs the high-water mark even if this was
+    // the newest write and it has already completed.
+    if (entry.activeWrites === 0 && entry.claims.size === 0 && entry.tail === tail) {
       directoryWrites.delete(directory);
     }
-    release();
   }
 }
 

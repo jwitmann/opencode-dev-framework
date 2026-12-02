@@ -69,11 +69,24 @@ export interface EditDrainRun<T> {
   directory?: string;
   /** One format-then-lint cycle over the live file bytes. */
   work: () => Promise<T>;
+  /**
+   * Optional owner liveness. When sessions share a drain, an aborted newest
+   * arrival must not turn the final cycle into empty success: the drain
+   * falls back to the newest still-live arrival instead.
+   */
+  isLive?: () => boolean;
+}
+
+interface DrainWork<T> {
+  work: () => Promise<T>;
+  isLive?: () => boolean;
 }
 
 interface DrainSlot<T> {
   version: number;
   raw: string;
+  /** Arrival order selects the newest live bound context for each cycle. */
+  arrivals: Array<DrainWork<T>>;
   waiters: Array<{ resolve: (value: T) => void; reject: (reason: unknown) => void }>;
 }
 
@@ -115,6 +128,11 @@ export class FileEditDrain<T> {
     const slot = this.active.get(key);
     if (slot !== undefined) {
       slot.version += 1;
+      // The closure binds the arrival's session, bytes, and abort context.
+      // Retain arrival order so the trailing cycle uses the newest live
+      // edit instead of the first arrival's superseded state or an aborted
+      // newer owner's empty cancellation result.
+      slot.arrivals.push({ work: input.work, isLive: input.isLive });
       this.emit({
         trailing: true,
         keyKind: slot.raw === input.filePath ? "exact" : "alias",
@@ -125,19 +143,38 @@ export class FileEditDrain<T> {
       });
     }
     const crossGeneration = (this.absoluteRefs.get(absolute) ?? 0) > 0;
-    const next: DrainSlot<T> = { version: 1, raw: input.filePath, waiters: [] };
+    const next: DrainSlot<T> = {
+      version: 1,
+      raw: input.filePath,
+      arrivals: [{ work: input.work, isLive: input.isLive }],
+      waiters: [],
+    };
     this.active.set(key, next);
     this.absoluteRefs.set(absolute, (this.absoluteRefs.get(absolute) ?? 0) + 1);
+    const isLive = (entry: DrainWork<T>): boolean => entry.isLive?.() ?? true;
+    const selectWork = (): DrainWork<T> => {
+      for (let index = next.arrivals.length - 1; index >= 0; index -= 1) {
+        const candidate = next.arrivals[index] as DrainWork<T>;
+        if (isLive(candidate)) return candidate;
+      }
+      // Every owner is gone: run the newest cancellation path once so all
+      // parked handlers settle rather than wedging on an abandoned drain.
+      return next.arrivals[next.arrivals.length - 1] as DrainWork<T>;
+    };
+    const hasLiveReplacement = (selected: DrainWork<T>): boolean =>
+      !isLive(selected) && next.arrivals.some((entry) => entry !== selected && isLive(entry));
     let latest: T | undefined;
     let cycles = 0;
     try {
       while (true) {
         const seen = next.version;
+        const selected = selectWork();
         cycles += 1;
         const trailing = cycles > 1;
         try {
-          latest = await input.work();
+          latest = await selected.work();
         } catch (error) {
+          if (hasLiveReplacement(selected)) continue;
           this.emit({
             trailing,
             keyKind: crossGeneration ? "generation" : "exact",
@@ -159,6 +196,10 @@ export class FileEditDrain<T> {
           // failure with no newer arrival still rejects as above.
           continue;
         }
+        // A cancelled owner may return an empty result without throwing.
+        // Never accept that as quiescent success while an older live owner
+        // can still lint the final bytes.
+        if (hasLiveReplacement(selected)) continue;
         this.emit({
           trailing,
           keyKind: crossGeneration ? "generation" : "exact",

@@ -1175,3 +1175,8 @@ claimed or implemented yet.
 - [x] 47.8 Final per-slice peer review, fresh review artifacts, full validation,
   before/after measurements, and accurate plan/status updates. Local commits
   only; no push or release without the user.
+- [x] 47.9 Independent-review remediation: Git/abort propagation, exact
+  policy/cache restoration, newest-live Pi drain work, claim-aware runtime
+  ordering/cleanup, and Pi reuse-key rollback; source-reconciled non-applicable
+  citations. Fail-before/pass-after pins plus 41 files / 1058 tests, full
+  matrix, and clean pattern/style/correctness review with GROUNDED evidence.

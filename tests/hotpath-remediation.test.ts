@@ -348,6 +348,35 @@ describe("Plan 33 WP-02: FileEditDrain core", () => {
     expect(drain.activeCount).toBe(0);
   });
 
+  it("executes the newest arrival's work instead of the first arrival's stale closure", async () => {
+    const drain = new FileEditDrain<string>();
+    const gate = deferred<void>();
+    const calls: string[] = [];
+    const firstP = drain.run({
+      filePath: "a.ts",
+      generation: 0,
+      directory: "/p",
+      work: async () => {
+        calls.push("first");
+        await gate.promise;
+        return "first-result";
+      },
+    });
+    await sleep(10);
+    const secondP = drain.run({
+      filePath: "./a.ts",
+      generation: 0,
+      directory: "/p",
+      work: async () => {
+        calls.push("second");
+        return "second-result";
+      },
+    });
+    gate.resolve();
+    expect(await Promise.all([firstP, secondP])).toEqual(["second-result", "second-result"]);
+    expect(calls).toEqual(["first", "second"]);
+  });
+
   it("re-arms for edits arriving during the trailing cycle", async () => {
     const drain = new FileEditDrain<string>();
     const gates = [deferred<void>(), deferred<void>()];
@@ -370,7 +399,7 @@ describe("Plan 33 WP-02: FileEditDrain core", () => {
     expect(cycles).toBe(3);
   });
 
-  it("propagates work errors to runner and waiters and clears the slot", async () => {
+  it("runs the newest work after a failing superseded cycle and clears the slot", async () => {
     const events: EditDrainEvent[] = [];
     const drain = new FileEditDrain<string>({ onEvent: (event) => events.push(event) });
     const gate = deferred<void>();
@@ -391,8 +420,8 @@ describe("Plan 33 WP-02: FileEditDrain core", () => {
       work: async () => "late",
     });
     gate.resolve();
-    await expect(firstP).rejects.toThrow("lint exploded");
-    await expect(secondP).rejects.toThrow("lint exploded");
+    await expect(firstP).resolves.toBe("late");
+    await expect(secondP).resolves.toBe("late");
     expect(drain.activeCount).toBe(0);
     expect(events).toContainEqual({ trailing: false, keyKind: "exact", outcome: "error" });
     // The slot is clear: a later arrival starts a fresh cycle.
@@ -495,7 +524,7 @@ describe("Plan 33 WP-02: FileEditDrain core", () => {
     expect(events.map((event) => event.outcome)).toEqual(["coalesced", "error", "ok"]);
   });
 
-  it("rejects quiescent waiters when the only cycle fails", async () => {
+  it("rejects the runner when the only cycle fails", async () => {
     const drain = new FileEditDrain<string>();
     const failure = new Error("lint infra down");
     const firstP = drain.run({

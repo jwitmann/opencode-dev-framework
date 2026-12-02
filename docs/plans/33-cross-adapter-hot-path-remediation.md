@@ -1,11 +1,16 @@
 # Plan 33 — Cross-adapter hot-path correctness and performance remediation
 
-**Status: implementation landed 2026-12-02 — slices 1–7 per checklist §47,
-plus DSH dispose hardening and the review-coverage / ancestry-sharing /
-null-constitution disposition updates. Measurements and conditional
-dispositions recorded below.**
+**Status: implementation and independent-review remediation landed
+2026-12-02 — slices 1–7 per checklist §47, plus DSH dispose hardening,
+review-coverage / ancestry-sharing / null-constitution dispositions, and the
+review-driven cancellation, drain, and runtime-ordering fixes. Measurements
+and conditional dispositions recorded below.**
 
 **Audited revision:** `c0f178245029ac3f2b0caec56a67df02d7bd3404`.
+
+**Post-implementation review:** [Independent findings and remediation tracker](33-independent-review.md)
+— resolved with full verification and peer review; source reconciliation
+recorded for citations that did not apply to this revision.
 
 This document converts the OpenCode, DSH, Pi, and shared-core hot-path audit
 into an implementation plan. It covers every reported finding, including the

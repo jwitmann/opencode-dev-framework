@@ -437,6 +437,8 @@ describe("evaluateCompletion", () => {
     const controller = new AbortController();
     controller.abort();
     const passCache = createPassCache();
+    passCache.key = "prior-key";
+    passCache.summary = "prior-summary";
     const verdict = await evaluateCompletion({
       run,
       config: resolve({ profile: "standard", commands: { test: "true" } }),
@@ -446,13 +448,14 @@ describe("evaluateCompletion", () => {
       blockCounts,
       stuckSnapshots,
       log,
+      passCache,
       signal: controller.signal,
     });
     expect(verdict.decision).toBe("cancelled");
     expect(calls).toHaveLength(0);
     expect(entries).toHaveLength(0);
     expect(await blockCounts.get("s1")).toBe(0);
-    expect(passCache.key).toBeNull();
+    expect(passCache).toEqual({ key: "prior-key", summary: "prior-summary" });
     // The tracker is untouched: nothing was proven about these files.
     expect(tracker.getChangedFiles()).toEqual(["a.ts"]);
   });
@@ -481,6 +484,8 @@ describe("evaluateCompletion", () => {
     const blockCounts = createBlockStore(undefined);
     const stuckSnapshots = createStuckSnapshotStore(undefined);
     const passCache = createPassCache();
+    passCache.key = "prior-key";
+    passCache.summary = "prior-summary";
     const pending = evaluateCompletion({
       run,
       config: resolve({ profile: "standard", commands: { test: "true" } }),
@@ -490,6 +495,7 @@ describe("evaluateCompletion", () => {
       blockCounts,
       stuckSnapshots,
       log,
+      passCache,
       signal: controller.signal,
     });
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -501,11 +507,192 @@ describe("evaluateCompletion", () => {
       expect(verdict.summary).toContain("cancelled");
     }
     expect(await blockCounts.get("s1")).toBe(0);
-    expect(passCache.key).toBeNull();
+    expect(passCache).toEqual({ key: "prior-key", summary: "prior-summary" });
     expect(tracker.getChangedFiles()).toEqual(["a.ts"]);
     expect(entries).toHaveLength(0);
     // Only the discovery read ran: the abort ended everything after it.
     expect(calls.map((c) => c.command[0])).toEqual(["git"]);
+    expect(calls[0]?.options?.signal).toBe(controller.signal);
+  });
+
+  it("forwards the evaluation signal to initial and trailing Git discovery", async () => {
+    await writeFile(join(dir, "a.ts"), "const x = 1;\n");
+    const controller = new AbortController();
+    const { calls, run } = stubRun(GITLESS_PASS);
+    const tracker = createChangedFileTracker();
+    tracker.add("a.ts", dir);
+    const inspection = await inspectCompletion({
+      run,
+      config: resolve({
+        profile: "standard",
+        commands: { test: "true" },
+        gate: { require_review: false },
+      }),
+      directory: dir,
+      trackerFiles: tracker.getChangedFiles(),
+      getTrackerFiles: () => tracker.getChangedFiles(),
+      getTrackerGeneration: () => tracker.getGeneration(),
+      passCache: createPassCache(),
+      signal: controller.signal,
+    });
+    expect(inspection.ok).toBe(true);
+    const gitCalls = calls.filter((call) => call.command[0] === "git");
+    expect(gitCalls).toHaveLength(2);
+    expect(gitCalls.every((call) => call.options?.signal === controller.signal)).toBe(true);
+  });
+
+  it("forwards the signal through review-first Git revalidation", async () => {
+    await writeFile(join(dir, "a.ts"), "const x = 1;\n");
+    const controller = new AbortController();
+    const { calls, run } = stubRun(GITLESS_PASS);
+    const tracker = createChangedFileTracker();
+    tracker.add("a.ts", dir);
+    const inspection = await inspectCompletion({
+      run,
+      config: resolve({ profile: "standard", commands: { test: "true" } }),
+      directory: dir,
+      trackerFiles: tracker.getChangedFiles(),
+      getTrackerFiles: () => tracker.getChangedFiles(),
+      getTrackerGeneration: () => tracker.getGeneration(),
+      passCache: createPassCache(),
+      reviewFirst: true,
+      signal: controller.signal,
+    });
+    expect(inspection.report.ran).toBe(false);
+    expect(inspection.reviewMissing).toBe(true);
+    const gitCalls = calls.filter((call) => call.command[0] === "git");
+    expect(gitCalls).toHaveLength(2);
+    expect(gitCalls.every((call) => call.options?.signal === controller.signal)).toBe(true);
+    expect(calls.filter((call) => call.command[0] !== "git")).toEqual([]);
+  });
+
+  it("an abort during block accounting restores the prior session state", async () => {
+    await writeFile(join(dir, "a.ts"), "const x = 1;\n");
+    const controller = new AbortController();
+    const { run } = stubRun(GITLESS_PASS);
+    const { entries, log } = stubLog();
+    const tracker = createChangedFileTracker();
+    tracker.add("a.ts", dir);
+    const counts = createBlockStore(undefined);
+    await counts.increment("s1");
+    const snapshots = createStuckSnapshotStore(undefined);
+    const previousSnapshot = { signature: "gate:test", files: ["old.ts"], repeats: 0 };
+    await snapshots.record("s1", previousSnapshot);
+    let enteredIncrement!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      enteredIncrement = resolve;
+    });
+    let releaseIncrement!: () => void;
+    const held = new Promise<void>((resolve) => {
+      releaseIncrement = resolve;
+    });
+    const blockCounts = {
+      ...counts,
+      increment: async (sessionID: string) => {
+        enteredIncrement();
+        await held;
+        return counts.increment(sessionID);
+      },
+    };
+    const passCache = createPassCache();
+    passCache.key = "prior-key";
+    passCache.summary = "prior-summary";
+    const pending = evaluateCompletion({
+      run,
+      config: resolve({ profile: "standard", commands: { test: "true" } }),
+      directory: dir,
+      sessionID: "s1",
+      tracker,
+      blockCounts,
+      stuckSnapshots: snapshots,
+      log,
+      passCache,
+      signal: controller.signal,
+    });
+    await entered;
+    controller.abort();
+    releaseIncrement();
+    const verdict = await pending;
+    expect(verdict.decision).toBe("cancelled");
+    expect(await counts.get("s1")).toBe(1);
+    expect(await snapshots.get("s1")).toEqual(previousSnapshot);
+    expect(passCache).toEqual({ key: "prior-key", summary: "prior-summary" });
+    expect(tracker.getChangedFiles()).toEqual(["a.ts"]);
+    expect(entries).toEqual([]);
+  });
+
+  it("an abort during pass cleanup restores counts, snapshots, and tracked files", async () => {
+    await writeFile(join(dir, "a.ts"), "const x = 1;\n");
+    const controller = new AbortController();
+    const { deps, entries, tracker, blockCounts, stuckSnapshots } = makeDeps(
+      {
+        profile: "standard",
+        commands: { test: "true" },
+        gate: { require_review: false },
+      },
+      { trackerFiles: ["a.ts"], signal: controller.signal },
+    );
+    await blockCounts.increment("s1");
+    const previousSnapshot = { signature: "review:missing", files: ["a.ts"], repeats: 0 };
+    await stuckSnapshots.record("s1", previousSnapshot);
+    let enteredClear!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      enteredClear = resolve;
+    });
+    let releaseClear!: () => void;
+    const held = new Promise<void>((resolve) => {
+      releaseClear = resolve;
+    });
+    deps.blockCounts = {
+      ...blockCounts,
+      clear: async (sessionID: string) => {
+        enteredClear();
+        await held;
+        return blockCounts.clear(sessionID);
+      },
+    };
+    const pending = evaluateCompletion(deps);
+    await entered;
+    controller.abort();
+    releaseClear();
+    expect((await pending).decision).toBe("cancelled");
+    expect(await blockCounts.get("s1")).toBe(1);
+    expect(await stuckSnapshots.get("s1")).toEqual(previousSnapshot);
+    expect(tracker.getChangedFiles()).toEqual(["a.ts"]);
+    expect(entries).toEqual([]);
+  });
+
+  it("does not let a post-inspection accounting read hide a same-file re-edit", async () => {
+    await writeFile(join(dir, "a.ts"), "const x = 1;\n");
+    const { deps, tracker, stuckSnapshots } = makeDeps(
+      {
+        profile: "standard",
+        commands: { test: "true" },
+        gate: { require_review: false },
+      },
+      { trackerFiles: ["a.ts"] },
+    );
+    let testedGeneration: number | undefined;
+    deps.run = async (command, _options) => {
+      if (command[0] !== "git") testedGeneration ??= tracker.getGeneration();
+      return command[0] === "git"
+        ? { stdout: "", stderr: "not a git repository", exitCode: 128, timedOut: false }
+        : { stdout: "", stderr: "", exitCode: 0, timedOut: false };
+    };
+    let accountingEditGeneration: number | undefined;
+    deps.stuckSnapshots = {
+      ...stuckSnapshots,
+      get: async (sessionID: string) => {
+        // Duplicate additions advance generation without changing the file
+        // set. If this read happens after inspection, the command evidence
+        // covers an older generation than the edit the pass would clean up.
+        tracker.add("a.ts", dir);
+        accountingEditGeneration = tracker.getGeneration();
+        return stuckSnapshots.get(sessionID);
+      },
+    };
+    expect((await evaluateCompletion(deps)).decision).toBe("pass");
+    expect(accountingEditGeneration).toBe(testedGeneration);
   });
 
   it("includes the review skeleton prefill on blocked review verdicts", async () => {

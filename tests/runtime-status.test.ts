@@ -233,6 +233,34 @@ describe("runtime status snapshot", () => {
     expect(fileWrites.count).toBe(1);
   });
 
+  it("rejects an older claimed write that starts after the newer write finished", async () => {
+    const olderGeneration = claimSnapshotGeneration(dir);
+    const newerGeneration = claimSnapshotGeneration(dir);
+    fileWrites.count = 0;
+    await writeRuntimeStatus(
+      dir,
+      { idleHookVia: "settlement", continuation: "idle" },
+      newerGeneration,
+    );
+    await writeRuntimeStatus(
+      dir,
+      { idleHookVia: "settlement", continuation: "armed" },
+      olderGeneration,
+    );
+    expect((await readRuntimeStatus(dir))?.continuation).toBe("idle");
+    expect(fileWrites.count).toBe(1);
+    // Both claims have now reached the writer and every write has drained,
+    // so no older scan remains that needs the high-water mark. The entry is
+    // reclaimed instead of retained for the process lifetime.
+    const nextGeneration = claimSnapshotGeneration(dir);
+    expect(nextGeneration).toBe(1);
+    await writeRuntimeStatus(
+      dir,
+      { idleHookVia: "settlement", continuation: "idle" },
+      nextGeneration,
+    );
+  });
+
   it("still chains unclaimed writes in call order", async () => {
     const first = { idleHookVia: "experimental.idle", continuation: "armed" } as const;
     const second = { idleHookVia: "experimental.idle", continuation: "idle" } as const;
@@ -243,6 +271,7 @@ describe("runtime status snapshot", () => {
   });
 
   it("serializes per directory without blocking other directories", async () => {
+    fileWrites.count = 0;
     const other = mkdtempSync(join(tmpdir(), "df-runtime-other-"));
     try {
       let release!: () => void;

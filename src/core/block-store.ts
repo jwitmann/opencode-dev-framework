@@ -55,6 +55,8 @@ export interface BlockStore {
   get(sessionID: string): Promise<number>;
   /** Read, add one, persist, and return the new count. */
   increment(sessionID: string): Promise<number>;
+  /** Restore an observed count when cancellation races an async policy mutation. */
+  set(sessionID: string, count: number): Promise<void>;
   clear(sessionID: string): Promise<void>;
   /** Live entries (mirrors the L1 map; used by tests). */
   readonly size: number;
@@ -102,6 +104,9 @@ export function createBlockStore(
       const next = (await readCount(sessionID)) + 1;
       await writeCount(sessionID, next);
       return next;
+    },
+    async set(sessionID: string, count: number): Promise<void> {
+      await writeCount(sessionID, Math.max(0, Math.floor(count)));
     },
     async clear(sessionID: string): Promise<void> {
       counts.delete(sessionID);
