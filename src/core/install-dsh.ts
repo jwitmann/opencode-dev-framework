@@ -16,8 +16,10 @@ export const ODF_NPM_SPEC = "opencode-dev-framework/dsh";
 export const ODF_MANAGED_BEGIN =
   "# BEGIN odf-gates (managed by `df install-dsh` — do not hand-edit)";
 export const ODF_MANAGED_END = "# END odf-gates";
-/** Seams every profile provides. `agentPresets` joins only where detected. */
-export const ODF_BASE_SEAMS = ["tools", "goals", "approval", "subagents"];
+/** Seams every profile provides. `agentPresets` joins only where detected.
+ * `systemPrompt` carries the hidden constitution section (plan 34) — a core
+ * service, present in every composition, so it belongs in the base set. */
+export const ODF_BASE_SEAMS = ["tools", "goals", "approval", "subagents", "systemPrompt"];
 
 export interface InstallDshOptions {
   profile: string;

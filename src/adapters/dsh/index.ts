@@ -119,10 +119,13 @@ import {
 export const name = "opencode-dev-framework-dsh";
 
 /** Seams this adapter touches: slash registration + subprocess transport.
- * `systemPrompt` (hidden constitution section), `tools`, `goals`,
- * `subagents`, `agentPresets`, `approval`, and `sessionQuery` are read
- * guarded without an inject declaration — absence degrades to the documented
- * fallback instead of failing the mount. */
+ * `tools`, `goals`, `approval`, `subagents`, `agentPresets`, and
+ * `systemPrompt` are declared on the `odf-gates` entry by the `df
+ * install-dsh` managed block; every read stays guarded so a stale profile
+ * whose patch predates a seam degrades to the documented fallback instead
+ * of failing the mount. `sessionQuery` is intentionally undeclared and read
+ * only through the never-throwing `ctx.get`, so no bundle inject change is
+ * ever needed for it. */
 export const inject = ["commands", "subprocess"] as const;
 
 /** Cap on collected subprocess output per stream (bytes). */

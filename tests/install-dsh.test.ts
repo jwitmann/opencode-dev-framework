@@ -62,7 +62,7 @@ describe("install-dsh", () => {
     const result = await installDshProfile({ profile: "probe", dshHome: home, run });
     expect(result.changed).toBe(true);
     expect(result.presetIncluded).toBe(false);
-    expect(result.seams).toEqual(["tools", "goals", "approval", "subagents"]);
+    expect(result.seams).toEqual(["tools", "goals", "approval", "subagents", "systemPrompt"]);
     const written = readFileSync(join(home, "profiles", "probe", "cordis.patch.yml"), "utf8");
     expect(written).toContain("# Your patch layer for this dsh profile");
     expect(written).toContain(foreign.trim());
