@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolveConfig } from "../src/core/config";
 import {
   createChangedFileTracker,
@@ -40,6 +40,21 @@ const GATE_COMMANDS = {
   test: "npm test",
   test_changed: "vitest related {files}",
 };
+
+const statCount = vi.hoisted(() => ({ count: 0 }));
+
+// Count existence probes without changing filesystem behavior: every other
+// `node:fs` export delegates to the original, so temp-dir setup is real.
+vi.mock("node:fs", async (importOriginal) => {
+  const original = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...original,
+    existsSync: (...args: Parameters<typeof original.existsSync>): boolean => {
+      statCount.count += 1;
+      return original.existsSync(...args);
+    },
+  };
+});
 
 const tempDirs: string[] = [];
 
@@ -239,6 +254,50 @@ describe("runGate", () => {
       skipped: true,
       reason: "no test_changed command configured",
     });
+  });
+
+  it("stats nothing when no gate template consumes {files} (plan 33 WP-15)", async () => {
+    const config = resolve({
+      profile: "standard",
+      commands: { typecheck: "tsc --noEmit", test: "npm test" },
+      gate: { lint_changed: false },
+    });
+    const { run } = stubRun();
+    statCount.count = 0;
+
+    const report = await runGate(run, config, ["ghost-a.ts", "ghost-b.ts"], { cwd: "/project" });
+
+    expect(report.ok).toBe(true);
+    // The ghost filter never runs: no `{files}` template needs it.
+    expect(statCount.count).toBe(0);
+  });
+
+  it("stats each changed file exactly once across test and acceptance {files} use (plan 33 WP-15)", async () => {
+    const dir = makeTempDir("a.ts", "b.ts");
+    const config = resolve({
+      profile: "standard",
+      commands: GATE_COMMANDS,
+      gate: {
+        scope: "changed",
+        lint_changed: false,
+        acceptance: [{ name: "audit", command: "audit {files}" }],
+      },
+    });
+    const { calls, run } = stubRun();
+    statCount.count = 0;
+
+    const report = await runGate(run, config, ["a.ts", "b.ts"], { cwd: dir });
+
+    expect(report.ok).toBe(true);
+    const testCall = calls.find((c) => c.command[0] === "vitest");
+    expect(testCall?.command).toEqual(["vitest", "related", "a.ts", "b.ts"]);
+    expect(calls.find((c) => c.command[0] === "audit")?.command).toEqual([
+      "audit",
+      "a.ts",
+      "b.ts",
+    ]);
+    // One memoized pass, shared by the test step and the acceptance check.
+    expect(statCount.count).toBe(2);
   });
 
   it("applies the configured timeout to every command", async () => {

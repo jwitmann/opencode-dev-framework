@@ -155,6 +155,11 @@ function ghostRace(files: string[], cwd?: string): boolean {
  * without a shell); an embedded token is replaced inline.
  */
 export function substituteFiles(template: string, files: string[]): string[] {
+  // Fast path (plan 33 WP-15): most gate templates name no files. Skipping
+  // the per-token scan avoids rebuilding the argv the split already made.
+  if (!template.includes("{files}")) {
+    return splitCommand(template);
+  }
   return splitCommand(template).flatMap((token) =>
     token === "{files}" ? files : [token.replaceAll("{files}", files.join(" "))],
   );
@@ -253,17 +258,19 @@ export async function runGate(
   // dependents); the lint loop still sees the full list so ghosts surface
   // as visible skips. Existence is checked here, not in the harness, so
   // the journal semantics of `changedFiles` stay intact for skip_unchanged,
-  // review, signature, and verdict consumers.
-  const existingFiles = changedFiles.filter((file) =>
-    existsSync(toAbsolutePath(file, options?.cwd)),
-  );
+  // review, signature, and verdict consumers. Lazy (plan 33 WP-15): the
+  // per-file stat runs at most once, and never when no `{files}` template
+  // consumes it.
+  let existingCache: string[] | undefined;
+  const getExistingFiles = (): string[] =>
+    (existingCache ??= changedFiles.filter((file) => existsSync(toAbsolutePath(file, options?.cwd))));
 
   if (config.gate.run_tests) {
     const template =
       config.gate.scope === "changed" ? config.commands.test_changed : config.commands.test;
     if (template !== undefined) {
-      const substituted = template.includes("{files}") ? existingFiles : [];
-      const command = substituteFiles(template, existingFiles);
+      const substituted = template.includes("{files}") ? getExistingFiles() : [];
+      const command = substituteFiles(template, substituted);
       independent.push(
         run(command, runOptions).then((result) => {
           if (isFailure(result) && ghostRace(substituted, options?.cwd)) {
@@ -365,8 +372,8 @@ export async function runGate(
         cancelled: true,
       };
     }
-    const substituted = check.command.includes("{files}") ? existingFiles : [];
-    const command = substituteFiles(check.command, existingFiles);
+    const substituted = check.command.includes("{files}") ? getExistingFiles() : [];
+    const command = substituteFiles(check.command, substituted);
     const result = await run(command, {
       cwd: options?.cwd,
       timeout: check.timeout ?? timeout,
