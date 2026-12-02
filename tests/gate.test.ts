@@ -254,6 +254,57 @@ describe("runGate", () => {
     expect(calls.every((c) => c.options?.timeout === 42)).toBe(true);
   });
 
+  it("a pre-aborted signal runs no command and reports cancelled (plan 33 WP-13)", async () => {
+    const config = resolve({ profile: "standard", commands: GATE_COMMANDS });
+    const { calls, run } = stubRun();
+    const controller = new AbortController();
+    controller.abort();
+
+    const report = await runGate(run, config, ["src/a.ts"], {
+      cwd: "/project",
+      signal: controller.signal,
+    });
+
+    expect(report.cancelled).toBe(true);
+    expect(report.ok).toBe(false);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("an abort mid-test resolves cancelled instead of a pass or failure (plan 33 WP-13)", async () => {
+    const config = resolve({ profile: "standard", commands: GATE_COMMANDS });
+    const controller = new AbortController();
+    let releaseTest!: () => void;
+    const gateOpen = new Promise<void>((resolve) => {
+      releaseTest = resolve;
+    });
+    const calls: RunCall[] = [];
+    const holdingRun: RunCommand = async (command, options) => {
+      calls.push({ command, options });
+      if (command[0] === "npm") {
+        // The npm test run parks until the abort lands, like a killed child.
+        await gateOpen;
+        return { stdout: "", stderr: "", exitCode: 0, timedOut: false, cancelled: true };
+      }
+      return { stdout: "", stderr: "", exitCode: 0, timedOut: false };
+    };
+    const pending = runGate(holdingRun, config, ["src/a.ts"], {
+      cwd: "/project",
+      signal: controller.signal,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    controller.abort();
+    releaseTest();
+    const report = await pending;
+
+    expect(report.cancelled).toBe(true);
+    expect(report.ok).toBe(false);
+    expect(report.failedSteps).toEqual([]);
+    expect(calls.map((c) => c.command[0])).toEqual(["tsc", "npm"]);
+    // The signal travels with every gate command, so a real host child
+    // would die with the abort instead of running to completion.
+    expect(calls.every((c) => c.options?.signal === controller.signal)).toBe(true);
+  });
+
   it("falls back to the default timeout when none is configured", async () => {
     const config = resolve({ profile: "standard", commands: GATE_COMMANDS });
     const { calls, run } = stubRun();

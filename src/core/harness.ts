@@ -25,6 +25,7 @@ import type { BlockStore, StuckSnapshotStore } from "./block-store.js";
 import { compileGlobMatchers } from "./command-utils.js";
 import { type ChangedFileTracker, type GateReport, runGate, summarizeGate } from "./gate.js";
 import type { RunCommand } from "./host.js";
+import { isAbortedSignal } from "./host.js";
 import { type LintLimiter, mapBounded } from "./lint.js";
 import type { LogFn } from "./logger.js";
 import {
@@ -467,6 +468,15 @@ export type CompletionVerdict =
       reason: "gate" | "review" | "preflight" | "weakened";
       summary: string;
       changedFiles: string[];
+    }
+  | {
+      // Cancellation is not a verdict on the tree (plan 33 WP-13): no
+      // failure was proven and none was cleared. Carries no reason, no
+      // block count, and no cache entry — adapters must exit silently
+      // (no steer, continuation, stamp, or specialist dispatch).
+      decision: "cancelled";
+      changedFiles: string[];
+      summary: string;
     };
 
 export interface CompletionDeps {
@@ -483,6 +493,14 @@ export interface CompletionDeps {
   sessionIgnores?: readonly string[];
   /** Shared limiter bounding concurrent linter subprocesses. */
   lintLimiter?: LintLimiter;
+  /**
+   * AbortSignal threading cancellation (plan 33 WP-13). A pre-aborted
+   * signal runs no gate command; an abort mid-inspection resolves the
+   * report with `cancelled: true` instead of a pass/fail verdict, stores
+   * nothing, and (via `evaluateCompletion`) advances no block accounting.
+   * Manual verification never passes a signal, so it stays live.
+   */
+  signal?: AbortSignal;
   /** Session pass cache; skips redundant gate suites across idle boundaries. */
   passCache?: PassCache;
   /**
@@ -587,6 +605,14 @@ export interface InspectionDeps {
   sessionIgnores?: readonly string[];
   /** Shared limiter bounding concurrent linter subprocesses. */
   lintLimiter?: LintLimiter;
+  /**
+   * AbortSignal threading cancellation (plan 33 WP-13). A pre-aborted
+   * signal runs no gate command; an abort mid-inspection resolves the
+   * report with `cancelled: true` instead of a pass/fail verdict, stores
+   * nothing, and (via `evaluateCompletion`) advances no block accounting.
+   * Manual verification never passes a signal, so it stays live.
+   */
+  signal?: AbortSignal;
   /**
    * Pass cache owned by the session state. When set and the working tree
    * still matches the last clean pass (same files, same content hashes,
@@ -899,6 +925,14 @@ export interface CompletionInspection {
   summary: string;
   /** What the pass cache decided this inspection (plan 31 §10 counters). */
   cache: CacheDecision;
+  /**
+   * True when the inspection was cancelled via `signal` (plan 33 WP-13).
+   * Cancellation is not a verdict: `ok` is false, but no failure was
+   * proven either. `evaluateCompletion` maps this to the `cancelled`
+   * verdict, which bypasses policy, block accounting, cache storage, and
+   * every continuation surface.
+   */
+  cancelled?: boolean;
 }
 
 /** Lead section for a weakened-contract summary; the live gate detail follows. */
@@ -920,6 +954,29 @@ export function weakeningSection(weakenings: string[]): string {
 export async function inspectCompletion(deps: InspectionDeps): Promise<CompletionInspection> {
   const { run, config, directory, trackerFiles } = deps;
   const trackerGeneration = deps.getTrackerGeneration?.();
+
+  /** Cancellation short-circuit (plan 33 WP-13): no verdict, no cache effect. */
+  const cancelledInspection = (changedFiles: string[]): CompletionInspection => ({
+    changedFiles,
+    report: {
+      ran: false,
+      reason: "cancelled",
+      steps: [],
+      ok: false,
+      failedSteps: [],
+      cancelled: true,
+    },
+    reviewRequired: false,
+    reviewState: "present",
+    reviewMissing: false,
+    preflightOpen: false,
+    skipped: false,
+    weakenings: [],
+    ok: false,
+    summary: "completion gate cancelled (aborted); no verdict recorded — retry the evaluation.",
+    cache: "unused",
+    cancelled: true,
+  });
 
   const disabled: CompletionInspection = {
     changedFiles: [],
@@ -945,6 +1002,18 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
   }
 
   const gitFiles = await gitChangedFiles(run, directory);
+  // A pre-aborted evaluation discovers nothing: return before any gate
+  // command, review read, or cache decision (plan 33 WP-13).
+  if (isAbortedSignal(deps.signal)) {
+    return cancelledInspection(
+      filterGateIgnored(
+        config,
+        deps.sessionIgnores ?? [],
+        mergeChangedFiles(trackerFiles, gitFiles),
+        directory,
+      ),
+    );
+  }
   // Gate-ignore hotlist: ignored files leave the whole gate — steps, review
   // coverage, and the fingerprint below all read this filtered list.
   let changedFiles = filterGateIgnored(
@@ -1122,7 +1191,14 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
   const report: GateReport = await runGate(run, config, changedFiles, {
     cwd: directory,
     lintLimiter: deps.lintLimiter,
+    signal: deps.signal,
   });
+  // Cancellation outranks every downstream duty: a cancelled report never
+  // feeds review assessment, pre-flight checks, revalidation, or the pass
+  // cache (plan 33 WP-13).
+  if (report.cancelled === true || isAbortedSignal(deps.signal)) {
+    return cancelledInspection(changedFiles);
+  }
 
   const reviewAssessment: ReviewArtifactAssessment = reviewRequired
     ? await readReviewAssessment(directory, changedFiles)
@@ -1150,6 +1226,13 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
     currentFiles.length > 0 &&
     (await artifactStateFirst(directory, PREFLIGHT_RELS)) !== "present";
 
+  // An abort landing in the review/pre-flight awaits above records
+  // nothing: the evidence below may describe a tree the abort already
+  // invalidated (plan 33 WP-13).
+  if (isAbortedSignal(deps.signal)) {
+    return cancelledInspection(currentFiles);
+  }
+
   const effectiveReport: GateReport = stable
     ? report
     : {
@@ -1174,7 +1257,9 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
             : `completion gate passed (${effectiveReport.reason ?? "nothing to run"})`;
   const summary = weakened ? `${weakeningSection(weakenings)}\n\n${baseSummary}` : baseSummary;
   if (deps.passCache !== undefined) {
-    if (ok && effectiveReport.ran && fingerprint !== null) {
+    // A cancelled evaluation stores nothing: an unreadable-at-abort tree
+    // can never prove a pass (plan 33 WP-13).
+    if (ok && effectiveReport.ran && fingerprint !== null && deps.signal?.aborted !== true) {
       // Only a stable, genuinely clean pass that actually ran is cached.
       // Advisory problems, missing reviews, weakened contracts, mid-run
       // edits, and vacuous passes never store a proof.
@@ -1222,6 +1307,16 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
     return { decision: "pass", changedFiles: [] };
   }
 
+  // A pre-aborted evaluation decides nothing: no inspection, no counters,
+  // no block accounting, no cache effect (plan 33 WP-13).
+  if (isAbortedSignal(deps.signal)) {
+    return {
+      decision: "cancelled",
+      changedFiles: tracker.getChangedFiles(),
+      summary: "completion gate cancelled (aborted); no verdict recorded — retry the evaluation.",
+    };
+  }
+
   const inspection = await inspectCompletion({
     run,
     config,
@@ -1233,12 +1328,24 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
     lintLimiter: deps.lintLimiter,
     passCache: deps.passCache,
     baseline: deps.baseline,
+    signal: deps.signal,
     // Plan 31 Proposal B: automatic idle evaluations in a blocking profile
     // evaluate the cheap duties first. Manual verification (`verifyGate`)
     // calls `inspectCompletion` directly without this option, so its
     // commands always run.
     reviewFirst: config.gate.block_on_failure,
   });
+  // Cancellation bypasses verdict policy, block/no-progress accounting,
+  // PASS-cache storage, specialist continuation, and runtime status
+  // updates: a cancelled evaluation must not become exit 127, an
+  // ordinary red gate, a skipped PASS, or an empty successful result.
+  if (inspection.cancelled === true || isAbortedSignal(deps.signal)) {
+    return {
+      decision: "cancelled",
+      changedFiles: inspection.changedFiles,
+      summary: inspection.summary,
+    };
+  }
   const { changedFiles, report } = inspection;
   const gateFailed = report.ran && !report.ok;
   const reviewMissing = inspection.reviewMissing;

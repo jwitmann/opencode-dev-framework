@@ -13,6 +13,7 @@ import { existsSync } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
 import { splitCommand, toAbsolutePath } from "./command-utils.js";
 import type { CommandResult, RunCommand } from "./host.js";
+import { isAbortedSignal } from "./host.js";
 import { type LintLimiter, lintFile, MAX_CONCURRENT_LINTS, mapBounded } from "./lint.js";
 import type { ResolvedConfig } from "./types.js";
 
@@ -124,6 +125,13 @@ export interface GateReport {
   /** True when every executed step passed (vacuously true when nothing ran). */
   ok: boolean;
   failedSteps: GateStep[];
+  /**
+   * True when the gate was cancelled via `signal` (plan 33 WP-13).
+   * Cancellation is not failure: consumers must check this before `ok`.
+   * A cancelled report never populates the pass cache and never advances
+   * block accounting — it records only that no verdict was reached.
+   */
+  cancelled?: boolean;
 }
 
 function isFailure(result: CommandResult): boolean {
@@ -158,6 +166,13 @@ export interface GateOptions {
   cwd?: string;
   /** Shared limiter bounding concurrent linter subprocesses; lints run direct when absent. */
   lintLimiter?: LintLimiter;
+  /**
+   * AbortSignal threading cancellation (plan 33 WP-13). A pre-aborted
+   * signal runs nothing; an abort mid-run resolves every pending step
+   * through the `cancelled` result flag and the report carries
+   * `cancelled: true` instead of a pass/fail verdict.
+   */
+  signal?: AbortSignal;
 }
 
 /**
@@ -191,7 +206,20 @@ export async function runGate(
   }
 
   const timeout = config.gate.timeout ?? DEFAULT_GATE_TIMEOUT_SECONDS;
-  const runOptions = { cwd: options?.cwd, timeout };
+  const runOptions = { cwd: options?.cwd, timeout, signal: options?.signal };
+
+  // A pre-aborted signal runs nothing: cancellation before work must not
+  // cost a subprocess (plan 33 WP-08/WP-13 pre-abort exits).
+  if (isAbortedSignal(options?.signal)) {
+    return {
+      ran: false,
+      reason: "cancelled before any command ran",
+      steps: [],
+      ok: false,
+      failedSteps: [],
+      cancelled: true,
+    };
+  }
 
   const steps: GateStep[] = [];
 
@@ -267,6 +295,23 @@ export async function runGate(
     steps.push(testStep);
   }
 
+  // Cancellation outranks aggregation: an aborted test/typecheck run
+  // resolves through the `cancelled` flag (exit 0, never a failure), so
+  // the report must carry it explicitly instead of reading as a pass.
+  const stepCancelled =
+    isAbortedSignal(options?.signal) ||
+    [typecheckStep?.result, testStep?.result].some((result) => result?.cancelled === true);
+  if (stepCancelled) {
+    return {
+      ran: true,
+      reason: "cancelled",
+      steps,
+      ok: false,
+      failedSteps: [],
+      cancelled: true,
+    };
+  }
+
   if (config.gate.lint_changed) {
     // Per-file lints are independent — bound concurrency instead of running
     // them one at a time. When the session limiter is provided it also
@@ -286,6 +331,21 @@ export async function runGate(
         result: outcome.result,
       });
     }
+    // A lint run aborted mid-file resolves through the `cancelled` flag,
+    // not as a pass or a failure.
+    if (
+      isAbortedSignal(options?.signal) ||
+      outcomes.some((outcome) => outcome.result?.cancelled === true)
+    ) {
+      return {
+        ran: true,
+        reason: "cancelled",
+        steps,
+        ok: false,
+        failedSteps: [],
+        cancelled: true,
+      };
+    }
   }
 
   // Named acceptance checks run last, sequentially, in declaration order.
@@ -293,9 +353,35 @@ export async function runGate(
   // remaining steps. `{files}` substitution and the project `cwd` match the
   // test-command semantics; per-check timeout overrides the gate default.
   for (const check of config.gate.acceptance) {
+    // An abort between checks stops the sequence: remaining checks never
+    // run, and the report carries cancellation instead of a partial pass.
+    if (isAbortedSignal(options?.signal)) {
+      return {
+        ran: true,
+        reason: "cancelled",
+        steps,
+        ok: false,
+        failedSteps: [],
+        cancelled: true,
+      };
+    }
     const substituted = check.command.includes("{files}") ? existingFiles : [];
     const command = substituteFiles(check.command, existingFiles);
-    const result = await run(command, { cwd: options?.cwd, timeout: check.timeout ?? timeout });
+    const result = await run(command, {
+      cwd: options?.cwd,
+      timeout: check.timeout ?? timeout,
+      signal: options?.signal,
+    });
+    if (result.cancelled === true) {
+      return {
+        ran: true,
+        reason: "cancelled",
+        steps,
+        ok: false,
+        failedSteps: [],
+        cancelled: true,
+      };
+    }
     if (isFailure(result) && ghostRace(substituted, options?.cwd)) {
       steps.push({
         name: `acceptance:${check.name}`,

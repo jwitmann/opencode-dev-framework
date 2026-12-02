@@ -363,6 +363,7 @@ describe("evaluateCompletion", () => {
       resultFor?: (command: string[]) => Partial<CommandResult>;
       trackerFiles?: string[];
       sessionID?: string;
+      signal?: AbortSignal;
     } = {},
   ) {
     const { run } = stubRun(opts.resultFor ?? GITLESS_PASS);
@@ -382,6 +383,7 @@ describe("evaluateCompletion", () => {
       blockCounts,
       stuckSnapshots,
       log,
+      signal: opts.signal,
     };
     return { deps, entries, tracker, blockCounts, stuckSnapshots };
   }
@@ -424,8 +426,89 @@ describe("evaluateCompletion", () => {
     expect(await blockCounts.get("s1")).toBe(1);
   });
 
-  it("includes the review skeleton prefill on blocked review verdicts", async () => {
-    const { deps } = makeDeps(
+  it("a pre-aborted evaluation decides nothing: no commands, no counts, no cache (plan 33 WP-13)", async () => {
+    await writeFile(join(dir, "a.ts"), "const x = 1;\n");
+    const { calls, run } = stubRun(GITLESS_PASS);
+    const { entries, log } = stubLog();
+    const tracker = createChangedFileTracker();
+    tracker.add("a.ts", dir);
+    const blockCounts = createBlockStore(undefined);
+    const stuckSnapshots = createStuckSnapshotStore(undefined);
+    const controller = new AbortController();
+    controller.abort();
+    const passCache = createPassCache();
+    const verdict = await evaluateCompletion({
+      run,
+      config: resolve({ profile: "standard", commands: { test: "true" } }),
+      directory: dir,
+      sessionID: "s1",
+      tracker,
+      blockCounts,
+      stuckSnapshots,
+      log,
+      signal: controller.signal,
+    });
+    expect(verdict.decision).toBe("cancelled");
+    expect(calls).toHaveLength(0);
+    expect(entries).toHaveLength(0);
+    expect(await blockCounts.get("s1")).toBe(0);
+    expect(passCache.key).toBeNull();
+    // The tracker is untouched: nothing was proven about these files.
+    expect(tracker.getChangedFiles()).toEqual(["a.ts"]);
+  });
+
+  it("an abort mid-git ends the evaluation with no verdict and no accounting (plan 33 WP-13)", async () => {
+    await writeFile(join(dir, "a.ts"), "const x = 1;\n");
+    const controller = new AbortController();
+    let releaseGit!: () => void;
+    const gitHeld = new Promise<void>((resolve) => {
+      releaseGit = resolve;
+    });
+    const calls: RunCall[] = [];
+    const run: RunCommand = async (command, options) => {
+      calls.push({ command, options });
+      if (command[0] === "git") {
+        // Park the discovery read until the abort lands, like a real
+        // child killed mid-command.
+        await gitHeld;
+        return { stdout: "", stderr: "", exitCode: 0, timedOut: false, cancelled: true };
+      }
+      return { stdout: "", stderr: "", exitCode: 0, timedOut: false };
+    };
+    const { entries, log } = stubLog();
+    const tracker = createChangedFileTracker();
+    tracker.add("a.ts", dir);
+    const blockCounts = createBlockStore(undefined);
+    const stuckSnapshots = createStuckSnapshotStore(undefined);
+    const passCache = createPassCache();
+    const pending = evaluateCompletion({
+      run,
+      config: resolve({ profile: "standard", commands: { test: "true" } }),
+      directory: dir,
+      sessionID: "s1",
+      tracker,
+      blockCounts,
+      stuckSnapshots,
+      log,
+      signal: controller.signal,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    controller.abort();
+    releaseGit();
+    const verdict = await pending;
+    expect(verdict.decision).toBe("cancelled");
+    if (verdict.decision === "cancelled") {
+      expect(verdict.summary).toContain("cancelled");
+    }
+    expect(await blockCounts.get("s1")).toBe(0);
+    expect(passCache.key).toBeNull();
+    expect(tracker.getChangedFiles()).toEqual(["a.ts"]);
+    expect(entries).toHaveLength(0);
+    // Only the discovery read ran: the abort ended everything after it.
+    expect(calls.map((c) => c.command[0])).toEqual(["git"]);
+  });
+
+  it("includes the review skeleton prefill on blocked review verdicts", async () => {    const { deps } = makeDeps(
       { profile: "standard", commands: { typecheck: "true", test: "true" } },
       { trackerFiles: ["src/a.ts"] },
     );

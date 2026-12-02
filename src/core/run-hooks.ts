@@ -253,6 +253,11 @@ export async function actOnVerdict(
   state: HookState,
   verdict: CompletionVerdict,
 ): Promise<string | null> {
+  // Cancellation carries no message: adapters exit silently (plan 33
+  // WP-13) — no steer, continuation, stamp, or specialist dispatch.
+  if (verdict.decision === "cancelled") {
+    return null;
+  }
   if (verdict.decision === "pass") {
     if (verdict.note) {
       await safeLog(state, "info", verdict.note, { changedFiles: verdict.changedFiles });
@@ -345,7 +350,11 @@ export async function runPerEditLint(state: HookState, filePath: string): Promis
 }
 
 /** Assemble the completion verdict with the state's live dependencies. */
-export function runCompletion(state: HookState, sessionID: string): Promise<CompletionVerdict> {
+export function runCompletion(
+  state: HookState,
+  sessionID: string,
+  signal?: AbortSignal,
+): Promise<CompletionVerdict> {
   return evaluateCompletion({
     run: state.run,
     config: state.config,
@@ -358,6 +367,7 @@ export function runCompletion(state: HookState, sessionID: string): Promise<Comp
     lintLimiter: state.lintLimiter,
     passCache: state.passCache,
     baseline: state.initialEnforceable,
+    signal,
     log: (level, message, extra) => safeLog(state, level, message, extra),
   });
 }

@@ -197,6 +197,8 @@ export async function lintFile(
     cwd?: string;
     timeout?: number;
     precommitAvailable?: boolean;
+    /** AbortSignal threaded to the linter subprocess (plan 33 WP-13). */
+    signal?: AbortSignal;
   },
 ): Promise<LintOutcome> {
   const excluded = matchExclude(config, filePath, options?.cwd);
@@ -226,6 +228,7 @@ export async function lintFile(
   const result = await run(command, {
     cwd: options?.cwd,
     timeout: options?.timeout ?? DEFAULT_LINT_TIMEOUT_SECONDS,
+    signal: options?.signal,
   });
   if (result.timedOut || result.exitCode !== 0) {
     // TOCTOU safety net: the file may have vanished between the probe
@@ -313,6 +316,8 @@ export async function formatFile(
   options?: {
     cwd?: string;
     timeout?: number;
+    /** AbortSignal threaded to the formatter subprocess (plan 33 WP-13). */
+    signal?: AbortSignal;
   },
 ): Promise<FormatOutcome> {
   const excluded = matchExclude(config, filePath, options?.cwd);
@@ -339,6 +344,7 @@ export async function formatFile(
   const result = await run(command, {
     cwd: options?.cwd,
     timeout: options?.timeout ?? DEFAULT_FORMAT_TIMEOUT_SECONDS,
+    signal: options?.signal,
   });
   if (result.timedOut || result.exitCode !== 0) {
     // TOCTOU safety net: the file may have vanished between the probe
