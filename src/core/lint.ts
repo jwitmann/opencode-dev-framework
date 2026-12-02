@@ -40,6 +40,11 @@ export async function mapBounded<T, R>(
   limit: number,
   fn: (item: T, index: number) => Promise<R>,
 ): Promise<R[]> {
+  // NOTE (plan 33 WP-10/11): `fn` must not throw. A rejecting worker ends
+  // the Promise.all while siblings are still in flight — they complete
+  // unobserved. Every current caller either catches internally (freshness
+  // stats, fingerprints) or funnels through the never-rejecting
+  // runCommand (gate lint fan-out) or runGuarded (post-edit batch).
   const results = new Array<R>(items.length);
   let next = 0;
   const workers = Array.from({ length: Math.min(Math.max(limit, 1), items.length) }, async () => {

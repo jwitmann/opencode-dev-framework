@@ -1278,6 +1278,38 @@ describe("pi adapter slice 3: tracking and post-edit format/lint", () => {
     expect(maxActive).toBe(3);
   });
 
+  it("tool_result keeps formatter-bearing files sequential (plan 33 WP-10)", async () => {
+    const dir = isolatedDir(
+      'profile: standard\ncommands:\n  format: "format-stub {file}"\n  lint: "lint-stub {file}"\n',
+    );
+    for (const file of ["a.ts", "b.ts"]) {
+      writeProjectFile(dir, file);
+    }
+    const spawned: string[][] = [];
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { handlers, ctx } = await mountWithExec(dir, "s-1", spawned, {}, async (command) => {
+      if (command === "format-stub") {
+        await held;
+      }
+    });
+    const pending = handlers.tool_result?.(
+      resultEvent("bash", { command: "echo a > a.ts && echo b > b.ts" }),
+      ctx,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // Serial: the second file's format never starts while the first is held.
+    expect(spawned.filter((argv) => argv[0] === "format-stub")).toHaveLength(1);
+    release();
+    const patch = (await pending) as { content?: Array<{ text?: string }> };
+    expect(spawned.filter((argv) => argv[0] === "format-stub")).toHaveLength(2);
+    expect(spawned.filter((argv) => argv[0] === "lint-stub")).toHaveLength(2);
+    const feedback = JSON.stringify(patch?.content ?? []);
+    expect(feedback.indexOf("a.ts") < feedback.indexOf("b.ts")).toBe(true);
+  });
+
   it("tracks failed calls without formatting or linting", async () => {
     const dir = isolatedDir(`${FORMAT_LINT_CONFIG}\n`);
     writeProjectFile(dir, "a.ts");

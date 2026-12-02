@@ -89,6 +89,13 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 
+/** Reset the fingerprint rendezvous between tests: the mock wraps every
+ * stat/readFile in this file, so armed state must never leak past its test. */
+afterEach(() => {
+  fpGate.gate = null;
+  fpGate.failReads.clear();
+});
+
 /** Stubbed runner; `resultFor` customizes results per command. */
 function stubRun(resultFor: (command: string[]) => Partial<CommandResult> = () => ({})) {
   const calls: RunCall[] = [];
@@ -2041,12 +2048,7 @@ describe("passCache", () => {
     expect(nonGitCalls(calls)).toHaveLength(2);
   });
 
-  describe("parallel fingerprint/stat reads (plan 33 WP-11)", () => {
-    afterEach(() => {
-      fpGate.gate = null;
-      fpGate.failReads.clear();
-    });
-
+  describe("Plan 33 WP-11: parallel fingerprint reads", () => {
     it("a delayed stat observes the same-file mutation, and a later edit still invalidates", async () => {
       await writeFile(join(dir, "b.ts"), "export const b = 1;\n");
       const config = cacheableConfig();

@@ -1454,14 +1454,8 @@ export function apply(ctx: DshContext): void {
       const timeout = state.config.gate?.timeout;
       const reports: string[] = [];
       const lintOutcomes: LintOutcome[] = [];
-      // Independent post-edit pipelines run concurrently through the
-      // shared bounded scheduler (plan 33 WP-10): lint-only, {file}-scoped
-      // files share the four-process bound while formatter-bearing,
-      // {dir}-shaped, and pre-commit files stay sequential. Same-file
-      // aliases collapse to one run (first spelling wins). The
-      // final-content drain still coalesces overlapping same-file work
-      // across concurrent post-executes (plan 33 WP-02). Results
-      // reassemble in input order; one failure never hides its siblings.
+      // Shared bounded post-edit scheduler (plan 33 WP-10; see
+      // runPostEditBatch): the drain still coalesces same-file work (WP-02).
       const perFile = await runPostEditBatch(
         paths,
         (filePath) =>

@@ -409,7 +409,7 @@ describe("lintFile deleted files (ghost entries)", () => {
   });
 });
 
-describe("isParallelLintEligible (plan 33 WP-10)", () => {
+describe("Plan 33 WP-10: parallel lint eligibility", () => {
   const lintOnly = (lint: unknown) =>
     resolve({
       profile: "standard",
@@ -487,9 +487,9 @@ describe("isParallelLintEligible (plan 33 WP-10)", () => {
   });
 });
 
-describe("runPostEditBatch (plan 33 WP-10)", () => {
+describe("Plan 33 WP-10: bounded post-edit batch", () => {
   /** Deferred runners: each parks until released, reporting concurrency. */
-  function deferredRunners(count: number) {
+  function deferredRunners() {
     let active = 0;
     let maxActive = 0;
     const releases = new Map<number, () => void>();
@@ -509,19 +509,19 @@ describe("runPostEditBatch (plan 33 WP-10)", () => {
   }
 
   it("overlaps independent files with at most four active", async () => {
-    const runners = deferredRunners(6);
+    const runners = deferredRunners();
     const files = ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts", "f.ts"];
     const pending = runPostEditBatch(files, runners.runOne);
     await new Promise((resolve) => setTimeout(resolve, 20));
     // Four workers started; the fifth and sixth wait for a free slot.
-    expect(runners.started).toHaveLength(4);
-    expect(runners.maxActive()).toBe(4);
+    expect(runners.started).toHaveLength(MAX_CONCURRENT_LINTS);
+    expect(runners.maxActive()).toBe(MAX_CONCURRENT_LINTS);
     for (let i = 0; i < 6; i++) {
       runners.releases.get(i)?.();
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
     await expect(pending).resolves.toEqual(files.map((file) => `done:${file}`));
-    expect(runners.maxActive()).toBe(4);
+    expect(runners.maxActive()).toBe(MAX_CONCURRENT_LINTS);
   });
 
   it("returns input order when slow files finish last", async () => {
@@ -603,9 +603,5 @@ describe("runPostEditBatch (plan 33 WP-10)", () => {
 
   it("resolves empty input without work", async () => {
     await expect(runPostEditBatch([], async () => "never")).resolves.toEqual([]);
-  });
-
-  it("uses at most MAX_CONCURRENT_LINTS workers by default", () => {
-    expect(MAX_CONCURRENT_LINTS).toBe(4);
   });
 });
