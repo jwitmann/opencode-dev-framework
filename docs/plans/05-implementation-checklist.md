@@ -1145,3 +1145,33 @@ second provider without a new plan slice.
 - [x] 31-E4 §10 observability: `gate-counters` info line per evaluated verdict (`CacheDecision` hit/stored/cleared/miss/unused); skipped/disabled stay silent.
 - [x] 31-E5 §8 content-hash hardening: pass-cache key hashes file contents (SHA-256); touches/identical rewrites hit, byte changes miss; no worktree walk.
 - [x] 31-E6 Peer-review battery clean per slice (pattern/style/correctness/evidence; code-reviewer Should-fix applied twice); full matrix green.
+
+## Phase 47 — Cross-adapter hot-path remediation (plan 33, PLANNED 2026-12-02)
+
+The complete evidence, invariants, work packages, and stop conditions live in
+[`33-cross-adapter-hot-path-remediation.md`](33-cross-adapter-hot-path-remediation.md).
+Only the audit consolidation is complete; none of the remediation below is
+claimed or implemented yet.
+
+- [x] 47.0 Consolidate all shared-core/OpenCode/DSH/Pi audit findings into one
+  traceable plan, including correctness constraints, measured evidence,
+  low-priority items, rejected caches, and test contracts.
+- [ ] 47.1 Slice 0: add fail-before correctness reproductions and content-free
+  observability; confirm each defect fails for the intended reason.
+- [ ] 47.2 Slice 1: WP-01 ignore-cache invalidation, WP-02 final-content lint
+  drain/identity, WP-03 whole-settlement Pi single-flight, and WP-04 fresh
+  specialist identity foundation.
+- [ ] 47.3 Slice 2: direct-local-command guidance, eligibility/initialization
+  early-outs, pre-commit probe single-flight, and DSH pre-abort early exits.
+- [ ] 47.4 Slice 3: concurrent drift coalescing, package-owned data reuse,
+  latest-state runtime writes, DSH mirror/startup cleanup, and known Pi child
+  stamp suppression.
+- [ ] 47.5 Slice 4: restricted independent multi-file lint scheduling and
+  bounded completion fingerprint/stat latency, preserving every race defense.
+- [ ] 47.6 Slice 5: content-safe specialist reuse/prompt compaction and actual
+  DSH/Pi cancellation with explicit cancelled semantics.
+- [ ] 47.7 Slice 6: selective logging/small cleanups; cross-session coalescing
+  and lifecycle work only after their measurement/capability gates.
+- [ ] 47.8 Final per-slice peer review, fresh review artifacts, full validation,
+  before/after measurements, and accurate plan/status updates. Local commits
+  only; no push or release without the user.

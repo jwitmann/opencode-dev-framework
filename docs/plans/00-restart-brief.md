@@ -42,13 +42,25 @@ runs — a deletion can break dependents).
 ## Where to start next session
 
 Phase 46 (Pi verified-goal integration) is complete: `/df-goal` ships as a
-checks-only wrapper around the optional `@timmyjl12/pi-goal@0.3.1`
-provider, with evidence in [`30-pi-goal-integration.md`](30-pi-goal-integration.md)
-§6 and Phase 46 of [`05-implementation-checklist.md`](05-implementation-checklist.md).
+checks-only wrapper around the optional `@timmyjl12/pi-goal@0.3.1` provider,
+with evidence in [`30-pi-goal-integration.md`](30-pi-goal-integration.md) §6
+and Phase 46 of [`05-implementation-checklist.md`](05-implementation-checklist.md).
+Plan 31 session-efficiency work is also complete.
 
-1. For new work, add a plan doc under `docs/plans/` and a checklist phase, following the plan-30 pattern (stop/go contract, fail-before tests, live evidence where behavior needs it).
-2. A compatible provider present means `/df-goal` may be registered and used by internal plan workflows; absent means no command and ordinary verify + completion-gate guidance. Keep registration, help/status, constitution, and setup guidance on the same capability result.
-3. `01-master-plan.md`, `03-config-spec.md`, and `02-architecture.md` remain historical background; current user behavior lives in `docs/user/`.
+The active implementation plan is Phase 47,
+[`33-cross-adapter-hot-path-remediation.md`](33-cross-adapter-hot-path-remediation.md).
+Its three-adapter audit is consolidated, but no remediation has landed. Start
+with Slice 0's fail-before reproductions and the WP-01 through WP-04
+correctness baseline before performance scheduling or additional reuse.
+
+1. Read plan 33 §2 before changing any hot path: live review/pre-flight/Git
+   evidence, trailing race revalidation, per-session verdict policy, and all
+   adapter completion contracts remain non-negotiable.
+2. Follow plan 33's independent slices and update the Phase 47 checklist only
+   after tests and review pass. Conditional cross-session/lifecycle items need
+   their stated measurements or host capabilities first.
+3. `01-master-plan.md`, `03-config-spec.md`, and `02-architecture.md` remain
+   historical background; current user behavior lives in `docs/user/`.
 
 ## Mandatory validation before any commit
 
