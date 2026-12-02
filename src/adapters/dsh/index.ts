@@ -79,13 +79,8 @@ import {
   type GuardResult,
   guardErrorDecision,
 } from "../../core/protect.js";
-
-import {
-  canonicalReviewConfig,
-  computeSpecialistSignature,
-} from "../../core/specialist-signature.js";
-import { renderDutyRoster } from "../../core/roster.js";
 import { reviewerGateBrief } from "../../core/review.js";
+import { renderDutyRoster } from "../../core/roster.js";
 import { loadConstitution } from "../../core/rules.js";
 import {
   actOnVerdict,
@@ -101,6 +96,10 @@ import {
   stampRuntimeStatus,
 } from "../../core/run-hooks.js";
 import { readRuntimeStatus } from "../../core/runtime-status.js";
+import {
+  canonicalReviewConfig,
+  computeSpecialistSignature,
+} from "../../core/specialist-signature.js";
 import type { Profile, ResolvedConfig } from "../../core/types.js";
 import {
   checkTemplateUpdates,
@@ -1869,8 +1868,7 @@ export function apply(ctx: DshContext): void {
         }
         let structuredCapable = false;
         try {
-          structuredCapable =
-            spawnSeam?.getProvider("spawn")?.capabilities?.outputSchema === true;
+          structuredCapable = spawnSeam?.getProvider("spawn")?.capabilities?.outputSchema === true;
         } catch {
           structuredCapable = false;
         }

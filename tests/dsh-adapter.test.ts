@@ -3097,7 +3097,8 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
     expect(started).toHaveLength(6);
   });
 
-  it("a partial dispatch never records the reuse key (plan 33 WP-12)", async () => {    writeConfig(directory, "profile: standard\n");
+  it("a partial dispatch never records the reuse key (plan 33 WP-12)", async () => {
+    writeConfig(directory, "profile: standard\n");
     const { ctx, captured } = stubContext();
     const started: Array<Record<string, unknown>> = [];
     (ctx as unknown as Record<string, unknown>).subagents = {

@@ -86,8 +86,8 @@ import {
   type GuardResult,
   guardErrorDecision,
 } from "../../core/protect.js";
-import { renderDutyRoster } from "../../core/roster.js";
 import { reviewerGateBrief } from "../../core/review.js";
+import { renderDutyRoster } from "../../core/roster.js";
 import { loadConstitution } from "../../core/rules.js";
 import {
   actOnVerdict,
@@ -1446,10 +1446,7 @@ export default function (pi: PiApi): void {
       const postEditScope = scopeFor(ctx);
       const postEditAbort = new AbortController();
       const firePostEdit = () => postEditAbort.abort();
-      if (
-        isAbortedSignal(ctx.signal) ||
-        isAbortedSignal(postEditScope.abort.signal)
-      ) {
+      if (isAbortedSignal(ctx.signal) || isAbortedSignal(postEditScope.abort.signal)) {
         postEditAbort.abort();
       } else {
         ctx.signal?.addEventListener("abort", firePostEdit, { once: true });
@@ -1468,77 +1465,77 @@ export default function (pi: PiApi): void {
                 current.lintLimiter.run(async () => {
                   const cycleReports: string[] = [];
                   const cycleOutcomes: LintOutcome[] = [];
-                // Format-then-lint: a formatter that rewrites must run before
-                // the linter reads, so the linter never flags what the
-                // formatter fixes. Skips stay at debug — only real outcomes
-                // reach `reports` and the model context.
-                if (current.config.on_edit.format === true) {
-                  const formatted = await formatFile(current.run, current.config, filePath, {
-                    cwd: current.directory,
-                    timeout,
-                    signal: postEditAbort.signal,
-                  });
-                  if (formatted.result?.cancelled === true) {
-                    // An aborted formatter proves nothing: no positive
-                    // feedback, no fault — the gate re-verifies (WP-13.2).
-                    await safeLog(current, "debug", `format cancelled for ${filePath}`, {
-                      filePath,
+                  // Format-then-lint: a formatter that rewrites must run before
+                  // the linter reads, so the linter never flags what the
+                  // formatter fixes. Skips stay at debug — only real outcomes
+                  // reach `reports` and the model context.
+                  if (current.config.on_edit.format === true) {
+                    const formatted = await formatFile(current.run, current.config, filePath, {
+                      cwd: current.directory,
+                      timeout,
+                      signal: postEditAbort.signal,
                     });
-                  } else if (formatted.skipped) {
-                    await safeLog(current, "debug", summarizeFormat(formatted), { filePath });
-                  } else {
-                    cycleReports.push(summarizeFormat(formatted));
+                    if (formatted.result?.cancelled === true) {
+                      // An aborted formatter proves nothing: no positive
+                      // feedback, no fault — the gate re-verifies (WP-13.2).
+                      await safeLog(current, "debug", `format cancelled for ${filePath}`, {
+                        filePath,
+                      });
+                    } else if (formatted.skipped) {
+                      await safeLog(current, "debug", summarizeFormat(formatted), { filePath });
+                    } else {
+                      cycleReports.push(summarizeFormat(formatted));
+                    }
+                    if (isFormatFailure(formatted)) {
+                      await safeLog(current, "error", summarizeFormat(formatted), {
+                        filePath,
+                        command: formatted.command?.join(" "),
+                        stdout: formatted.result?.stdout,
+                        stderr: formatted.result?.stderr,
+                      });
+                    }
                   }
-                  if (isFormatFailure(formatted)) {
-                    await safeLog(current, "error", summarizeFormat(formatted), {
-                      filePath,
-                      command: formatted.command?.join(" "),
-                      stdout: formatted.result?.stdout,
-                      stderr: formatted.result?.stderr,
+                  if (current.config.on_edit.lint === true) {
+                    const linted = await lintFile(current.run, current.config, filePath, {
+                      cwd: current.directory,
+                      timeout,
+                      precommitAvailable: current.precommitAvailable,
+                      signal: postEditAbort.signal,
                     });
+                    if (linted.result?.cancelled === true) {
+                      // An aborted lint proves nothing: never the only lint
+                      // evidence (the gate backstop still runs), never
+                      // positive same-turn feedback (WP-13.2).
+                      await safeLog(current, "debug", `lint cancelled for ${filePath}`, {
+                        filePath,
+                      });
+                    } else if (linted.skipped) {
+                      await safeLog(current, "debug", summarizeLint(linted), { filePath });
+                    } else {
+                      cycleReports.push(summarizeLint(linted));
+                      cycleOutcomes.push(linted);
+                    }
+                    if (!linted.skipped && linted.result?.cancelled !== true) {
+                      await safeLog(
+                        current,
+                        isLintFailure(linted) ? "error" : "info",
+                        summarizeLint(linted),
+                        { filePath },
+                      );
+                    }
                   }
-                }
-                if (current.config.on_edit.lint === true) {
-                  const linted = await lintFile(current.run, current.config, filePath, {
-                    cwd: current.directory,
-                    timeout,
-                    precommitAvailable: current.precommitAvailable,
-                    signal: postEditAbort.signal,
-                  });
-                  if (linted.result?.cancelled === true) {
-                    // An aborted lint proves nothing: never the only lint
-                    // evidence (the gate backstop still runs), never
-                    // positive same-turn feedback (WP-13.2).
-                    await safeLog(current, "debug", `lint cancelled for ${filePath}`, {
-                      filePath,
-                    });
-                  } else if (linted.skipped) {
-                    await safeLog(current, "debug", summarizeLint(linted), { filePath });
-                  } else {
-                    cycleReports.push(summarizeLint(linted));
-                    cycleOutcomes.push(linted);
-                  }
-                  if (!linted.skipped && linted.result?.cancelled !== true) {
-                    await safeLog(
-                      current,
-                      isLintFailure(linted) ? "error" : "info",
-                      summarizeLint(linted),
-                      { filePath },
-                    );
-                  }
-                }
-                return { reports: cycleReports, lintOutcomes: cycleOutcomes };
-              }),
-          }),
-        {
-          directory: current.directory,
-          keyOf: (filePath) => editDrain.normalize(filePath, current.directory),
-          isEligible: (filePath) =>
-            isParallelLintEligible(current.config, filePath, {
-              precommitAvailable: current.precommitAvailable,
+                  return { reports: cycleReports, lintOutcomes: cycleOutcomes };
+                }),
             }),
-        },
-      );
+          {
+            directory: current.directory,
+            keyOf: (filePath) => editDrain.normalize(filePath, current.directory),
+            isEligible: (filePath) =>
+              isParallelLintEligible(current.config, filePath, {
+                precommitAvailable: current.precommitAvailable,
+              }),
+          },
+        );
       } finally {
         ctx.signal?.removeEventListener("abort", firePostEdit);
         postEditScope.abort.signal.removeEventListener("abort", firePostEdit);

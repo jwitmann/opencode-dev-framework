@@ -38,10 +38,9 @@ describe("runCommand cancellation (plan 33 WP-13)", () => {
   });
 
   it("timeout still reports timeout, not cancellation", async () => {
-    const result = await runCommand(
-      [process.execPath, "-e", "setTimeout(() => {}, 5000);"],
-      { timeout: 0.05 },
-    );
+    const result = await runCommand([process.execPath, "-e", "setTimeout(() => {}, 5000);"], {
+      timeout: 0.05,
+    });
     expect(result.timedOut).toBe(true);
     expect(result.cancelled).toBeUndefined();
   });

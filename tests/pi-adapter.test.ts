@@ -3299,7 +3299,8 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
     }
   });
 
-  it("drops the continuation when an abort lands during specialist dispatch", async () => {    const dir = isolatedDir("profile: standard\n");
+  it("drops the continuation when an abort lands during specialist dispatch", async () => {
+    const dir = isolatedDir("profile: standard\n");
     const controller = new AbortController();
     const harness = await mountSlice6(dir, "s-1", {
       model: { provider: "kimi-coding", id: "kimi-for-coding" },

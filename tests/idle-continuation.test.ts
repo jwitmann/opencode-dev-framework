@@ -237,8 +237,7 @@ describe("idle-first continuation (§12 cutover)", () => {
   });
 
   it("cancelled → no synthetic, no prompt, no counts, no handled-stamp (plan 33 WP-13)", async () => {
-    const { sessionHooks, storage, synthetic, prompt, release } =
-      await setupWith(CANCELLED_YML);
+    const { sessionHooks, storage, synthetic, prompt, release } = await setupWith(CANCELLED_YML);
     const hook = sessionHooks.get("experimental.idle");
     expect(hook).toBeDefined();
     const fire = hook as (event: unknown) => Promise<void>;

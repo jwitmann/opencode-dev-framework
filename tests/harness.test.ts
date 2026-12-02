@@ -508,7 +508,8 @@ describe("evaluateCompletion", () => {
     expect(calls.map((c) => c.command[0])).toEqual(["git"]);
   });
 
-  it("includes the review skeleton prefill on blocked review verdicts", async () => {    const { deps } = makeDeps(
+  it("includes the review skeleton prefill on blocked review verdicts", async () => {
+    const { deps } = makeDeps(
       { profile: "standard", commands: { typecheck: "true", test: "true" } },
       { trackerFiles: ["src/a.ts"] },
     );
