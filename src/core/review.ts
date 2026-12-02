@@ -189,6 +189,14 @@ export function normalizeReviewPath(file: string, directory: string): string {
  */
 export function findUncoveredFiles(content: string, files: string[]): string[] {
   return files.filter((file) => {
+    // Fast path (plan 33 WP-15): the boundary-guarded regex below can only
+    // match when the literal path occurs in the content at all. Skipping
+    // the regex construction for absent paths preserves exact results —
+    // the regex requires the same substring — while avoiding per-file
+    // compilation on large uncovered scopes.
+    if (!content.includes(file)) {
+      return true;
+    }
     const pattern = new RegExp(`(?<![\\w-])${escapeRegExp(file)}(?![\\w-])`);
     return !pattern.test(content);
   });
