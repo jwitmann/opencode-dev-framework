@@ -87,6 +87,7 @@ import {
   guardErrorDecision,
 } from "../../core/protect.js";
 import { renderDutyRoster } from "../../core/roster.js";
+import { reviewerGateBrief } from "../../core/review.js";
 import { loadConstitution } from "../../core/rules.js";
 import {
   actOnVerdict,
@@ -1657,11 +1658,15 @@ export default function (pi: PiApi): void {
         settlementPhase.set(sessionId, phase);
         let findings: string[];
         try {
+          // One stable scope snapshot for dispatch, signature, and every
+          // reviewer prompt below (plan 33 WP-12.2): the tracker may move
+          // across the reviewer awaits.
+          const scopeFiles = verdict.changedFiles;
           findings = await dispatchSpecialists({
             state: current,
             sessionId,
             reason: verdict.reason,
-            changedFiles: verdict.changedFiles,
+            changedFiles: scopeFiles,
             gateSummary: message,
             modelRef,
             directory: current.directory,
@@ -1964,7 +1969,7 @@ export default function (pi: PiApi): void {
       "fixes [should-fix], observations [note]. Do not edit anything, do not write files, " +
       "and do not invoke dev_framework_* tools (they refuse child sessions).\n\n" +
       `Changed files under review:\n${changedFiles.map((file) => `- ${file}`).join("\n")}\n\n` +
-      `Gate summary for this block:\n${gateSummary}`;
+      `Gate summary for this block:\n${reviewerGateBrief(gateSummary)}`;
     const { command, prefixArgs } = resolvePiInvocation();
     const argv = [
       ...prefixArgs,

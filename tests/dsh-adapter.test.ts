@@ -2494,6 +2494,9 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
       const prompt = (typed.prompt as Array<{ text: string }>).map((part) => part.text).join("\n");
       expect(prompt).toContain(kind);
       expect(prompt).toContain("work.ts");
+      // Compact reviewer brief (plan 33 WP-12.2): diagnostics travel,
+      // the lead-facing skeleton prefill does not.
+      expect(prompt).not.toContain("Suggested review skeleton");
     }
     const text = steerText(agent);
     for (const request of started) {

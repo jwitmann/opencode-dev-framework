@@ -2795,6 +2795,9 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
       expect(task.startsWith("Task: ")).toBe(true);
       expect(task.toLowerCase()).toContain("do not edit");
       expect(task).toContain("s-1");
+      // Compact reviewer brief (plan 33 WP-12.2): the skeleton stays in
+      // the lead-facing continuation, not in each child prompt.
+      expect(task).not.toContain("Suggested review skeleton");
     }
     expect(result?.continue).toBe(true);
     const body = String(
@@ -2804,6 +2807,9 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
     expect(body).toContain("- [style-enforcer]");
     expect(body).toContain("- [code-reviewer]");
     expect(body).toContain("finding: consider X");
+    // The lead-facing continuation keeps the full message (skeleton and
+    // all); only the reviewer prompts were compacted.
+    expect(body).toContain("Suggested review skeleton");
   });
 
   it("falls back loudly without a session model", async () => {

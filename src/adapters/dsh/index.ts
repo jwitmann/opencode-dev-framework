@@ -84,6 +84,7 @@ import {
   computeSpecialistSignature,
 } from "../../core/specialist-signature.js";
 import { renderDutyRoster } from "../../core/roster.js";
+import { reviewerGateBrief } from "../../core/review.js";
 import { loadConstitution } from "../../core/rules.js";
 import {
   actOnVerdict,
@@ -1243,7 +1244,7 @@ export function apply(ctx: DshContext): void {
         `${brief}\n\nYou are investigating, not implementing: report findings ` +
         `as text, do not edit anything.\nChanged files under review:\n` +
         `${changedFiles.map((file) => `- ${file}`).join("\n")}\n\n` +
-        `Gate summary for this block:\n${gateSummary}` +
+        `Gate summary for this block:\n${reviewerGateBrief(gateSummary)}` +
         (structuredCapable
           ? `\n\nAlso report each finding with the structured-output tool ` +
             `(one entry per finding), then close with a short text summary as usual.`

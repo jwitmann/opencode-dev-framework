@@ -14,6 +14,7 @@ import {
   normalizeReviewPath,
   REVIEW_MIN_CHARS,
   REVIEW_MIN_WORDS,
+  reviewerGateBrief,
   reviewSkeletonPrefill,
   staleReviewMessage,
   templateReviewMessage,
@@ -531,5 +532,22 @@ describe("review substance at the gate", () => {
     second.deps.stuckSnapshots = first.deps.stuckSnapshots;
     expect((await evaluateCompletion(second.deps)).decision).toBe("blocked");
     expect((await second.deps.stuckSnapshots.get("s1"))?.repeats).toBe(0);
+  });
+});
+
+describe("reviewerGateBrief (plan 33 WP-12)", () => {
+  it("strips the skeleton prefill but keeps the gate diagnostics", () => {
+    const brief = reviewerGateBrief(
+      `opencode-dev-framework completion gate — the peer-review artifact is missing.\n\nThis session changed files:\n  - src/a.ts\n\n${reviewSkeletonPrefill(["src/a.ts"])}`,
+    );
+    expect(brief).toContain("peer-review artifact is missing");
+    expect(brief).toContain("src/a.ts");
+    expect(brief).not.toContain("Suggested review skeleton");
+    expect(brief).not.toContain("Review battery");
+  });
+
+  it("passes messages without a skeleton through unchanged", () => {
+    expect(reviewerGateBrief("gate red: test failed")).toBe("gate red: test failed");
+    expect(reviewerGateBrief("")).toBe("");
   });
 });

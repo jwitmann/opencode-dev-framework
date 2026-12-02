@@ -216,6 +216,26 @@ export function staleReviewMessage(
 }
 
 /**
+ * Marker opening the lead-facing review skeleton prefill. Reviewer-child
+ * prompts strip everything from this marker (plan 33 WP-12.2): specialists
+ * need the gate diagnostics, not the write-the-artifact instructions or a
+ * second copy of the scope (the prompt already lists it once).
+ */
+export const REVIEW_SKELETON_MARKER = "## Suggested review skeleton";
+
+/**
+ * Compact reviewer-child gate brief (plan 33 WP-12.2): the full blocked
+ * message minus the lead-facing skeleton prefill. Diagnostics (missing /
+ * stale / thin / template reasons, uncovered files) are preserved; the
+ * instructional skeleton and its repeated scope list are not. Inputs
+ * without the marker pass through unchanged.
+ */
+export function reviewerGateBrief(message: string): string {
+  const cut = message.indexOf(REVIEW_SKELETON_MARKER);
+  return (cut === -1 ? message : message.slice(0, cut)).trimEnd();
+}
+
+/**
  * Prefill skeleton for review-block feedback (plan 31 proposal A).
  *
  * Pure: names exactly the given coverable candidates in Scope. The skeleton
@@ -231,7 +251,7 @@ export function reviewSkeletonPrefill(coverableFiles: string[]): string {
       ? `- (no coverable files — confirm scope in your own words)`
       : coverableFiles.map((f) => `- \`${f}\` — <what changed, one line>`).join("\n");
   return (
-    `## Suggested review skeleton (copy, confirm Scope, and replace every checkbox ` +
+    `${REVIEW_SKELETON_MARKER} (copy, confirm Scope, and replace every checkbox ` +
     `and angle-bracket with real findings — a verbatim copy does not satisfy review). ` +
     `Write the final artifact with the table ledger from the delegation rule, not this checklist.\n\n` +
     `# Review artifact — <task> (<date>)\n\n` +
