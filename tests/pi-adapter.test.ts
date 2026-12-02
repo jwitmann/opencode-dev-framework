@@ -12,6 +12,7 @@ import {
   hasParentToolCall,
   isPiChildProcess,
   isPiChildSession,
+  PI_CHILD_MARKER_FILE,
   PI_CHILD_SESSION_PREFIX,
   PI_CONSTITUTION_SECTION,
   PI_DRIFT_SECTION,
@@ -1576,6 +1577,41 @@ describe("pi adapter slice 4: settlement gate", () => {
     writeFileSync(join(dir, name), "content\n", "utf8");
     getActiveState()?.tracker.add(name, dir);
   }
+
+  it("skips non-completed and aborted settlements before child probing (plan 33 WP-06.4)", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const { pi, handlers, notified } = stubApi();
+    piFactory(pi);
+    const base = stubCtx(dir, "s-1", notified);
+    await handlers.session_start?.(startEvent(), base);
+    // A session dir that WOULD identify a reviewer child via its marker:
+    // if the handler probed identity first, it would find it. Dead runs
+    // must never get that far.
+    const markerDir = mkdtempSync(join(tmpdir(), "odf-pi-sess-"));
+    extraDirs.push(markerDir);
+    writeFileSync(join(markerDir, PI_CHILD_MARKER_FILE), '{"version":1}\n', "utf8");
+    const getSessionDir = vi.fn(() => markerDir);
+    const probed = {
+      ...base,
+      sessionManager: { getSessionId: () => "s-1", getSessionDir },
+    };
+    // Errored outcome: no marker access, no parentage probe.
+    const errored = await handlers.agent_before_settle?.(settleEvent([], "error"), probed);
+    expect(errored).toBeUndefined();
+    expect(getSessionDir).not.toHaveBeenCalled();
+    // Aborted signal on a completed outcome: same early exit.
+    const controller = new AbortController();
+    controller.abort();
+    const abortedCtx = { ...probed, signal: controller.signal };
+    const aborted = await handlers.agent_before_settle?.(settleEvent([], "completed"), abortedCtx);
+    expect(aborted).toBeUndefined();
+    expect(getSessionDir).not.toHaveBeenCalled();
+    // A completed reviewer child still resolves identity first: the
+    // marker IS accessed, and the run exits before any gate work.
+    const child = await handlers.agent_before_settle?.(settleEvent([], "completed"), probed);
+    expect(child).toBeUndefined();
+    expect(getSessionDir).toHaveBeenCalled();
+  });
 
   it("requests one continuation on a missing review", async () => {
     const dir = isolatedDir("profile: standard\n");

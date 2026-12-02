@@ -1514,20 +1514,11 @@ export default function (pi: PiApi): void {
     const sessionId = sessionIdOf(ctx);
     const scope = scopeFor(ctx);
     const isCurrentGeneration = () => isLiveState(scope.state, base);
-    // Child and non-completed skips fire before any gate work — no
-    // verdict, no steer, no stamp — and specifically before the config
-    // reload below, so a child or a dead run can never mutate shared
-    // hook state. Neither needs live config.
-    // Review duty belongs to the top-level session: a dispatched child
-    // never gates, never continues. Header parentage cannot tell a
-    // reviewer child from a user fork, so role is resolved explicitly
-    // (env flag, dispatched session id, session-dir marker).
-    if (await resolvePiChild(ctx)) {
-      await safeLog(base, "debug", "settlement gate skipped: child session", {
-        sessionID: sessionIdOf(ctx),
-      });
-      return undefined;
-    }
+    // Non-completed and aborted skips fire before child identification
+    // and any gate work (plan 33 WP-06.4) — no verdict, no steer, no
+    // stamp, and no marker access or parentage probe. Neither needs live
+    // config. Completed runs still require full child identity resolution
+    // below, so reviewer children can never gate or continue.
     // Aborted and errored runs never gate: there is no completed work
     // to verify, and waking a new turn would resurrect a dead run.
     if (event.outcome !== "completed") {
@@ -1537,6 +1528,16 @@ export default function (pi: PiApi): void {
       return undefined;
     }
     if (isAborted()) {
+      return undefined;
+    }
+    // Review duty belongs to the top-level session: a dispatched child
+    // never gates, never continues. Header parentage cannot tell a
+    // reviewer child from a user fork, so role is resolved explicitly
+    // (env flag, dispatched session id, session-dir marker).
+    if (await resolvePiChild(ctx)) {
+      await safeLog(base, "debug", "settlement gate skipped: child session", {
+        sessionID: sessionIdOf(ctx),
+      });
       return undefined;
     }
     // Footer progress for the (possibly minutes-long) gate and specialist
