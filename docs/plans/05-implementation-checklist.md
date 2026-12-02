@@ -1168,7 +1168,7 @@ claimed or implemented yet.
   stamp suppression.
 - [x] 47.5 Slice 4: restricted independent multi-file lint scheduling and
   bounded completion fingerprint/stat latency, preserving every race defense.
-- [ ] 47.6 Slice 5: content-safe specialist reuse/prompt compaction and actual
+- [x] 47.6 Slice 5: content-safe specialist reuse/prompt compaction and actual
   DSH/Pi cancellation with explicit cancelled semantics.
 - [ ] 47.7 Slice 6: selective logging/small cleanups; cross-session coalescing
   and lifecycle work only after their measurement/capability gates.
