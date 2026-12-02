@@ -2208,8 +2208,9 @@ Conditional/measure-first dispositions (go/no-go):
 - Absent Pi goal-provider probing: LEAVE UNCHANGED per plan (supports
   late-loading providers; only short negative backoff if ever measured).
 - WP-15 shell-redirect reuse / repeated shell parsing / parser allocations:
-  NOT LANDED — low-priority rows; guard cost measured at ~0.002–0.006 ms,
-  so this is simplification debt, not a hot path.
+  DECLINED — low-priority rows with no ongoing cost: guard cost measured at
+  ~0.002–0.006 ms, so there is no interest accruing and no cleanup owed.
+  Revisit only if a future profile contradicts the measurement.
 - WP-16 null-constitution caching: NOT LANDED — caching null needs
   file-input invalidation semantics the plan leaves open; repeated probes
   stand.
