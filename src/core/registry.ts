@@ -118,6 +118,21 @@ const sessionToDirectory = new Map<string, string>();
  */
 const childSessionCache = new Map<string, ChildSessionResolution>();
 
+/**
+ * In-flight walk sharing (plan 33 WP-16.3): concurrent first-walks for one
+ * session join a single host walk instead of each paying the chain.
+ * Entries are promise-identity removed on settle, so a failed walk never
+ * poisons later calls (retry). The walk generation below decides commits.
+ */
+const childSessionInflight = new Map<string, Promise<ChildSessionResolution>>();
+
+/**
+ * Walk generation per session, bumped by eviction. A walk commits its
+ * result only when its generation is still current — a deletion landing
+ * mid-walk must not repopulate stale cache state afterwards.
+ */
+const childSessionWalkGen = new Map<string, number>();
+
 /** Structural parent link returned by the host session lookup. */
 export interface SessionParentInfo {
   parentID?: string | null | undefined;
@@ -136,12 +151,14 @@ export interface ChildSessionResolution {
  * abandons it as unknown rather than guessing. Fails closed to
  * `{ isChild: false, depth: null }` (top-level): a missing getter (older
  * core), an empty sessionID, or a lookup throw preserves the pre-guard
- * behavior exactly. Results cache per sessionID, but only fully-resolved
- * walks: a throw or a nullish info (unknown to the host) returns
- * top-level WITHOUT caching, so one transient failure can never
- * permanently pin a session. Never throws. A pathological parent cycle
- * terminates via the visited set (the core API cannot currently produce
- * one: no `parentID` mutation, unknown parents rejected at creation).
+ * behavior exactly. Concurrent first-walks share one in-flight walk;
+ * results commit to the per-session cache only for fully-resolved walks
+ * whose generation is still current (no eviction mid-walk): a throw or a
+ * nullish info (unknown to the host) returns top-level WITHOUT caching,
+ * so one transient failure can never permanently pin a session. Never
+ * throws. A pathological parent cycle terminates via the visited set
+ * (the core API cannot currently produce one: no `parentID` mutation,
+ * unknown parents rejected at creation).
  */
 export async function resolveChildSession(
   sessionID: string,
@@ -150,6 +167,29 @@ export async function resolveChildSession(
   if (sessionID === "") return { isChild: false, depth: null };
   const cached = childSessionCache.get(sessionID);
   if (cached !== undefined) return cached;
+  const inflight = childSessionInflight.get(sessionID);
+  if (inflight !== undefined) return inflight;
+  const gen = childSessionWalkGen.get(sessionID) ?? 0;
+  const walk = walkChildSession(sessionID, getSession, gen).finally(() => {
+    // Identity-guarded: a post-eviction newer walk must survive us.
+    if (childSessionInflight.get(sessionID) === walk) {
+      childSessionInflight.delete(sessionID);
+    }
+  });
+  childSessionInflight.set(sessionID, walk);
+  return walk;
+}
+
+/**
+ * One ancestry walk. Only fully-resolved walks commit to the cache, and
+ * only when the walk generation is still current (no eviction mid-walk).
+ * Every other path returns without caching, so the next call retries.
+ */
+async function walkChildSession(
+  sessionID: string,
+  getSession: ((id: string) => Promise<SessionParentInfo | null | undefined>) | undefined,
+  gen: number,
+): Promise<ChildSessionResolution> {
   const fallback: ChildSessionResolution = { isChild: false, depth: null };
   if (getSession === undefined) return fallback;
   try {
@@ -177,10 +217,13 @@ export async function resolveChildSession(
         return { isChild: true, depth: null };
       }
     }
-    // Fully-resolved walks cache (top-level `{false, 0}` too: parentage
-    // is immutable and deletion evicts via `clearSessionDirectory`).
+    // Fully-resolved walks commit (top-level `{false, 0}` too) only when
+    // no eviction landed mid-walk — otherwise a deletion would repopulate
+    // stale cache state after the fact.
     const resolved: ChildSessionResolution = { isChild, depth };
-    childSessionCache.set(sessionID, resolved);
+    if ((childSessionWalkGen.get(sessionID) ?? 0) === gen) {
+      childSessionCache.set(sessionID, resolved);
+    }
     return resolved;
   } catch {
     return fallback;
@@ -235,6 +278,11 @@ export function clearSessionDirectory(sessionID: string): void {
   // `true` here would wrongly exempt, and a stale `false` wrongly gate, a
   // hypothetical ID reuse. Match the existing per-session eviction contract.
   childSessionCache.delete(sessionID);
+  // Evict the in-flight walk and bump its generation: a deletion mid-walk
+  // must neither be joined by post-eviction callers (they start fresh)
+  // nor committed by the orphaned walk when it settles.
+  childSessionInflight.delete(sessionID);
+  childSessionWalkGen.set(sessionID, (childSessionWalkGen.get(sessionID) ?? 0) + 1);
 }
 
 export function hasSeenSessionStart(sessionID: string): boolean {
@@ -252,6 +300,8 @@ export function resetRegistry(): void {
   sessionToDirectory.clear();
   sessionStartSeen.clear();
   childSessionCache.clear();
+  childSessionInflight.clear();
+  childSessionWalkGen.clear();
   hookRegistry.clear();
   activeDirectory = null;
 }
