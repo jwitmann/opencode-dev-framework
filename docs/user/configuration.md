@@ -97,6 +97,44 @@ on_edit:
 # style_guide: STYLE.md
 ```
 
+## Commands
+
+Recurring lint/format commands run on every edited file, so prefer
+invoking the local tool directly when it is an installed project
+dependency and the installation layout is known:
+
+```yaml
+commands:
+  lint:
+    ".ts": "node node_modules/@biomejs/biome/bin/biome lint {file}"
+```
+
+The POSIX alternative:
+
+```yaml
+commands:
+  lint:
+    ".ts": "./node_modules/.bin/biome lint {file}"
+```
+
+Guidance:
+
+- Prefer direct local invocation for recurring commands when the tool is
+  installed and the layout is known; keep `npx` as the portable fallback
+  when layout or install state is uncertain.
+- The Node package-entrypoint form is for conventional `node_modules`
+  installations, not Plug'n'Play or arbitrary package-manager layouts.
+- The `.bin` form is POSIX-specific unless a platform-equivalent path is
+  supplied.
+- Target recurring lint/format commands, not one-time installation
+  commands.
+- Preserve the exact linter arguments, `{file}`/`{dir}` behavior,
+  timeout, and exit-code enforcement.
+- Verify the selected binary path in your own repository.
+
+Auto-detection keeps portable `npx` defaults and never silently rewrites
+your commands.
+
 ## Notes
 
 - **Profiles** (`off` / `advisory` / `standard` / `strict`) set the
