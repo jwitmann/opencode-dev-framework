@@ -284,9 +284,7 @@ describe("preflightCheckNeeded", () => {
   it("skips writes to the artifact itself, either location, either spelling", () => {
     for (const rel of [PREFLIGHT_ARTIFACT_REL, LEGACY_PREFLIGHT_ARTIFACT_REL]) {
       expect(preflightCheckNeeded(config, "write", rel)).toBe(false);
-      expect(preflightCheckNeeded(config, "write", join("/project", rel), "/project")).toBe(
-        false,
-      );
+      expect(preflightCheckNeeded(config, "write", join("/project", rel), "/project")).toBe(false);
     }
     expect(preflightCheckNeeded(config, "write", "src/a.ts")).toBe(true);
   });

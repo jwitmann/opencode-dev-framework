@@ -715,7 +715,9 @@ const plugin = Plugin.define({
           // exists. This is a true hard gate — it runs before the edit lands.
           // Eligibility first: ineligible calls skip the artifact read
           // (plan 33 WP-06.1).
-          if (preflightCheckNeeded(state.config, toolName, extractFilePath(input), state.directory)) {
+          if (
+            preflightCheckNeeded(state.config, toolName, extractFilePath(input), state.directory)
+          ) {
             const artifact = await artifactStateFirst(state.directory, PREFLIGHT_RELS);
             const reason = preflightBlockReason(
               state.config,

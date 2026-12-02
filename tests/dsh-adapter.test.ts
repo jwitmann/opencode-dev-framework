@@ -1439,12 +1439,18 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     );
     expect(spawned).toEqual([]);
     const runtimeRel = join(".dev-framework", "runtime-status.json");
-    // The mount stamp is fire-and-forget: wait for it to land.
-    const deadline = Date.now() + 5000;
-    while (!existsSync(join(directory, runtimeRel)) && Date.now() < deadline) {
+    // The mount stamp is fire-and-forget: wait for its content to land
+    // (under full-suite load the async drift scan can lag the file).
+    let armedSnapshot = "";
+    const deadline = Date.now() + 15000;
+    while (!armedSnapshot.includes("armed") && Date.now() < deadline) {
+      try {
+        armedSnapshot = readFileSync(join(directory, runtimeRel), "utf8");
+      } catch {
+        // Not written yet.
+      }
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
-    const armedSnapshot = readFileSync(join(directory, runtimeRel), "utf8");
     expect(armedSnapshot).toContain("armed");
     // Gate blocks (missing review) but the turn is dead: no gate spawn,
     // no block accounting, no stamp, and no steer/followup that would
@@ -1493,11 +1499,16 @@ describe("DSH adapter (plan 25 slice 4)", () => {
       postNext,
     );
     const runtimeRel = join(".dev-framework", "runtime-status.json");
-    const deadline = Date.now() + 5000;
-    while (!existsSync(join(directory, runtimeRel)) && Date.now() < deadline) {
+    let armedSnapshot = "";
+    const deadline = Date.now() + 15000;
+    while (!armedSnapshot.includes("armed") && Date.now() < deadline) {
+      try {
+        armedSnapshot = readFileSync(join(directory, runtimeRel), "utf8");
+      } catch {
+        // Not written yet.
+      }
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
-    const armedSnapshot = readFileSync(join(directory, runtimeRel), "utf8");
     const agent = { steer: vi.fn(), followup: vi.fn() };
     await captured.stopping?.({ agent, turn: 1, signal: controller.signal });
     expect(agent.steer).not.toHaveBeenCalled();
