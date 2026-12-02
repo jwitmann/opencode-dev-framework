@@ -2168,6 +2168,20 @@ Fix: keep the single root entry in `opencode.json[c]`, remove the `tui.json`
 entry (empty the array, don't delete the file), and restart the serve backend.
 `docs/user/opencode.md` now documents this under "Duplicate plugin ID".
 
+## Double registration: global `cli.json` + project `opencode.jsonc` (2026-12-02)
+
+Second occurrence of the same symptom (`failed: Plugin failed to load`,
+duplicate-plugin notification), different double: the plugin was listed in
+*both* `~/.config/opencode/cli.json` (`"plugins":
+["/home/jerome/opencode-dev-framework"]`) *and* the repo-local (untracked)
+`opencode.jsonc`. OpenCode merges global + project plugin lists, so the
+same package loaded twice under one ID. Fix: removed the self-entry from
+the local `opencode.jsonc`, keeping the project-only entries
+(`operator-memory`, `vcc-port`); in this repo the plugin still loads via
+the global entry. Rule of thumb: a local-path plugin lives in exactly one
+of the two lists — global if every project uses it, project-local
+otherwise, never both. Restart the serve backend after the edit.
+
 ## WP-09 residual: triple-degraded Pi child stamps as top-level (2026-12-02)
 
 Pi `session_start` suppresses the `armed` snapshot for definitively
