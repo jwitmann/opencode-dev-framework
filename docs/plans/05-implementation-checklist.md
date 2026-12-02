@@ -1166,7 +1166,7 @@ claimed or implemented yet.
 - [x] 47.4 Slice 3: concurrent drift coalescing, package-owned data reuse,
   latest-state runtime writes, DSH mirror/startup cleanup, and known Pi child
   stamp suppression.
-- [ ] 47.5 Slice 4: restricted independent multi-file lint scheduling and
+- [x] 47.5 Slice 4: restricted independent multi-file lint scheduling and
   bounded completion fingerprint/stat latency, preserving every race defense.
 - [ ] 47.6 Slice 5: content-safe specialist reuse/prompt compaction and actual
   DSH/Pi cancellation with explicit cancelled semantics.
