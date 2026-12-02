@@ -6,6 +6,20 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [v1.16.0] - 2026-12-02
+
+### Documentation
+
+- DSH constitution now hidden systemPrompt section, pre-step fallback ([`b71417f`](https://github.com/jwitmann/opencode-dev-framework/commit/b71417fbf66429fa54373c4ebe2a4565b64a7931))
+
+### Other
+
+- collapse long framework injections, mark elidable source kinds ([`c7a2a81`](https://github.com/jwitmann/opencode-dev-framework/commit/c7a2a816e2a6df7ef32c703ec137bccc8993a032))
+- keep constitution on non-elidable source kind, collapse is render-only ([`5f9b177`](https://github.com/jwitmann/opencode-dev-framework/commit/5f9b177ef2d05a85d25c6d767f00096bb4e8b5d6))
+- drop details collapse, plain visible injections; kinds are labels only ([`32a5046`](https://github.com/jwitmann/opencode-dev-framework/commit/32a50464bd7178535ba80e50f026f0506467e8ff))
+- inject constitution via hidden system-prompt section ([`2d738e2`](https://github.com/jwitmann/opencode-dev-framework/commit/2d738e2ce08f9c09ce4c7847aa04a617eecd6e12))
+- declare systemPrompt seam so the hidden constitution section registers ([`1c495ef`](https://github.com/jwitmann/opencode-dev-framework/commit/1c495ef253bcdbf5537fe4524e0444bad90bae24))
+
 ## [v1.15.2] - 2026-12-02
 
 ### Other
