@@ -6,6 +6,16 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [v1.17.0] - 2026-12-03
+
+### Features
+
+- thread cooperative-stop signal through manual verify on all adapters ([`dcf7804`](https://github.com/jwitmann/opencode-dev-framework/commit/dcf7804f8a4e1392708ac815878f573254cb5e85))
+
+### Documentation
+
+- record cooperative-stop verify contract and Phase 48 upgrade probe ([`623275e`](https://github.com/jwitmann/opencode-dev-framework/commit/623275e01932f402de015b45b40ed35ddd0225e1))
+
 ## [v1.16.0] - 2026-12-02
 
 ### Documentation

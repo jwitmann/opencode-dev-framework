@@ -1,6 +1,6 @@
 {
   "name": "opencode-dev-framework",
-  "version": "1.16.0",
+  "version": "1.17.0",
   "description": "Enforcement gates for AI coding agents on OpenCode, DeepSeek Harness, and Pi",
   "license": "MIT",
   "type": "module",
