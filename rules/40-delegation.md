@@ -110,14 +110,17 @@ stay small: a 3-line docs fix yields a 10-line artifact, and that is compliant.
 # Review artifact — <task> (<date>)
 
 ## Scope (this session)
+
 - `<file>` — <what changed, one line>
 - (every changed file named; docs-only: note "no product code")
 
 ## Review battery
+
 | Reviewer | Session | Status | Outcome |
 (battery ledger as above; docs-only: "lint:md only — full battery N/A")
 
 ## Verification
+
 - `<command>` → <observed result>
 - test-grounder: <evidence, or N/A with reason>
 ```

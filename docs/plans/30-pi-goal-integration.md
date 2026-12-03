@@ -7,6 +7,15 @@ deferred-gap closeout are all recorded in §6. The compatibility claim is
 scoped to that package version and mode; other candidates keep their
 Slice 0 standing in §3.
 
+**Amendment 2026-12-03 (user directive): the version is NOT pinned in live
+use.** The global install floats (`npm:@timmyjl12/pi-goal`, no pin) and
+updates ride `pi update --extensions`. Rationale: do not pin a living
+ecosystem to a static version unless a real problem arises. The proven
+`0.3.1` matrix stands as the last green record; drift is handled on
+breakage (re-run the Slice 1 hermetic spike, then Slice 2 if indicated),
+not preemptively. The provider *name* stays pinned — that is contract
+identity (§3 disqualifications), not version conservatism.
+
 ## 1. Objective and decision to test
 
 Evaluate whether Pi's `/df-goal` can be a thin wrapper around an optional

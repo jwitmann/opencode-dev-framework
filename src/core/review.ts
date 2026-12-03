@@ -263,13 +263,13 @@ export function reviewSkeletonPrefill(coverableFiles: string[]): string {
     `and angle-bracket with real findings — a verbatim copy does not satisfy review). ` +
     `Write the final artifact with the table ledger from the delegation rule, not this checklist.\n\n` +
     `# Review artifact — <task> (<date>)\n\n` +
-    `## Scope (this session) — candidates, not ground truth: confirm, add, or remove\n${scope}\n\n` +
-    `## Review battery\n` +
+    `## Scope (this session) — candidates, not ground truth: confirm, add, or remove\n\n${scope}\n\n` +
+    `## Review battery\n\n` +
     `- [ ] pattern-guardian — <status / outcome>\n` +
     `- [ ] code-reviewer — <status / outcome>\n` +
     `- [ ] style-enforcer — <status / outcome>\n` +
     `- [ ] test-grounder — <evidence or N/A with reason>\n\n` +
-    `## Verification\n` +
+    `## Verification\n\n` +
     `- \`<command>\` → <observed result>\n`
   );
 }

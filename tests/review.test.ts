@@ -550,4 +550,15 @@ describe("reviewerGateBrief (plan 33 WP-12)", () => {
     expect(reviewerGateBrief("gate red: test failed")).toBe("gate red: test failed");
     expect(reviewerGateBrief("")).toBe("");
   });
+
+  it("emits lint-clean markdown (blank lines around headings)", () => {
+    const skeleton = reviewSkeletonPrefill(["src/a.ts"]);
+    // MD022/MD032: headings must be surrounded by blank lines so a verbatim
+    // copy does not fail the repo's own `lint:md`.
+    expect(skeleton).toContain(
+      "## Scope (this session) — candidates, not ground truth: confirm, add, or remove\n\n- `src/a.ts`",
+    );
+    expect(skeleton).toContain("## Review battery\n\n- [ ] pattern-guardian");
+    expect(skeleton).toContain("## Verification\n\n- `<command>`");
+  });
 });
