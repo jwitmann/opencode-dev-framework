@@ -21,7 +21,9 @@ Those details, along with registration and host-only setup behavior, live in the
   immediately and write it to the project config. Invalid names are rejected.
 - `df-verify` — run the full completion gate on demand and report PASS/FAIL.
   This is side-effect-free with respect to retry state: it never admits a
-  continuation or changes the block count.
+  continuation or changes the block count. A stopped run reports FAIL
+  (cancelled) instead of running detached; where the host exposes no
+  cancellation signal, the run stays detached.
 
 The corresponding `dev_framework_verify` agent tool is the explicit final-tree
 check used by agents and verified goals.

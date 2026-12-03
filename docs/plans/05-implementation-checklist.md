@@ -1181,3 +1181,22 @@ including the source reconciliation and final verification recorded in
   ordering/cleanup, and Pi reuse-key rollback; source-reconciled non-applicable
   citations. Fail-before/pass-after pins plus 41 files / 1058 tests, full
   matrix, and clean pattern/style/correctness review with GROUNDED evidence.
+
+## Phase 48 — Opencode refresh: plugin 2.4.4 + cooperative-stop verify (DONE 2026-12-03)
+
+Upstream `dev` refresh (post-v2.4.2) adopted where it touches this project;
+no plan doc (ad-hoc maintenance, same precedent as Phase 21).
+
+- [x] 48.1 Bump `@opencode/plugin` ^2.0.26 → ^2.4.4 and `@opentui/*` → ^0.9.12
+  (ToolContext signal surface); full matrix green, no source breakage.
+- [x] 48.2 Thread cooperative-stop through manual verify on all adapters
+  (`verifyGate` optional signal; OpenCode/Pi tool endpoints, Pi/DSH command
+  invocations, DSH tool envelope when the host attaches one); pre-aborted run
+  reports FAIL (cancelled) without spawning gate commands.
+- [x] 48.3 Adapter-level cancellation tests (one per seam), each proven
+  fail-before via `git stash push -- src/`; suite 41 files / 1071 tests.
+- [x] 48.4 Upstream triage, no action: subagent always-background + per-idle
+  reports (DSH consumes only on literal `finished`; Pi collects on process
+  exit; OpenCode dispatch is agent-led), shell schema change (own RunCommand
+  unaffected), `Tool` export (not imported), model.resolve/metadata/Code Mode
+  repairs (FYI only).
