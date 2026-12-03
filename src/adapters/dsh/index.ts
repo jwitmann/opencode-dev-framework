@@ -557,7 +557,7 @@ function registerDshTool(
     description: string;
     parameters: Record<string, unknown>;
     isConcurrencySafe?: (args: unknown) => boolean;
-    execute: (input: unknown) => Promise<string>;
+    execute: (input: unknown, signal?: AbortSignal) => Promise<string>;
   },
 ): void {
   // The host throws on reading a non-injected service (rather than
@@ -601,7 +601,13 @@ function registerDshTool(
           void safeLog(state, "warn", denial, { tool: def.name });
           return Promise.resolve(denial);
         }
-        return def.execute(args);
+        // The tool envelope carries no documented abort seam: forward a
+        // signal only when the host attaches a genuine AbortSignal to the
+        // execution (same tolerance contract as the Pi wrapper's third-arg
+        // normalization); otherwise the tool runs detached, exactly as
+        // before. A non-signal value degrades to undefined, never a throw.
+        const attached = (exec as Partial<DshExec> | null | undefined)?.signal;
+        return def.execute(args, attached instanceof AbortSignal ? attached : undefined);
       },
     });
   } catch (error) {
@@ -2353,15 +2359,20 @@ export function apply(ctx: DshContext): () => void {
     name: "df-verify",
     description:
       "Run the full completion gate on demand (typecheck, tests, lint, review state) and report PASS/FAIL. Side-effect-free: never retries, never steers.",
-    handler: async () => {
+    handler: async (invocation) => {
       try {
         await reloadConfigIfChanged(state);
+        // The command invocation carries the turn's abort signal: a
+        // mid-verify abort reports FAIL (cancelled) instead of running
+        // detached. No entry throwIfAborted here — verifyGate's own abort
+        // exits produce the verdict-shaped summary, not a thrown error.
         const result = await verifyGate(
           run,
           state.directory,
           state.config,
           state.tracker.getChangedFiles(),
           state.sessionIgnores,
+          invocation.signal,
         );
         return { kind: "success", text: result.summary };
       } catch (error) {
@@ -2539,7 +2550,7 @@ export function apply(ctx: DshContext): () => void {
       additionalProperties: false,
     },
     isConcurrencySafe: () => true,
-    execute: async (input: unknown) => {
+    execute: async (input: unknown, signal?: AbortSignal) => {
       const args = input as { directory?: string };
       const targetDir = args.directory ?? state.directory;
       const liveState = getActiveState();
@@ -2550,12 +2561,15 @@ export function apply(ctx: DshContext): () => void {
       // verify scopes `changed` steps to real edits (mirror of opencode).
       const cfg = holder?.config ?? loadConfig(targetDir);
       const changed = holder !== null ? holder.tracker.getChangedFiles() : [];
+      // Forwarded only when the host attaches a signal to the tool
+      // execution (see registerDshTool); otherwise runs detached.
       const { summary } = await verifyGate(
         run,
         targetDir,
         cfg,
         changed,
         holder?.sessionIgnores ?? [],
+        signal,
       );
       return summary;
     },

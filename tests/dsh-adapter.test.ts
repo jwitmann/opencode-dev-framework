@@ -2458,6 +2458,42 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     expect(decision.text).toContain("DEV_FRAMEWORK_VERDICT");
   });
 
+  it("df-verify with an aborted invocation signal reports FAIL without running gate commands", async () => {
+    writeConfig(directory, 'profile: standard\ncommands:\n  typecheck: "false"\n');
+    const { ctx, captured, spawned } = stubContext({ exitCode: 1 });
+    apply(ctx);
+    const verify = captured.registered.find((r) => r.name === "df-verify");
+    const controller = new AbortController();
+    controller.abort();
+    const decision = (await verify?.handler({
+      agent: {},
+      rawInput: "",
+      signal: controller.signal,
+    })) as {
+      kind: string;
+      text: string;
+    };
+    expect(decision.kind).toBe("success");
+    expect(decision.text.startsWith("DEV_FRAMEWORK_VERDICT: FAIL")).toBe(true);
+    // Pre-aborted: no gate command spawned (git probes filtered, as elsewhere).
+    expect(spawned.filter((argv) => argv[0] !== "git")).toEqual([]);
+  });
+
+  it("dev_framework_verify tool forwards a host-attached execution signal", async () => {
+    writeConfig(directory, 'profile: standard\ncommands:\n  typecheck: "false"\n');
+    const { ctx, captured, spawned } = stubContext({ exitCode: 1 });
+    apply(ctx);
+    const find = (name: string) => captured.tools.find((t) => t.name === name);
+    const controller = new AbortController();
+    controller.abort();
+    const out = (await find("dev_framework_verify")?.execute(
+      {},
+      { signal: controller.signal },
+    )) as string;
+    expect(out.startsWith("DEV_FRAMEWORK_VERDICT: FAIL")).toBe(true);
+    expect(spawned.filter((argv) => argv[0] !== "git")).toEqual([]);
+  });
+
   it("df-profile switches profile and rejects unknown names", async () => {
     writeConfig(directory, "profile: standard\n");
     const { ctx, captured } = stubContext();

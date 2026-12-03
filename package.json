@@ -74,16 +74,16 @@
     "pi-coding-agent"
   ],
   "dependencies": {
-    "@opencode/plugin": "^2.0.26",
+    "@opencode/plugin": "^2.4.4",
     "picomatch": "^4.0.5",
     "yaml": "^2.9.0",
     "zod": "^4.4.3"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.8",
-    "@opentui/core": "^0.5.17",
-    "@opentui/keymap": "^0.5.17",
-    "@opentui/solid": "^0.5.17",
+    "@opentui/core": "^0.9.12",
+    "@opentui/keymap": "^0.9.12",
+    "@opentui/solid": "^0.9.12",
     "@types/node": "^26.2.0",
     "@types/picomatch": "^4.0.3",
     "jscpd": "^5.4.3",

@@ -1001,7 +1001,7 @@ const plugin = Plugin.define({
             },
             additionalProperties: false,
           },
-          async execute(input: unknown) {
+          async execute(input: unknown, context?: { signal?: AbortSignal }) {
             const { verifyGate } = await import("../../core/commands.js");
             const args = input as { directory?: string };
             const targetDir = args.directory ?? directory;
@@ -1013,12 +1013,17 @@ const plugin = Plugin.define({
             // mid-session verify scopes `changed` steps to real edits.
             const cfg = holder?.config ?? loadConfig(targetDir);
             const changed = holder ? holder.tracker.getChangedFiles() : [];
+            // Cooperative stop (plugin ToolContext.signal): reading the
+            // signal opts in — a stopped verify then reports `cancelled`
+            // instead of being interrupted mid-run. Undefined on older
+            // cores, where the verify runs detached as before.
             const { summary } = await verifyGate(
               state.run,
               targetDir,
               cfg,
               changed,
               holder?.sessionIgnores ?? [],
+              context?.signal,
             );
             return { content: summary };
           },

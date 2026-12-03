@@ -32,6 +32,12 @@ export interface DshExec {
       readonly header?: DshSessionHeader;
     };
   };
+  /**
+   * Abort signal, when the host attaches one to the tool execution
+   * (same "when the host attaches it" contract as `agent` above:
+   * absence degrades to detached execution, never to a throw).
+   */
+  readonly signal?: AbortSignal;
 }
 
 /**

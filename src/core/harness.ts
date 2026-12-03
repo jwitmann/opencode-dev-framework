@@ -503,7 +503,8 @@ export interface CompletionDeps {
    * signal runs no gate command; an abort mid-inspection resolves the
    * report with `cancelled: true` instead of a pass/fail verdict, stores
    * nothing, and (via `evaluateCompletion`) advances no block accounting.
-   * Manual verification never passes a signal, so it stays live.
+   * Manual verification passes the calling tool's signal, so a stopped
+   * verify cancels instead of running detached.
    */
   signal?: AbortSignal;
   /** Session pass cache; skips redundant gate suites across idle boundaries. */
@@ -615,7 +616,8 @@ export interface InspectionDeps {
    * signal runs no gate command; an abort mid-inspection resolves the
    * report with `cancelled: true` instead of a pass/fail verdict, stores
    * nothing, and (via `evaluateCompletion`) advances no block accounting.
-   * Manual verification never passes a signal, so it stays live.
+   * Manual verification passes the calling tool's signal, so a stopped
+   * verify cancels instead of running detached.
    */
   signal?: AbortSignal;
   /**

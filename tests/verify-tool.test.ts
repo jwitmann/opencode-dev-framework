@@ -157,6 +157,23 @@ describe("Phase 26.1: dev_framework_verify tool (server-side gate, reshaped ship
     expect(ctx.session.synthetic).not.toHaveBeenCalled();
   });
 
+  it("forwards an aborted tool-context signal to the gate (cancelled, gate never runs)", async () => {
+    writeConfig(gateConfig());
+    const { ctx, addedTools } = createMockCtx();
+    const mod = plugin as unknown as { setup: (c: unknown) => Promise<unknown> };
+    cleanup = (await mod.setup(ctx)) as () => Promise<void> | void;
+    const tool = addedTools.get("dev_framework_verify") as unknown as {
+      execute: (input: unknown, context?: { signal?: AbortSignal }) => Promise<{ content: string }>;
+    };
+    expect(tool).toBeDefined();
+    const controller = new AbortController();
+    controller.abort();
+    const result = await tool.execute({ directory }, { signal: controller.signal });
+    expect(result.content.startsWith("DEV_FRAMEWORK_VERDICT: FAIL")).toBe(true);
+    // Pre-aborted: the typecheck step never ran, so no marker was written.
+    expect(existsSync(markerPath())).toBe(false);
+  });
+
   it("reports drift via dev_framework_update on a stale deployment", async () => {
     writeConfig("profile: standard\n");
     const { ctx, addedTools } = createMockCtx();

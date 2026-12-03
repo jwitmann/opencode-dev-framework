@@ -48,7 +48,11 @@ export interface VerifyResult {
  *
  * When `config` is omitted the project config is loaded from disk.
  * `changedFiles` is normally the server's live tracker snapshot (empty for
- * TUI callers); Git-discovered files are unioned in either way.
+ * TUI callers); Git-discovered files are unioned in either way. When
+ * `signal` is set (e.g. the calling tool's cooperative-stop signal), it
+ * threads into the inspection: a pre-aborted signal runs no gate command
+ * and an abort mid-run resolves `cancelled` instead of a pass/fail
+ * verdict.
  */
 export async function verifyGate(
   run: RunCommand,
@@ -56,6 +60,7 @@ export async function verifyGate(
   config?: ResolvedConfig,
   changedFiles: string[] = [],
   sessionIgnores: readonly string[] = [],
+  signal?: AbortSignal,
 ): Promise<VerifyResult> {
   const cfg = config ?? loadConfig(directory);
   const inspection = await inspectCompletion({
@@ -67,6 +72,7 @@ export async function verifyGate(
     // Fresh limiter per manual verify (bounds its own lint burst); no pass
     // cache — an explicit verify always inspects the live tree.
     lintLimiter: createLintLimiter(),
+    ...(signal !== undefined ? { signal } : {}),
   });
   const verdict: VerifyResult["verdict"] = inspection.ok ? "PASS" : "FAIL";
   const summary = `DEV_FRAMEWORK_VERDICT: ${verdict}\n${inspection.summary}`;

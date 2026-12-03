@@ -181,6 +181,32 @@ describe("verifyGate helper", () => {
     await verifyGate(run, dir, config, snapshot);
     expect(snapshot).toEqual(["src/a.ts"]);
   });
+
+  it("runs no gate command and reports FAIL when the signal is pre-aborted", async () => {
+    const config = resolveConfig(
+      { profile: "standard", commands: { typecheck: "echo ok" }, gate: { run_tests: false } },
+      join(dir, ".opencode-dev-framework.yml"),
+    );
+    let calls = 0;
+    const run: RunCommand = async () => {
+      calls += 1;
+      return { stdout: "", stderr: "", exitCode: 0, timedOut: false };
+    };
+    const controller = new AbortController();
+    controller.abort();
+    const { verdict, summary, inspection } = await verifyGate(
+      run,
+      dir,
+      config,
+      ["src/a.ts"],
+      [],
+      controller.signal,
+    );
+    expect(calls).toBe(0);
+    expect(inspection.cancelled).toBe(true);
+    expect(verdict).toBe("FAIL");
+    expect(summary.startsWith("DEV_FRAMEWORK_VERDICT: FAIL")).toBe(true);
+  });
 });
 
 describe("parseIgnoreArgs", () => {

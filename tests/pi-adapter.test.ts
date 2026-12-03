@@ -2700,6 +2700,22 @@ describe("pi adapter slice 5: tools and human commands", () => {
     expect(harness.spawned.map((argv) => argv[0])).toContain("fail-stub");
   });
 
+  it("manual verify with an aborted host signal reports FAIL without running gate commands", async () => {
+    const dir = isolatedDir(["profile: standard", "commands:", '  test: "fail-stub"'].join("\n"));
+    const harness = await mountSlice5(dir, "s-1", { "fail-stub": { code: 1 } });
+    const tool = harness.tools.find((entry) => entry.name === "dev_framework_verify");
+    expect(tool).toBeDefined();
+    const controller = new AbortController();
+    controller.abort();
+    const result = (await tool?.execute("tool_test", {}, controller.signal, harness.ctx)) as {
+      content: Array<{ text?: string }>;
+    };
+    const text = result.content[0]?.text ?? "";
+    expect(text.startsWith("DEV_FRAMEWORK_VERDICT: FAIL")).toBe(true);
+    // Pre-aborted: the stubbed command never spawned (git probes filtered).
+    expect(harness.spawned.map((argv) => argv[0]).filter((name) => name !== "git")).toEqual([]);
+  });
+
   it("stays off the terminal in UI mode when notify throws", async () => {
     const dir = isolatedDir("profile: standard\n");
     const harness = await mountSlice5(dir, "s-1");

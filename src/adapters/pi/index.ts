@@ -2661,6 +2661,7 @@ export default function (pi: PiApi): void {
           config,
           holder?.tracker.getChangedFiles() ?? [],
           holder?.sessionIgnores ?? [],
+          ctx.signal,
         );
         await showText(ctx, result.summary);
       } catch (error) {
@@ -2792,7 +2793,7 @@ export default function (pi: PiApi): void {
       additionalProperties: false,
     },
     executionMode: "parallel",
-    execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
+    execute: async (_toolCallId, params, signal, _onUpdate, ctx) => {
       const args = params as { directory?: string };
       const targetDir = resolveTargetDir(ctx, args.directory);
       let { hook: holder, config } = resolveHolder(ctx, targetDir);
@@ -2809,6 +2810,7 @@ export default function (pi: PiApi): void {
         config,
         holder?.tracker.getChangedFiles() ?? [],
         holder?.sessionIgnores ?? [],
+        signal,
       );
       return textResult(summary);
     },
