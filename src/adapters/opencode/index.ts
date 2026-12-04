@@ -1064,7 +1064,7 @@ const plugin = Plugin.define({
         editor.add({
           name: "dev_framework_update",
           description:
-            "Check the framework deployment for drift (bundled templates, including the skill set) and return the per-file refresh/add brief. Use when the setup may be stale; present each file for review before editing, exactly like /df-update, and never commit unreviewed.",
+            "Check the framework deployment for drift (bundled templates, including the skill set) and return the per-file refresh/add brief with inline diffs. Pass { apply: [...] } with approved deployment paths to copy and re-verify server-side. Use when the setup may be stale; ask exactly ONE approval question from the included diffs, exactly like /df-update, and never commit unreviewed.",
           input: {
             type: "object",
             properties: {
@@ -1072,20 +1072,45 @@ const plugin = Plugin.define({
                 type: "string",
                 description: "Project directory (defaults to current project)",
               },
+              apply: {
+                type: "array",
+                items: { type: "string" },
+                description:
+                  "Approved deployment-relative paths to refresh from shipment (only drifted files apply; config and unknown paths are skipped, never written)",
+              },
             },
             additionalProperties: false,
           },
           async execute(input: unknown) {
-            const { checkTemplateUpdates, composeUpdatePrompt, needsAgentHandoff } = await import(
-              "../../core/update.js"
-            );
-            const args = input as { directory?: string };
+            const {
+              applyTemplateUpdates,
+              checkTemplateUpdates,
+              composeUpdatePrompt,
+              loadTemplateDiffs,
+              needsAgentHandoff,
+            } = await import("../../core/update.js");
+            const args = input as { directory?: string; apply?: unknown };
             const targetDir = args.directory ?? directory;
+            if (Array.isArray(args.apply)) {
+              const { result, recheck } = await applyTemplateUpdates(
+                targetDir,
+                args.apply.map(String),
+              );
+              const liveState = getActiveState();
+              const live = liveState && liveState.directory === targetDir ? liveState : null;
+              const own = state.directory === targetDir ? state : null;
+              const holder = live ?? own;
+              for (const file of result.applied) {
+                holder?.tracker.add(file, targetDir);
+              }
+              return { content: recheck };
+            }
             const drift = await checkTemplateUpdates(targetDir);
             if (!needsAgentHandoff(drift)) {
               return { content: "templates current" };
             }
-            return { content: composeUpdatePrompt(drift, targetDir) };
+            const diffs = await loadTemplateDiffs(targetDir, drift);
+            return { content: composeUpdatePrompt(drift, targetDir, diffs) };
           },
         });
 

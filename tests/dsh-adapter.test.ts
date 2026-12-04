@@ -2718,6 +2718,36 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     expect(updated).toContain("Run /df-init");
   });
 
+  it("agent update tool applies approved paths in one call and tracks them", async () => {
+    writeConfig(directory, "profile: standard\n");
+    const { installTemplates, listTemplateFiles, mirrorSkillsToDsh } = await import(
+      "../src/core/installer"
+    );
+    await installTemplates(directory, { overwriteExisting: true });
+    await mirrorSkillsToDsh(directory, ".dsh/skills", { overwriteExisting: true });
+    const { ctx, captured } = stubContext();
+    apply(ctx);
+    const find = (name: string) =>
+      captured.tools.find((t) => t.name === name) as unknown as {
+        execute: (args: unknown, exec: unknown) => Promise<string>;
+      };
+    const all = await listTemplateFiles();
+    const first = all[0] as string;
+    writeFileSync(join(directory, first), "customized", "utf8");
+    const brief = (await find("dev_framework_update")?.execute({}, {})) as string;
+    expect(brief).toContain("Ask exactly ONE approval question");
+    expect(brief).toContain(first);
+    const applied = (await find("dev_framework_update")?.execute({ apply: [first] }, {})) as string;
+    expect(applied).toContain("templates current");
+    expect(readFileSync(join(directory, first), "utf8")).not.toBe("customized");
+    // Refuses config structurally, even when named explicitly.
+    const refused = (await find("dev_framework_update")?.execute(
+      { apply: [".dev-framework.yml"] },
+      {},
+    )) as string;
+    expect(refused).toContain("skipped");
+  });
+
   it("registers df-help with the command list", async () => {
     writeConfig(directory, "profile: standard\n");
     const { ctx, captured } = stubContext();

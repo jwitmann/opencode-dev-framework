@@ -79,7 +79,7 @@ import {
   type GuardResult,
   guardErrorDecision,
 } from "../../core/protect.js";
-import { reviewerGateBrief } from "../../core/review.js";
+import { isDocsOnlyScope, reviewerGateBrief } from "../../core/review.js";
 import { renderDutyRoster } from "../../core/roster.js";
 import { loadConstitution } from "../../core/rules.js";
 import {
@@ -102,9 +102,11 @@ import {
 } from "../../core/specialist-signature.js";
 import type { Profile, ResolvedConfig } from "../../core/types.js";
 import {
+  applyTemplateUpdates,
   checkTemplateUpdates,
   composeUpdatePrompt,
   driftMentionLine,
+  loadTemplateDiffs,
   needsAgentHandoff,
   runUpdateCommand,
 } from "../../core/update.js";
@@ -2067,15 +2069,20 @@ export function apply(ctx: DshContext): () => void {
       // code first; reviewing a red tree would burn child runs for
       // findings the gate already reports. Weakened blocks steer text
       // only. Advisory never dispatches — it warns instead of blocking.
-      // At most one pending child per kind per session: a new block
-      // while one is outstanding reuses the slot instead of fanning out.
-      // Absent seam or spawn failure degrades to the inline steer.
+      // Docs-only scopes (framework mirrors, prose, gitignore) never
+      // dispatch either: the battery there is lint:md plus the artifact,
+      // and spawning three children to re-read excluded mirror files is
+      // pure turn burn. At most one pending child per kind per session:
+      // a new block while one is outstanding reuses the slot instead of
+      // fanning out. Absent seam or spawn failure degrades to the inline
+      // steer.
       let specialistLine = "";
       if (
         verdict.decision === "blocked" &&
         verdict.reason === "review" &&
         (state.config.profile === "standard" || state.config.profile === "strict") &&
-        state.seams?.subagents === true
+        state.seams?.subagents === true &&
+        !isDocsOnlyScope(scopeFiles)
       ) {
         // Briefs feed both the content-aware signature and every child
         // prompt: the same bytes identify the dispatch and instruct it.
@@ -2757,7 +2764,7 @@ export function apply(ctx: DshContext): () => void {
   registerDshTool(ctx, state, {
     name: "dev_framework_update",
     description:
-      "Check the framework deployment for drift (bundled templates and the host-scanned skill mirror) and return the per-file refresh/add brief. Use when the setup may be stale; present each file for review before editing, exactly like df-update, and never commit unreviewed.",
+      "Check the framework deployment for drift (bundled templates and the host-scanned skill mirror) and return the per-file refresh/add brief with inline diffs. Pass { apply: [...] } with approved deployment paths to copy and re-verify server-side in the same call shape. Use when the setup may be stale; ask exactly ONE approval question from the included diffs, exactly like df-update, and never commit unreviewed.",
     parameters: {
       type: "object",
       properties: {
@@ -2765,18 +2772,36 @@ export function apply(ctx: DshContext): () => void {
           type: "string",
           description: "Target project directory (defaults to current project)",
         },
+        apply: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "Approved deployment-relative paths to refresh from shipment (only drifted files apply; config and unknown paths are skipped, never written)",
+        },
       },
       additionalProperties: false,
     },
     isConcurrencySafe: () => true,
     execute: async (input: unknown) => {
-      const args = input as { directory?: string };
+      const args = input as { directory?: string; apply?: unknown };
       const targetDir = args.directory ?? state.directory;
+      if (Array.isArray(args.apply)) {
+        const { result, recheck } = await applyTemplateUpdates(
+          targetDir,
+          args.apply.map(String),
+          DSH_SKILL_ROOTS[0],
+        );
+        for (const file of result.applied) {
+          state.tracker.add(file, targetDir);
+        }
+        return recheck;
+      }
       const drift = await checkTemplateUpdates(targetDir, DSH_SKILL_ROOTS[0]);
       if (!needsAgentHandoff(drift)) {
         return "templates current";
       }
-      return composeUpdatePrompt(drift, targetDir);
+      const diffs = await loadTemplateDiffs(targetDir, drift, DSH_SKILL_ROOTS[0]);
+      return composeUpdatePrompt(drift, targetDir, diffs);
     },
   });
 

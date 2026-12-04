@@ -252,7 +252,7 @@ async function readPackagedSource(relative: string): Promise<string | null> {
   return cache.get(relative) ?? null;
 }
 
-async function readFileSafe(path: string): Promise<string | null> {
+export async function readFileSafe(path: string): Promise<string | null> {
   try {
     return await fs.readFile(path, "utf8");
   } catch {

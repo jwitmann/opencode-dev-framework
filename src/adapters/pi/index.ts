@@ -86,7 +86,7 @@ import {
   type GuardResult,
   guardErrorDecision,
 } from "../../core/protect.js";
-import { reviewerGateBrief } from "../../core/review.js";
+import { isDocsOnlyScope, reviewerGateBrief } from "../../core/review.js";
 import { renderDutyRoster } from "../../core/roster.js";
 import { loadConstitution } from "../../core/rules.js";
 import {
@@ -107,9 +107,11 @@ import {
 } from "../../core/specialist-signature.js";
 import type { Profile, ResolvedConfig } from "../../core/types.js";
 import {
+  applyTemplateUpdates,
   checkTemplateUpdates,
   composeUpdatePrompt,
   driftMentionLine,
+  loadTemplateDiffs,
   needsAgentHandoff,
   runUpdateCommand,
 } from "../../core/update.js";
@@ -2325,6 +2327,16 @@ export default function (pi: PiApi): void {
       });
       return [];
     }
+    // Docs-only scopes (framework mirrors, prose, gitignore) skip the
+    // battery: lint:md plus the fresh artifact is the entire cadence,
+    // and spawning reviewers to re-read excluded mirror files burns
+    // turns for no findings (DSH-parity).
+    if (isDocsOnlyScope(changedFiles)) {
+      await safeLog(state, "debug", "specialist dispatch skipped: docs-only scope", {
+        sessionID: sessionId,
+      });
+      return [];
+    }
     const superseded = scope.lastDispatchedSignature !== null;
     const results = await Promise.all(
       SPECIALIST_KINDS.map((kind, index) =>
@@ -2992,7 +3004,7 @@ export default function (pi: PiApi): void {
     name: "dev_framework_update",
     label: "Check template drift",
     description:
-      "Check the framework deployment for drift and return the per-file refresh/add brief. Use when the setup may be stale. Mirrors the /df-update command without a session handoff: the brief comes back as this tool result.",
+      "Check the framework deployment for drift and return the per-file refresh/add brief with inline diffs. Pass { apply: [...] } with approved deployment paths to copy and re-verify server-side. Mirrors the /df-update command without a session handoff: the brief comes back as this tool result.",
     parameters: {
       type: "object",
       properties: {
@@ -3000,18 +3012,33 @@ export default function (pi: PiApi): void {
           type: "string",
           description: "Project directory (defaults to current project)",
         },
+        apply: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "Approved deployment-relative paths to refresh from shipment (only drifted files apply; config and unknown paths are skipped, never written)",
+        },
       },
       additionalProperties: false,
     },
     executionMode: "parallel",
     execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
-      const args = params as { directory?: string };
+      const args = params as { directory?: string; apply?: unknown };
       const targetDir = resolveTargetDir(ctx, args.directory);
+      if (Array.isArray(args.apply)) {
+        const { result, recheck } = await applyTemplateUpdates(targetDir, args.apply.map(String));
+        const current = stateFor(ctx);
+        for (const file of result.applied) {
+          current?.tracker.add(file, targetDir);
+        }
+        return textResult(recheck);
+      }
       const drift = await checkTemplateUpdates(targetDir);
       if (!needsAgentHandoff(drift)) {
         return textResult("templates current");
       }
-      return textResult(composeUpdatePrompt(drift, targetDir));
+      const diffs = await loadTemplateDiffs(targetDir, drift);
+      return textResult(composeUpdatePrompt(drift, targetDir, diffs));
     },
   });
 

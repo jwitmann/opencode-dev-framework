@@ -11,6 +11,7 @@ import type { LogFn, LogLevel } from "../src/core/logger";
 import {
   assessReviewContent,
   findUncoveredFiles,
+  isDocsOnlyScope,
   normalizeReviewPath,
   REVIEW_MIN_CHARS,
   REVIEW_MIN_WORDS,
@@ -560,5 +561,31 @@ describe("reviewerGateBrief (plan 33 WP-12)", () => {
     );
     expect(skeleton).toContain("## Review battery\n\n- [ ] pattern-guardian");
     expect(skeleton).toContain("## Verification\n\n- `<command>`");
+  });
+});
+
+describe("isDocsOnlyScope", () => {
+  it("is true for framework-owned mirrors", () => {
+    expect(
+      isDocsOnlyScope([
+        ".opencode/agents/code-reviewer.md",
+        ".opencode/skills/project-config/SKILL.md",
+        ".dsh/skills/project-config/SKILL.md",
+        ".dev-framework/review.md",
+      ]),
+    ).toBe(true);
+  });
+
+  it("is true for prose plus gitignore", () => {
+    expect(isDocsOnlyScope(["README.md", ".gitignore", "docs/plan.md"])).toBe(true);
+  });
+
+  it("is true for an empty scope", () => {
+    expect(isDocsOnlyScope([])).toBe(true);
+  });
+
+  it("is false when product code is present", () => {
+    expect(isDocsOnlyScope([".opencode/agents/code-reviewer.md", "src/core/gate.ts"])).toBe(false);
+    expect(isDocsOnlyScope(["scripts/smoke-review.mjs"])).toBe(false);
   });
 });

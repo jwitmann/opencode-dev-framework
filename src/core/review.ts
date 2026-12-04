@@ -273,3 +273,42 @@ export function reviewSkeletonPrefill(coverableFiles: string[]): string {
     `- \`<command>\` → <observed result>\n`
   );
 }
+
+/**
+ * True when a changed-file scope needs no specialist review: every entry
+ * is framework-owned scaffolding or prose, never product code. The
+ * completion gate still requires the fresh review artifact plus
+ * `lint:md`, but auto-dispatching pattern/style/correctness children
+ * for mirror-file copies burns child runs for findings the gate already
+ * reports (framework-owned trees are lint-excluded by config, so the
+ * specialists can only ever report clean or flag the shipped templates
+ * themselves). Adapters check this before spawning on review-blocks.
+ *
+ * Pure. Entries are repo-relative framework paths (separators normalize);
+ * anything else classifies by extension fallback, erring toward review.
+ */
+export function isDocsOnlyScope(files: string[]): boolean {
+  if (files.length === 0) {
+    return true;
+  }
+  return files.every((file) => {
+    const rel = file.replace(/\\/g, "/").replace(/^\.\//, "");
+    if (
+      rel.startsWith(".opencode/") ||
+      rel.startsWith(".dsh/") ||
+      rel.startsWith(".agents/") ||
+      rel.startsWith(".dev-framework/") ||
+      rel === ".gitignore" ||
+      rel === ".gitattributes" ||
+      rel === ".editorconfig"
+    ) {
+      return true;
+    }
+    return (
+      rel.endsWith(".md") ||
+      rel.endsWith(".markdown") ||
+      rel.endsWith(".mdx") ||
+      rel.endsWith(".txt")
+    );
+  });
+}
