@@ -106,10 +106,10 @@ following covers Pi registration and rendering only.
   `pi -p` with no model reply.
 - **`/df-ignore`**: session and stored ignore management with readable
   invalid-input results.
-- **`/df-init` / `/df-update`**: deterministic scaffold/drift-check in
-  code. An agent-tool call during a running turn returns the brief as
+- **`/df-init` / `/df-update`**: deterministic scaffold/apply in
+  code. An agent-tool call during a running turn returns the report as
   the tool result (never recursively starts another run); a human
-  command delivers a handoff via the spike-proven `nextTurn` path only
+  command delivers the report via the spike-proven `nextTurn` path only
   when needed — a clean rerun stays silent. Live: `df_init` scaffolded
   10 template files and returned text; `df_update` reported
   `templates current`.

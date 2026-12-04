@@ -31,9 +31,11 @@ maintainer's workstation.
 4. **Verify each checkout.** Use `df-status` and `df-runtime` to confirm the
    active profile, loaded adapter, and template state rather than inferring them
    from committed files alone.
-5. **Upgrade through review.** Follow the [lifecycle guide](lifecycle.md), run
-   `df-update`, and inspect every proposed scaffold change. Template upgrades
-   must not silently replace project-specific edits or user configuration.
+5. **Upgrade deliberately.** Follow the [lifecycle guide](lifecycle.md), run
+   `df-update`, and read the report. Overwritten files are recoverable from
+   `.dev-framework/backup/`; trees you maintain yourself stay out via
+   `update.exclude`. Template upgrades must not silently lose project-specific
+   edits or touch user configuration.
 
 Treat later changes to commands, rules, profiles, or permanent ignores as project
 changes: review them with the same care as the code they verify.

@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,16 +10,13 @@ import {
   TEMPLATES_DIR,
 } from "../src/core/installer";
 import {
-  applyTemplateUpdates,
+  applyAllTemplateUpdates,
   checkTemplateUpdates,
-  composeUpdatePrompt,
   driftMentionLine,
-  loadTemplateDiffs,
-  needsAgentHandoff,
   runUpdateCommand,
   shippedTemplatePath,
   summarizeDrift,
-  unifiedFileDiff,
+  UPDATE_BACKUP_DIR,
 } from "../src/core/update";
 
 let dir: string;
@@ -289,45 +286,126 @@ describe("concurrent drift-scan single-flight (plan 33 WP-09.1)", () => {
   });
 });
 
-describe("composeUpdatePrompt", () => {
-  it("redirects an empty tree to /df-init", async () => {
+describe("runUpdateCommand", () => {
+  function deps(overrides: Record<string, unknown> = {}) {
+    const delivered: { text: string; delivery: unknown }[] = [];
+    return {
+      delivered,
+      base: {
+        directory: dir,
+        delivery: "steer",
+        checkAlive: () => {},
+        deliver: async (text: string, delivery: unknown) => {
+          delivered.push({ text, delivery });
+        },
+        ...overrides,
+      },
+    };
+  }
+
+  it("applies drift and delivers the report with delivery passthrough", async () => {
+    const first = await installFirstOnly();
+    await writeFile(join(dir, first), "customized", "utf8");
+    const d = deps();
+    await expect(runUpdateCommand(d.base)).resolves.toBe(true);
+    expect(d.delivered).toHaveLength(1);
+    expect(d.delivered[0]?.delivery).toBe("steer");
+    expect(d.delivered[0]?.text).toContain("Applied");
+    expect(d.delivered[0]?.text).toContain(first);
+    // The file is actually current now: no second turn owed.
     const drift = await checkTemplateUpdates(dir);
-    const text = composeUpdatePrompt(drift, dir);
-    expect(text).toContain("/df-init");
-    expect(text).toContain("piecemeal");
+    expect(drift.refresh).toEqual([]);
+    expect(drift.add).toEqual([]);
   });
 
-  it("reports status when current", async () => {
+  it("stays silent when current (no turn for nothing to do)", async () => {
     await installAll();
-    const drift = await checkTemplateUpdates(dir);
-    const text = composeUpdatePrompt(drift, dir);
-    expect(text).toContain("are current");
-    expect(text).toContain("Nothing to do.");
+    const d = deps();
+    await expect(runUpdateCommand(d.base)).resolves.toBe(false);
+    expect(d.delivered).toHaveLength(0);
   });
 
-  it("hands drift plus approval rules to the agent", async () => {
-    const first = await installFirstOnly();
-    await writeFile(join(dir, first), "customized", "utf8");
+  it("installs templates on an empty tree (the call is the consent)", async () => {
+    const d = deps();
+    await expect(runUpdateCommand(d.base)).resolves.toBe(true);
+    expect(d.delivered).toHaveLength(1);
+    expect(d.delivered[0]?.text).toContain("Applied");
     const drift = await checkTemplateUpdates(dir);
-    const text = composeUpdatePrompt(drift, dir);
-    expect(text).toContain(first);
-    expect(text).toContain("only what the user approves");
-    expect(text).toContain("run diff yourself");
-    expect(text).toContain(".opencode-dev-framework.yml");
-    expect(text).toContain("Never touch");
+    expect(drift.refresh).toEqual([]);
+    expect(drift.add).toEqual([]);
   });
 
-  it("renders inline diffs with a single-approval instruction when supplied", async () => {
+  it("leaves excluded files alone and stays silent when only they drift", async () => {
+    const all = await installAll();
+    const first = all[0] as string;
+    await writeFile(join(dir, first), "customized", "utf8");
+    const d = deps({ exclude: [first] });
+    await expect(runUpdateCommand(d.base)).resolves.toBe(false);
+    expect(d.delivered).toHaveLength(0);
+    expect(await readFile(join(dir, first), "utf8")).toBe("customized");
+  });
+
+  it("refuses to deliver when stale", async () => {
+    const d = deps({
+      checkAlive: () => {
+        throw new Error("update superseded");
+      },
+    });
+    await expect(runUpdateCommand(d.base)).rejects.toThrow(/superseded/);
+    expect(d.delivered).toHaveLength(0);
+  });
+
+  it("throws a recoverable error when delivery fails after applying", async () => {
+    const all = await installAll();
+    const first = all[0] as string;
+    await writeFile(join(dir, first), "customized", "utf8");
+    const d = deps({
+      deliver: async () => {
+        throw new Error("ConflictError");
+      },
+    });
+    await expect(runUpdateCommand(d.base)).rejects.toThrow(UPDATE_BACKUP_DIR);
+    // The apply itself landed despite the failed report-back.
+    const drift = await checkTemplateUpdates(dir);
+    expect(drift.add).toEqual([]);
+  });
+});
+
+describe("checkTemplateUpdates exclusion", () => {
+  it("filters excluded files into excluded, never into refresh/add", async () => {
     const first = await installFirstOnly();
     await writeFile(join(dir, first), "customized", "utf8");
-    const drift = await checkTemplateUpdates(dir);
-    const diffs = await loadTemplateDiffs(dir, drift);
-    expect(diffs.length).toBeGreaterThan(0);
-    const text = composeUpdatePrompt(drift, dir, diffs);
-    expect(text).toContain(first);
-    expect(text).toContain("Diffs (included");
-    expect(text).toContain("Ask exactly ONE approval question");
-    expect(text).not.toContain("run diff yourself");
+    const drift = await checkTemplateUpdates(dir, undefined, [first]);
+    expect(drift.refresh).not.toContain(first);
+    expect(drift.excluded).toContain(first);
+    expect(drift.add.length).toBeGreaterThan(0);
+  });
+
+  it("matches globs against deployment-relative paths", async () => {
+    const all = await installAll();
+    const first = all[0] as string;
+    const base = first.split("/").pop() as string;
+    await writeFile(join(dir, first), "customized", "utf8");
+    const drift = await checkTemplateUpdates(dir, undefined, [`**/${base}`]);
+    expect(drift.refresh).not.toContain(first);
+    expect(drift.excluded).toContain(first);
+  });
+
+  it("filters mirror drift with the same exclude set", async () => {
+    await installAll();
+    await mirrorSkillsToDsh(dir, ".dsh/skills", { skipExisting: true });
+    await writeFile(join(dir, ".dsh/skills/peer-review/SKILL.md"), "customized", "utf8");
+    const drift = await checkTemplateUpdates(dir, ".dsh/skills", [".dsh/skills/**"]);
+    expect(drift.refresh).toEqual([]);
+    expect(drift.excluded).toContain(".dsh/skills/peer-review/SKILL.md");
+  });
+
+  it("leaves non-matching patterns inert", async () => {
+    const first = await installFirstOnly();
+    await writeFile(join(dir, first), "customized", "utf8");
+    const drift = await checkTemplateUpdates(dir, undefined, ["no/such/**"]);
+    expect(drift.refresh).toContain(first);
+    expect(drift.excluded).toEqual([]);
   });
 });
 
@@ -359,85 +437,6 @@ describe("driftMentionLine", () => {
   });
 });
 
-describe("runUpdateCommand", () => {
-  function deps(overrides: Record<string, unknown> = {}) {
-    const delivered: { text: string; delivery: unknown }[] = [];
-    return {
-      delivered,
-      base: {
-        directory: dir,
-        delivery: "steer",
-        checkAlive: () => {},
-        deliver: async (text: string, delivery: unknown) => {
-          delivered.push({ text, delivery });
-        },
-        ...overrides,
-      },
-    };
-  }
-
-  it("delivers the drift report with delivery passthrough", async () => {
-    await installFirstOnly();
-    const d = deps();
-    await expect(runUpdateCommand(d.base)).resolves.toBe(true);
-    expect(d.delivered).toHaveLength(1);
-    expect(d.delivered[0]?.delivery).toBe("steer");
-    expect(d.delivered[0]?.text).toContain("to add");
-  });
-
-  it("stays silent when current (no turn for nothing to do)", async () => {
-    await installAll();
-    const d = deps();
-    await expect(runUpdateCommand(d.base)).resolves.toBe(false);
-    expect(d.delivered).toHaveLength(0);
-  });
-
-  it("still hands off when empty (the /df-init redirect needs relay)", async () => {
-    const d = deps();
-    await expect(runUpdateCommand(d.base)).resolves.toBe(true);
-    expect(d.delivered).toHaveLength(1);
-    expect(d.delivered[0]?.text).toContain("/df-init");
-  });
-
-  it("refuses to deliver when stale", async () => {
-    const d = deps({
-      checkAlive: () => {
-        throw new Error("retry /df-update");
-      },
-    });
-    await expect(runUpdateCommand(d.base)).rejects.toThrow(/retry \/df-update/);
-    expect(d.delivered).toHaveLength(0);
-  });
-
-  it("throws a recoverable error when delivery fails", async () => {
-    await installFirstOnly();
-    const d = deps({
-      deliver: async () => {
-        throw new Error("ConflictError");
-      },
-    });
-    await expect(runUpdateCommand(d.base)).rejects.toThrow(/retry \/df-update/);
-  });
-});
-
-describe("needsAgentHandoff", () => {
-  it("is true for drift", async () => {
-    await installFirstOnly();
-    expect(needsAgentHandoff(await checkTemplateUpdates(dir))).toBe(true);
-  });
-
-  it("is false when current", async () => {
-    await installAll();
-    expect(needsAgentHandoff(await checkTemplateUpdates(dir))).toBe(false);
-  });
-
-  it("is true when empty (missing files read as add; the redirect needs relay)", async () => {
-    const drift = await checkTemplateUpdates(dir);
-    expect(drift.empty).toBe(true);
-    expect(needsAgentHandoff(drift)).toBe(true);
-  });
-});
-
 describe("summarizeDrift", () => {
   it("reports current with counts", async () => {
     await installAll();
@@ -465,22 +464,8 @@ describe("summarizeDrift", () => {
   });
 });
 
-describe("template diff fast path", () => {
-  it("unifiedFileDiff marks removed and added lines", () => {
-    const diff = unifiedFileDiff("a\nb\nc\n", "a\nB\nc\n", "f.md");
-    expect(diff).toContain("-b");
-    expect(diff).toContain("+B");
-    expect(diff).toContain("--- deployed/f.md");
-    expect(diff).toContain("+++ shipped/f.md");
-  });
-
-  it("unifiedFileDiff emits no content changes for identical content", () => {
-    const diff = unifiedFileDiff("same\n", "same\n", "f.md");
-    const contentChanges = diff.split("\n").filter((line) => /^[-+][^-+]/.test(line));
-    expect(contentChanges).toEqual([]);
-  });
-
-  it("shippedTemplatePath maps DSH mirrors back to .opencode sources", () => {
+describe("shippedTemplatePath", () => {
+  it("maps DSH mirrors back to .opencode sources", () => {
     expect(shippedTemplatePath(".dsh/skills/peer-review/SKILL.md", ".dsh/skills")).toBe(
       ".opencode/skills/peer-review/SKILL.md",
     );
@@ -488,63 +473,87 @@ describe("template diff fast path", () => {
       ".opencode/agents/code-reviewer.md",
     );
   });
-
-  it("loadTemplateDiffs returns a per-file diff for refreshes", async () => {
-    const first = await installFirstOnly();
-    await writeFile(join(dir, first), "customized", "utf8");
-    const drift = await checkTemplateUpdates(dir);
-    expect(drift.refresh).toContain(first);
-    const diffs = await loadTemplateDiffs(dir, drift);
-    const entry = diffs.find((d) => d.file === first);
-    expect(entry).toBeDefined();
-    expect(entry?.isAdd).toBe(false);
-    expect(entry?.diff).toContain("-customized");
-  });
-
-  it("loadTemplateDiffs previews adds as new files", async () => {
-    await installFirstOnly();
-    const drift = await checkTemplateUpdates(dir);
-    expect(drift.add.length).toBeGreaterThan(0);
-    const diffs = await loadTemplateDiffs(dir, drift);
-    const adds = diffs.filter((d) => d.isAdd);
-    expect(adds.length).toBeGreaterThan(0);
-    expect(adds[0]?.diff).toContain("(new file");
-  });
 });
 
-describe("applyTemplateUpdates (one-call apply)", () => {
-  it("applies drifted files and rechecks current", async () => {
+describe("applyAllTemplateUpdates (trigger is consent)", () => {
+  it("applies all drift, backs up the overwritten file, and rechecks current", async () => {
     const all = await installAll();
     const first = all[0] as string;
     await writeFile(join(dir, first), "customized", "utf8");
-    const { result, recheck } = await applyTemplateUpdates(dir, [first]);
-    expect(result.applied).toEqual([first]);
+    const { result, report } = await applyAllTemplateUpdates(dir);
+    expect(result.applied).toContain(first);
     expect(result.skipped).toEqual([]);
-    expect(recheck).toContain("templates current");
+    expect(result.backupCount).toBe(1);
+    expect(report).toContain("Applied");
+    expect(report).toContain(first);
+    expect(report).toContain(UPDATE_BACKUP_DIR);
+    expect(report).toContain("templates current");
+    // The backup holds the pre-update content, not the shipped bytes.
+    expect(await readFile(join(dir, UPDATE_BACKUP_DIR, first), "utf8")).toBe("customized");
+    expect(await readFile(join(dir, first), "utf8")).not.toBe("customized");
     const drift = await checkTemplateUpdates(dir);
     expect(drift.refresh).toEqual([]);
     expect(drift.add).toEqual([]);
   });
 
-  it("refuses config and unknown paths structurally", async () => {
-    await installAll();
-    await writeFile(join(dir, ".dev-framework.yml"), "profile: standard\n", "utf8");
-    const { result, recheck } = await applyTemplateUpdates(dir, [
-      ".dev-framework.yml",
-      "nope/missing.md",
-    ]);
-    expect(result.applied).toEqual([]);
-    expect(result.skipped.map((s) => s.file).sort()).toEqual([
-      ".dev-framework.yml",
-      "nope/missing.md",
-    ]);
-    expect(recheck).toContain("templates current");
+  it("keeps exactly one backup: a second run replaces the first", async () => {
+    const all = await installAll();
+    const first = all[0] as string;
+    await writeFile(join(dir, first), "customized", "utf8");
+    await applyAllTemplateUpdates(dir);
+    await writeFile(join(dir, first), "customized-again", "utf8");
+    const second = await applyAllTemplateUpdates(dir);
+    expect(second.result.backupCount).toBe(1);
+    expect(await readFile(join(dir, UPDATE_BACKUP_DIR, first), "utf8")).toBe("customized-again");
   });
 
-  it("skips already-current files without writing", async () => {
+  it("creates adds with no backup entries", async () => {
+    await installFirstOnly();
+    const { result, report } = await applyAllTemplateUpdates(dir);
+    expect(result.applied.length).toBeGreaterThan(0);
+    expect(result.backupCount).toBe(0);
+    expect(report).not.toContain(UPDATE_BACKUP_DIR);
+    expect(report).toContain("templates current");
+  });
+
+  it("leaves the previous backup untouched when nothing needs saving", async () => {
     const all = await installAll();
-    const { result } = await applyTemplateUpdates(dir, [all[0] as string]);
-    expect(result.applied).toEqual([]);
-    expect(result.skipped).toHaveLength(1);
+    const first = all[0] as string;
+    await writeFile(join(dir, first), "customized", "utf8");
+    await applyAllTemplateUpdates(dir);
+    expect(await readFile(join(dir, UPDATE_BACKUP_DIR, first), "utf8")).toBe("customized");
+    // Current tree: nothing to save, so the previous backup survives.
+    const again = await applyAllTemplateUpdates(dir);
+    expect(again.result.backupCount).toBe(0);
+    expect(again.result.applied).toEqual([]);
+    expect(await readFile(join(dir, UPDATE_BACKUP_DIR, first), "utf8")).toBe("customized");
+  });
+
+  it("serializes concurrent applies on the same directory", async () => {
+    const all = await installAll();
+    const first = all[0] as string;
+    const second = all[1] as string;
+    await writeFile(join(dir, first), "customized-one", "utf8");
+    await writeFile(join(dir, second), "customized-two", "utf8");
+    const [a, b] = await Promise.all([applyAllTemplateUpdates(dir), applyAllTemplateUpdates(dir)]);
+    expect(a.result.applied.length + b.result.applied.length).toBeGreaterThan(0);
+    const drift = await checkTemplateUpdates(dir);
+    expect(drift.refresh).toEqual([]);
+    expect(drift.add).toEqual([]);
+    // One winner saved both pre-update contents; nothing was lost to a race.
+    expect(await readFile(join(dir, UPDATE_BACKUP_DIR, first), "utf8")).toBe("customized-one");
+    expect(await readFile(join(dir, UPDATE_BACKUP_DIR, second), "utf8")).toBe("customized-two");
+  });
+
+  it("leaves excluded files alone and says so in the report", async () => {
+    const all = await installAll();
+    const first = all[0] as string;
+    await writeFile(join(dir, first), "customized", "utf8");
+    const { result, report } = await applyAllTemplateUpdates(dir, undefined, [first]);
+    expect(result.applied).not.toContain(first);
+    expect(result.excluded).toContain(first);
+    expect(report).toContain("update.exclude");
+    expect(report).toContain("templates current");
+    expect(await readFile(join(dir, first), "utf8")).toBe("customized");
   });
 });

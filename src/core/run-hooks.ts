@@ -394,12 +394,13 @@ export function stampRuntimeStatus(
   idleHookVia: IdleHookVia,
   continuation: "idle" | "fallback" | "armed",
   skillMirrorRoot?: string,
+  exclude?: readonly string[],
 ): void {
   const generation = claimSnapshotGeneration(directory);
   void (async () => {
     let templates: TemplateState | undefined;
     try {
-      templates = summarizeDrift(await checkTemplateUpdates(directory, skillMirrorRoot));
+      templates = summarizeDrift(await checkTemplateUpdates(directory, skillMirrorRoot, exclude));
     } catch {
       // Best-effort: the snapshot renders without template state.
     }

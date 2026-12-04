@@ -18,10 +18,11 @@ alongside this checklist.
    wiring can continue to the restart.
 4. **Restart the adapter runtime.** A running OpenCode serve backend, DSH
    process, or `pi` session can continue using the old code even after the package changes.
-5. **Review project template drift.** In each initialized project, run
-   `df-update`. Refresh differing files and add missing ones individually, with
-   user approval. The operation detects drift; it does not write templates
-   itself and never includes your project configuration in the template set.
+5. **Apply project template drift.** In each initialized project, run
+   `df-update`. The invocation is the consent: it backs up overwritten files
+   to `.dev-framework/backup/`, applies all drift at once, and reports. Trees
+   you maintain yourself stay out via `update.exclude`. Your project
+   configuration is never in the template set.
 6. **Confirm live state.** Use `df-status` and `df-runtime` to confirm the active
    profile, expected adapter hooks, and template state. Run `df-verify` when you
    want an explicit gate verdict; an unchanged tree may legitimately skip the
@@ -71,9 +72,9 @@ for audit and troubleshooting without keeping the adapter active.
   build (rebuild, then start a new `pi` process), a broken
   `.dev-framework.yml` (loud load error, no enforcement), or a
   disposable-home reinstall to isolate the install from real settings.
-- Re-run template drift detection after runtime health is restored. Review every
-  proposed scaffold change; keep project-specific edits unless you deliberately
-  choose otherwise.
+- Re-run the template update after runtime health is restored. A clobbered
+  customization recovers from `.dev-framework/backup/` (single backup: the
+  last update's overwritten files).
 
 If enforcement is silent, treat that as a failed upgrade until the adapter's
 live state proves otherwise. A missing gate is not a passing gate.

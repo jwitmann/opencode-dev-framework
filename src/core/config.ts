@@ -107,6 +107,11 @@ const configSchema = z.object({
       lint: z.boolean().optional(),
     })
     .optional(),
+  update: z
+    .object({
+      exclude: z.array(z.string()).optional(),
+    })
+    .optional(),
   exclude: z.array(z.string()).optional(),
   rules: z
     .union([
@@ -302,6 +307,9 @@ export function mapFlatConfig(flat: Record<string, unknown>): Config {
       case "protect":
         config.protect = splitGlobs(value);
         break;
+      case "update_exclude":
+        config.update = { exclude: splitGlobs(value) };
+        break;
       case "exclude":
         config.exclude = splitGlobs(value);
         break;
@@ -396,6 +404,9 @@ export function resolveConfig(raw: Config, configPath?: string): ResolvedConfig 
     on_edit: {
       format: raw.on_edit?.format ?? defaults.on_edit_format,
       lint: raw.on_edit?.lint ?? defaults.on_edit_lint,
+    },
+    update: {
+      exclude: raw.update?.exclude ?? [],
     },
     exclude: raw.exclude ?? [],
     rules: Array.isArray(raw.rules) ? { mode: "replace", files: raw.rules } : raw.rules,
@@ -514,7 +525,7 @@ const configCache = new Map<string, ResolvedConfig>();
  * dual-shape — the flat mapper handles both forms — as are
  * string/array `rules` (only the `{ mode, files }` object form counts
  * as native here). */
-const NATIVE_OBJECT_KEYS: ReadonlyArray<string> = ["commands", "gate", "on_edit"];
+const NATIVE_OBJECT_KEYS: ReadonlyArray<string> = ["commands", "gate", "on_edit", "update"];
 
 /** Keys the native schema strips but the flat mapper honors: present
  * alongside a native key, they would be silently dropped. */
@@ -536,6 +547,7 @@ const FLAT_ONLY_KEYS: ReadonlySet<string> = new Set([
   "gate_timeout",
   "gate_max_blocks",
   "gate_ignore",
+  "update_exclude",
 ]);
 
 function isFlatDottedKey(key: string): boolean {

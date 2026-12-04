@@ -1,34 +1,36 @@
 /**
  * Shared per-project template-update flow: the `/df-update` server command
- * brings a deployment's shipped files current with per-file approval.
- *
- * Detection runs in code (`statusTemplates` — the same comparison `df init`
- * uses); diffing, presenting, and applying stay with the agent, which hands
- * each drifted file to the user before touching it. There is no auto-apply
- * path by construction. The user config (`.dev-framework.yml`, or the legacy
- * `.opencode-dev-framework.yml`) is structurally out of scope: it was never
- * in the template set.
+ * and the `dev_framework_update` tool back up, apply, and report in one
+ * call. The trigger is the consent — there is no per-file approval —
+ * and the single backup under `.dev-framework/backup/` is the safety net.
+ * Excluded paths (`update.exclude`) never reach the scan results. The user
+ * config (`.dev-framework.yml`, or the legacy `.opencode-dev-framework.yml`)
+ * is structurally out of scope: it was never in the template set.
  */
 
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { TemplateStatus } from "./installer.js";
+import { compileGlobMatchers } from "./command-utils.js";
 import {
   DSH_SKILL_ROOTS,
   readFileSafe,
   statusMirror,
   statusTemplates,
   TEMPLATES_DIR,
+  type TemplateStatus,
 } from "./installer.js";
+import { FRAMEWORK_DIR } from "./paths.js";
 import type { TemplateState } from "./runtime-status.js";
 
 export interface TemplateDrift {
   /** Shipped files present and identical. */
   current: string[];
-  /** Shipped files present with different content — offer refresh. */
+  /** Shipped files present with different content — refresh on update. */
   refresh: string[];
-  /** Shipped files absent — offer add (reads as botched/partial install). */
+  /** Shipped files absent — add on update (reads as botched/partial install). */
   add: string[];
+  /** Drifted files left alone by `update.exclude` — never reported, never written. */
+  excluded: string[];
   /** True when no templates are installed at all — redirect to `/df-init`.
    * Mirror copies never count: they are derived output, not the install. */
   empty: boolean;
@@ -45,20 +47,21 @@ export interface TemplateDrift {
  */
 const inFlightScans = new Map<string, Promise<TemplateDrift>>();
 
-function scanKey(directory: string, skillMirrorRoot?: string): string {
-  return `${directory}\0${skillMirrorRoot ?? ""}`;
+function scanKey(directory: string, skillMirrorRoot?: string, exclude?: readonly string[]): string {
+  return `${directory}\0${skillMirrorRoot ?? ""}\0${exclude?.join("\n") ?? ""}`;
 }
 
 export async function checkTemplateUpdates(
   directory: string,
   skillMirrorRoot?: string,
+  exclude?: readonly string[],
 ): Promise<TemplateDrift> {
-  const key = scanKey(directory, skillMirrorRoot);
+  const key = scanKey(directory, skillMirrorRoot, exclude);
   const inFlight = inFlightScans.get(key);
   if (inFlight !== undefined) {
     return inFlight;
   }
-  const scan = runTemplateScan(directory, skillMirrorRoot);
+  const scan = runTemplateScan(directory, skillMirrorRoot, exclude);
   inFlightScans.set(key, scan);
   try {
     return await scan;
@@ -72,12 +75,24 @@ export async function checkTemplateUpdates(
 async function runTemplateScan(
   directory: string,
   skillMirrorRoot?: string,
+  exclude?: readonly string[],
 ): Promise<TemplateDrift> {
   const status: TemplateStatus = await statusTemplates(directory);
+  const matchers = (exclude ?? []).length > 0 ? compileGlobMatchers(exclude ?? []) : [];
+  const isExcluded = (file: string): boolean => matchers.some((matcher) => matcher.match(file));
+  const excluded: string[] = [];
+  const keep = (file: string): boolean => {
+    if (isExcluded(file)) {
+      excluded.push(file);
+      return false;
+    }
+    return true;
+  };
   const drift: TemplateDrift = {
-    current: [...status.present],
-    refresh: [...status.different],
-    add: [...status.missing],
+    current: status.present.filter(keep),
+    refresh: status.different.filter(keep),
+    add: status.missing.filter(keep),
+    excluded,
     // Deliberately template-only: the mirror is derived output, not the
     // install. A populated mirror must never mask missing templates and
     // suppress the /df-init redirect — an unloadable setup with no
@@ -87,32 +102,20 @@ async function runTemplateScan(
   // Mirror maintenance: a host-scanned skill copy that is missing or
   // edited-out-of-sync leaves the setup unloadable, so it reads as drift
   // exactly like a template file. Unset means no mirror to maintain.
+  // Exclusion applies here too: the same matcher set filters mirror drift.
   if (skillMirrorRoot !== undefined) {
     const mirror = await statusMirror(directory, skillMirrorRoot);
-    drift.current.push(...mirror.present);
-    drift.refresh.push(...mirror.different);
-    drift.add.push(...mirror.missing);
+    drift.current.push(...mirror.present.filter(keep));
+    drift.refresh.push(...mirror.different.filter(keep));
+    drift.add.push(...mirror.missing.filter(keep));
   }
   return drift;
 }
 
-/** One drifted file with its server-side unified diff (fast path). */
-export interface TemplateFileDiff {
-  /** Deployment-relative path (mirror path for DSH skill copies). */
-  file: string;
-  /** Unified diff (deployed → shipped), or new-file preview for adds. */
-  diff: string;
-  /** True when the diff was capped and the tail omitted. */
-  truncated: boolean;
-  /** True for adds (file absent — preview of shipped content). */
-  isAdd: boolean;
-}
-
-/** Max diff lines rendered per file (fast path stays scannable). */
-export const MAX_TEMPLATE_DIFF_LINES = 80;
-
-/** Max diff characters across all files in one prompt. */
-export const MAX_TEMPLATE_DIFF_CHARS = 12000;
+/** Single backup directory holding the overwritten files from the last
+ * update (`.dev-framework/backup/`). One backup only, replaced on each
+ * run — history would be clutter for an explicitly triggered operation. */
+export const UPDATE_BACKUP_DIR = `${FRAMEWORK_DIR}/backup`;
 
 /** Map a deployment path to its shipped-template path. Mirror copies
  * (`.dsh/skills/<name>/SKILL.md`) map back to their
@@ -134,269 +137,172 @@ export function shippedTemplatePath(file: string, skillMirrorRoot?: string): str
   return file;
 }
 
-/** Minimal line diff: common prefix/suffix trimmed, the middle emitted
- * as removed then added with 3 context lines. O(n), dependency-free —
- * exact minimality is not needed for approval review. */
-export function unifiedFileDiff(oldText: string, newText: string, file: string): string {
-  const oldLines = oldText.split("\n");
-  const newLines = newText.split("\n");
-  let prefix = 0;
-  while (
-    prefix < oldLines.length &&
-    prefix < newLines.length &&
-    oldLines[prefix] === newLines[prefix]
-  ) {
-    prefix += 1;
-  }
-  let suffix = 0;
-  while (
-    suffix < oldLines.length - prefix &&
-    suffix < newLines.length - prefix &&
-    oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]
-  ) {
-    suffix += 1;
-  }
-  const ctx = 3;
-  const from = Math.max(0, prefix - ctx);
-  const toOld = oldLines.length - suffix;
-  const toNew = newLines.length - suffix;
-  const out = [`--- deployed/${file}`, `+++ shipped/${file}`];
-  for (let i = from; i < prefix; i++) {
-    out.push(` ${oldLines[i]}`);
-  }
-  for (let i = prefix; i < toOld; i++) {
-    out.push(`-${oldLines[i]}`);
-  }
-  for (let i = prefix; i < toNew; i++) {
-    out.push(`+${newLines[i]}`);
-  }
-  const tailFrom = Math.min(Math.max(toOld, oldLines.length - suffix), oldLines.length);
-  const tailEnd = Math.min(tailFrom + ctx, oldLines.length);
-  for (let i = tailFrom; i < tailEnd; i++) {
-    out.push(` ${oldLines[i]}`);
-  }
-  return out.join("\n");
-}
-
-function capLines(text: string, maxLines: number): { text: string; truncated: boolean } {
-  const lines = text.split("\n");
-  if (lines.length <= maxLines) {
-    return { text, truncated: false };
-  }
-  return {
-    text: [...lines.slice(0, maxLines), "(truncated — full file in shipment)"].join("\n"),
-    truncated: true,
-  };
-}
-
 /**
- * Load server-side diffs for every drifted file (refresh + add). Reads
- * both sides directly — no agent bash discovery. Caps per-file lines
- * and total characters; excess sets `truncated` rather than throwing.
- * Unreadable pairs are skipped (the file list above still names them).
- */
-export async function loadTemplateDiffs(
-  directory: string,
-  drift: TemplateDrift,
-  skillMirrorRoot?: string,
-): Promise<TemplateFileDiff[]> {
-  const diffs: TemplateFileDiff[] = [];
-  let chars = 0;
-  const push = (entry: TemplateFileDiff) => {
-    if (chars + entry.diff.length > MAX_TEMPLATE_DIFF_CHARS && diffs.length > 0) {
-      const keep = Math.max(0, MAX_TEMPLATE_DIFF_CHARS - chars);
-      entry = {
-        ...entry,
-        diff: `${entry.diff.slice(0, keep)}\n(truncated — budget exhausted)`,
-        truncated: true,
-      };
-    }
-    chars += entry.diff.length;
-    diffs.push(entry);
-  };
-  for (const file of [...drift.refresh].sort()) {
-    const deployed = await readFileSafe(join(directory, file));
-    const shipped = await readFileSafe(
-      join(TEMPLATES_DIR, shippedTemplatePath(file, skillMirrorRoot)),
-    );
-    if (deployed === null || shipped === null) {
-      continue;
-    }
-    if (deployed === shipped) {
-      continue;
-    }
-    const capped = capLines(unifiedFileDiff(deployed, shipped, file), MAX_TEMPLATE_DIFF_LINES);
-    push({ file, diff: capped.text, truncated: capped.truncated, isAdd: false });
-  }
-  for (const file of [...drift.add].sort()) {
-    const shipped = await readFileSafe(
-      join(TEMPLATES_DIR, shippedTemplatePath(file, skillMirrorRoot)),
-    );
-    if (shipped === null) {
-      continue;
-    }
-    const preview = capLines(
-      `(new file — first lines of shipped content)\n${shipped}`,
-      MAX_TEMPLATE_DIFF_LINES,
-    );
-    push({ file, diff: preview.text, truncated: preview.truncated, isAdd: true });
-  }
-  return diffs;
-}
-
-/**
- * Result of a server-side template apply.
+ * Result of a server-side template apply-all.
  */
 export interface ApplyTemplatesResult {
   /** Deployment paths overwritten or created from shipment. */
   applied: string[];
-  /** Requested paths written to nothing, with the reason. */
+  /** Drifted paths skipped with the reason (unreadable shipment only —
+   * exclusion is filtered at scan time and reported via `excluded`). */
   skipped: { file: string; reason: string }[];
+  /** Files left alone by `update.exclude`, from the pre-apply scan. */
+  excluded: string[];
+  /** Overwritten files saved, or 0 when nothing was overwritten. */
+  backupCount: number;
 }
 
 /**
- * Apply refresh/add for exactly the listed deployment paths: copy the
- * shipped content over the deployment (mirror paths stay where they
- * are). Structural safety, not prompt discipline: only files present in
- * the *current* drift refresh/add lists are written — config, current,
- * and unknown paths can only ever land in `skipped`, never on disk.
+ * Serialize backup+apply per directory: two overlapping updates on the
+ * same tree would otherwise interleave clear-and-fill on the single
+ * backup dir while each report claims its own saves. The drift scan
+ * stays shareable (`inFlightScans`); only the write sequence serializes.
+ */
+const applyLocks = new Map<string, Promise<void>>();
+
+async function withApplyLock<T>(directory: string, fn: () => Promise<T>): Promise<T> {
+  const prior = applyLocks.get(directory) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = prior.then(() => current);
+  applyLocks.set(directory, tail);
+  await prior;
+  try {
+    return await fn();
+  } finally {
+    release();
+    void tail.then(() => {
+      if (applyLocks.get(directory) === tail) {
+        applyLocks.delete(directory);
+      }
+    });
+  }
+}
+
+/**
+ * Save live contents under `.dev-framework/backup/`, clearing the
+ * previous backup first — but only when at least one file actually
+ * needs saving. A run that backs up nothing leaves the previous
+ * backup untouched, so invoking the update on a current tree never
+ * destroys the last real safety net.
+ */
+async function createBackup(
+  directory: string,
+  live: ReadonlyMap<string, string | null>,
+): Promise<{ dest: string; cleared: boolean; saved: Set<string>; count: number }> {
+  const dest = join(directory, UPDATE_BACKUP_DIR);
+  const state = { dest, cleared: false, saved: new Set<string>(), count: 0 };
+  for (const [file, content] of [...live].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    if (content === null) {
+      continue;
+    }
+    if (!state.cleared) {
+      await rm(dest, { recursive: true, force: true });
+      await mkdir(dest, { recursive: true });
+      state.cleared = true;
+    }
+    const target = join(dest, file);
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, content, "utf8");
+    state.saved.add(file);
+    state.count += 1;
+  }
+  return state;
+}
+
+/**
+ * Apply every drifted file: the trigger is the consent, so there is no
+ * per-file approval and no `files` list. Live contents are backed up
+ * first (single backup, replaced only when something is actually saved);
+ * excluded files never reach this point — the scan filters them. Config
+ * is structurally out of scope: it was never in the template set.
  * Returns the outcome plus a re-check line so one call both applies and
  * verifies (`templates current` when nothing remains).
  */
-export async function applyTemplateUpdates(
+export async function applyAllTemplateUpdates(
   directory: string,
-  files: string[],
   skillMirrorRoot?: string,
-): Promise<{ result: ApplyTemplatesResult; recheck: string }> {
-  const drift = await checkTemplateUpdates(directory, skillMirrorRoot);
-  const writable = new Set([...drift.refresh, ...drift.add]);
-  const result: ApplyTemplatesResult = { applied: [], skipped: [] };
-  const seen = new Set<string>();
-  for (const raw of files) {
-    const file = String(raw).replace(/\\/g, "/").replace(/^\.\//, "");
-    if (file === "" || seen.has(file)) {
-      continue;
+  exclude?: readonly string[],
+): Promise<{ result: ApplyTemplatesResult; report: string }> {
+  return withApplyLock(directory, async () => {
+    const drift = await checkTemplateUpdates(directory, skillMirrorRoot, exclude);
+    // Snapshot live contents before writing: every target that exists
+    // is saved, whether the scan saw it as refresh or as add. A file
+    // that appears between scan and write is caught by the per-write
+    // re-check below instead.
+    const live = new Map<string, string | null>();
+    for (const file of [...drift.refresh, ...drift.add]) {
+      live.set(file, await readFileSafe(join(directory, file)));
     }
-    seen.add(file);
-    if (file.startsWith("/") || file.includes("..")) {
-      result.skipped.push({ file, reason: "outside the project tree — left alone" });
-      continue;
+    const backup = await createBackup(directory, live);
+    const result: ApplyTemplatesResult = {
+      applied: [],
+      skipped: [],
+      excluded: drift.excluded,
+      backupCount: backup.count,
+    };
+    for (const file of [...drift.refresh, ...drift.add].sort()) {
+      const shipped = await readFileSafe(
+        join(TEMPLATES_DIR, shippedTemplatePath(file, skillMirrorRoot)),
+      );
+      if (shipped === null) {
+        result.skipped.push({ file, reason: "shipped source unreadable — left alone" });
+        continue;
+      }
+      const destination = join(directory, file);
+      // Late arrival: an add target created after the backup pass still
+      // holds user content — save it before overwriting.
+      if (!backup.saved.has(file)) {
+        const nowLive = await readFileSafe(destination);
+        if (nowLive !== null) {
+          if (!backup.cleared) {
+            await rm(backup.dest, { recursive: true, force: true });
+            await mkdir(backup.dest, { recursive: true });
+            backup.cleared = true;
+          }
+          const target = join(backup.dest, file);
+          await mkdir(dirname(target), { recursive: true });
+          await writeFile(target, nowLive, "utf8");
+          backup.saved.add(file);
+          backup.count += 1;
+          result.backupCount = backup.count;
+        }
+      }
+      await mkdir(dirname(destination), { recursive: true });
+      await writeFile(destination, shipped, "utf8");
+      result.applied.push(file);
     }
-    if (!writable.has(file)) {
-      result.skipped.push({ file, reason: "not in drift refresh/add — left alone" });
-      continue;
+    const lines = [
+      `Applied ${result.applied.length} file(s)${result.skipped.length > 0 ? `, skipped ${result.skipped.length}` : ""}.`,
+    ];
+    for (const file of result.applied) {
+      lines.push(`- ${file} — refreshed to shipped`);
     }
-    const shipped = await readFileSafe(
-      join(TEMPLATES_DIR, shippedTemplatePath(file, skillMirrorRoot)),
-    );
-    if (shipped === null) {
-      result.skipped.push({ file, reason: "shipped source unreadable — left alone" });
-      continue;
+    for (const entry of result.skipped) {
+      lines.push(`- ${entry.file} — skipped (${entry.reason})`);
     }
-    const destination = join(directory, file);
-    await mkdir(dirname(destination), { recursive: true });
-    await writeFile(destination, shipped, "utf8");
-    result.applied.push(file);
-    writable.delete(file);
-  }
-  const lines = [
-    `Applied ${result.applied.length} file(s)${result.skipped.length > 0 ? `, skipped ${result.skipped.length}` : ""}.`,
-  ];
-  for (const file of result.applied) {
-    lines.push(`- ${file} — refreshed to shipped`);
-  }
-  for (const entry of result.skipped) {
-    lines.push(`- ${entry.file} — skipped (${entry.reason})`);
-  }
-  const remaining = await checkTemplateUpdates(directory, skillMirrorRoot);
-  lines.push(
-    remaining.refresh.length === 0 && remaining.add.length === 0
-      ? "templates current"
-      : `remaining drift: ${remaining.refresh.length} to refresh, ${remaining.add.length} to add`,
-  );
-  return { result, recheck: lines.join("\n") };
-}
-
-/**
- * Compose the prompt text the `/df-update` command submits back to the
- * session. An installed-but-current tree reports status; an empty tree
- * redirects to `/df-init`; a drifted tree hands the agent the lists plus
- * standing instructions (present per file, apply only what is approved).
- *
- * When `diffs` are supplied (the fast path — `loadTemplateDiffs` reads
- * both sides server-side), they render inline and the agent applies via
- * a second `dev_framework_update` call with `apply` — no bash discovery,
- * no manual copies. When omitted, the prompt falls back to the
- * self-serve diff instruction.
- */
-export function composeUpdatePrompt(
-  drift: TemplateDrift,
-  directory: string,
-  diffs?: TemplateFileDiff[],
-): string {
-  const total = drift.current.length + drift.refresh.length + drift.add.length;
-  if (drift.empty) {
-    return [
-      `No opencode-dev-framework templates are installed in ${directory}.`,
-      "Run /df-init for the full first-time setup instead of adding files piecemeal.",
-    ].join("\n");
-  }
-  if (drift.refresh.length === 0 && drift.add.length === 0) {
-    return [
-      `opencode-dev-framework templates in ${directory} are current: ` +
-        `${drift.current.length}/${total} shipped files match.`,
-      "Nothing to do.",
-    ].join("\n");
-  }
-  const lines = [
-    `opencode-dev-framework template drift in ${directory}: ` +
-      `${drift.current.length}/${total} current, ` +
-      `${drift.refresh.length} to refresh, ${drift.add.length} to add.`,
-  ];
-  if (drift.refresh.length > 0) {
-    lines.push("", "Refresh (differs from shipped):", ...drift.refresh.map((f) => `- ${f}`));
-  }
-  if (drift.add.length > 0) {
-    lines.push(
-      "",
-      "Add (shipped, absent — likely a partial install):",
-      ...drift.add.map((f) => `- ${f}`),
-    );
-  }
-  if (diffs !== undefined && diffs.length > 0) {
-    lines.push("", "Diffs (included — do not run your own diff or bash discovery):");
-    for (const entry of diffs) {
+    if (result.backupCount > 0) {
       lines.push(
-        "",
-        `--- ${entry.file}${entry.isAdd ? " (new file)" : ""} ---`,
-        "```diff",
-        entry.diff,
-        "```",
+        `Previous versions of ${result.backupCount} overwritten file(s) saved to ` +
+          `${UPDATE_BACKUP_DIR}/ (single backup, replaced on each update).`,
       );
     }
+    if (result.excluded.length > 0) {
+      lines.push(
+        `${result.excluded.length} file(s) left alone by update.exclude: ` +
+          result.excluded.join(", "),
+      );
+    }
+    const remaining = await checkTemplateUpdates(directory, skillMirrorRoot, exclude);
     lines.push(
-      "",
-      "Ask exactly ONE approval question (multi-select, one option per file, " +
-        "all selected by default) and apply by calling dev_framework_update again " +
-        "with { apply: [...] } listing only the approved deployment paths — " +
-        "the tool copies and re-verifies server-side. Never copy files yourself, " +
-        "never run your own diff commands. Never touch the config file " +
-        "(`.dev-framework.yml`, or legacy `.opencode-dev-framework.yml`) — it is user " +
-        "config, not a shipped template (the tool refuses it structurally).",
+      remaining.refresh.length === 0 && remaining.add.length === 0
+        ? "templates current"
+        : `remaining drift: ${remaining.refresh.length} to refresh, ${remaining.add.length} to add`,
     );
-    return lines.join("\n");
-  }
-  lines.push(
-    "",
-    "Bring the deployment current from the lists above. For each refresh file, " +
-      "run diff yourself against the shipped template, present the per-file diff, " +
-      "and overwrite only what the user approves. For each add file, present what it " +
-      "is and add only what the user approves. Never touch the config file " +
-      "(`.dev-framework.yml`, or legacy `.opencode-dev-framework.yml`) — it is user " +
-      "config, not a shipped template. " +
-      "Report what was applied and what was left alone.",
-  );
-  return lines.join("\n");
+    return { result, report: lines.join("\n") };
+  });
 }
 
 /**
@@ -419,19 +325,6 @@ export function summarizeDrift(drift: TemplateDrift): TemplateState {
     refresh: drift.refresh.length,
     add: drift.add.length,
   };
-}
-
-/**
- * Whether the drift needs an agent handoff (a turn). Drifted trees do
- * (the agent must diff, present per file, and get approval), and empty
- * trees do too (the `/df-init` redirect guides someone who just invoked
- * the command while exploring — silence would leave zero feedback that
- * anything ran). Current trees ("nothing to do") stay silent: an empty
- * tree's missing files already read as `add`, so the two length checks
- * below cover all three cases with no special-casing.
- */
-export function needsAgentHandoff(drift: TemplateDrift): boolean {
-  return drift.refresh.length > 0 || drift.add.length > 0;
 }
 
 /**
@@ -474,6 +367,8 @@ export interface UpdateCommandDeps {
    * template set only.
    */
   skillMirrorRoot?: string;
+  /** Deployment-relative globs the update leaves alone (`update.exclude`). */
+  exclude?: readonly string[];
   /** Throws when the owning setup/state went stale mid-check. */
   checkAlive: () => void;
   /** Deliver the report to the session; throws on transport failure. */
@@ -483,28 +378,34 @@ export interface UpdateCommandDeps {
 /**
  * Execute the `/df-update` command with injected dependencies (pure policy,
  * testable without a plugin context). Check, re-check liveness across the
- * await, then deliver — but only when the drift needs an agent handoff.
- * A current tree returns `false` without delivering: the server command
- * API returns void, so any delivery costs a full agent turn, and a
- * "nothing to do" turn is pure waste. A delivery failure throws: the check
- * succeeded, only the handoff back failed, and the message says how to
- * recover. Returns whether the handoff was delivered.
+ * await, then back up, apply every drifted file, and deliver the report —
+ * but only when there is drift. A current tree returns `false` without
+ * delivering: the server command API returns void, so any delivery costs
+ * a full agent turn, and a "nothing to do" turn is pure waste. A delivery
+ * failure throws: the apply succeeded, only the report-back failed, and
+ * the message says how to recover. Returns whether the report was
+ * delivered.
  */
 export async function runUpdateCommand(deps: UpdateCommandDeps): Promise<boolean> {
-  const drift = await checkTemplateUpdates(deps.directory, deps.skillMirrorRoot);
+  const drift = await checkTemplateUpdates(deps.directory, deps.skillMirrorRoot, deps.exclude);
   deps.checkAlive();
-  if (!needsAgentHandoff(drift)) {
+  if (drift.refresh.length === 0 && drift.add.length === 0) {
     return false;
   }
-  const diffs = await loadTemplateDiffs(deps.directory, drift, deps.skillMirrorRoot);
-  const text = composeUpdatePrompt(drift, deps.directory, diffs);
+  const { result, report } = await applyAllTemplateUpdates(
+    deps.directory,
+    deps.skillMirrorRoot,
+    deps.exclude,
+  );
   try {
-    await deps.deliver(text, deps.delivery);
+    await deps.deliver(report, deps.delivery);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     throw new Error(
-      `df-update detected drift (${drift.refresh.length} to refresh, ${drift.add.length} to add) ` +
-        `but the handoff back to the session failed (${detail}); retry /df-update — it only reads, never writes.`,
+      `df-update applied drift (${drift.refresh.length} refreshed, ${drift.add.length} added) ` +
+        `but the report back to the session failed (${detail}); re-run /df-update to confirm ` +
+        `the tree is current — applied files are in place` +
+        (result.backupCount > 0 ? `, previous versions are in ${UPDATE_BACKUP_DIR}/.` : "."),
     );
   }
   return true;

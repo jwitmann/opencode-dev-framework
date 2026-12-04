@@ -101,15 +101,7 @@ import {
   computeSpecialistSignature,
 } from "../../core/specialist-signature.js";
 import type { Profile, ResolvedConfig } from "../../core/types.js";
-import {
-  applyTemplateUpdates,
-  checkTemplateUpdates,
-  composeUpdatePrompt,
-  driftMentionLine,
-  loadTemplateDiffs,
-  needsAgentHandoff,
-  runUpdateCommand,
-} from "../../core/update.js";
+import { checkTemplateUpdates, driftMentionLine, runUpdateCommand } from "../../core/update.js";
 import { snapshotEnforceable } from "../../core/weakening.js";
 import {
   type DshExec,
@@ -1160,7 +1152,13 @@ export function apply(ctx: DshContext): () => void {
   setActiveState(state);
   // Runtime snapshot for `df-runtime` (fire-and-forget, never throws):
   // "armed" until a gate evaluation reports otherwise.
-  stampRuntimeStatus(state.directory, "turn-stopping", "armed", DSH_SKILL_ROOTS[0]);
+  stampRuntimeStatus(
+    state.directory,
+    "turn-stopping",
+    "armed",
+    DSH_SKILL_ROOTS[0],
+    state.config.update.exclude,
+  );
 
   // Hidden constitution section (plan 34): the OpenCode-parity seam. The
   // model sees the framework rules as system text; the transcript renders
@@ -1909,7 +1907,11 @@ export function apply(ctx: DshContext): () => void {
       if (!key.startsWith("turn-") && !driftMentioned.has(key)) {
         try {
           const line = driftMentionLine(
-            await checkTemplateUpdates(state.directory, DSH_SKILL_ROOTS[0]),
+            await checkTemplateUpdates(
+              state.directory,
+              DSH_SKILL_ROOTS[0],
+              state.config.update.exclude,
+            ),
           );
           if (line !== null) {
             prepend.push(dshUserMessage(line));
@@ -2041,6 +2043,7 @@ export function apply(ctx: DshContext): () => void {
         "turn-stopping",
         message === null ? "armed" : "idle",
         DSH_SKILL_ROOTS[0],
+        state.config.update.exclude,
       );
       if (message === null) {
         // Pass/standdown consumes the round: drop the reuse key for parity
@@ -2489,13 +2492,15 @@ export function apply(ctx: DshContext): () => void {
     },
   });
 
-  // Template refresh: drift check (read-only), handoff when drift needs
-  // an agent. Mirrors opencode's `/df-update` with a `followup` handoff
-  // instead of `session.prompt`.
+  // Template refresh — server-side `/df-update` through
+  // `ctx.commands.register`. Mirrors opencode's `/df-update` with a
+  // `followup` handoff instead of `session.prompt`. The command applies
+  // drift server-side and hands back the report — the invocation is the
+  // consent.
   ctx.commands.register({
     name: "df-update",
     description:
-      "Check for template drift between the deployed project files and the shipped set; hands the refresh list to the agent when drift needs attention. Read-only; safe to re-run.",
+      "Apply all template drift between the deployed project files and the shipped set now; hands the report to the agent. Backs up overwritten files first; safe to re-run.",
     handler: async (invocation) => {
       try {
         invocation.signal?.throwIfAborted();
@@ -2506,6 +2511,7 @@ export function apply(ctx: DshContext): () => void {
           // The init-time mirror is maintained, not fire-and-forget: a
           // missing or edited-out-of-sync skill copy reads as drift.
           skillMirrorRoot: DSH_SKILL_ROOTS[0],
+          exclude: state.config.update.exclude,
           checkAlive: () => invocation.signal?.throwIfAborted(),
           deliver: async (text) => {
             // Receiver-preserving method call: a bare-function
@@ -2514,9 +2520,9 @@ export function apply(ctx: DshContext): () => void {
             const agent = invocation.agent;
             if (typeof agent.followup !== "function") {
               // Core converts a delivery throw into a precise
-              // refreshed-but-handoff-failed error (update.ts).
+              // applied-but-report-failed error (update.ts).
               throw new Error(
-                "df-update: the host agent has no followup seam; refresh handoff could not be delivered",
+                "df-update: the host agent has no followup seam; update report could not be delivered",
               );
             }
             agent.followup(dshUserMessage(text));
@@ -2527,7 +2533,7 @@ export function apply(ctx: DshContext): () => void {
         }
         return {
           kind: "success",
-          text: "df-update: drift detected; refresh list handed to the session.",
+          text: "df-update: drift applied; report handed to the session.",
         };
       } catch (error) {
         return { kind: "error", text: `df-update failed: ${(error as Error)?.message ?? error}` };
@@ -2764,7 +2770,7 @@ export function apply(ctx: DshContext): () => void {
   registerDshTool(ctx, state, {
     name: "dev_framework_update",
     description:
-      "Check the framework deployment for drift (bundled templates and the host-scanned skill mirror) and return the per-file refresh/add brief with inline diffs. Pass { apply: [...] } with approved deployment paths to copy and re-verify server-side in the same call shape. Use when the setup may be stale; ask exactly ONE approval question from the included diffs, exactly like df-update, and never commit unreviewed.",
+      "Apply all opencode-dev-framework template drift now (the call is the consent — no approval rounds): back up overwritten files to .dev-framework/backup/ (single backup, replaced each run), refresh every drifted bundled template and host-scanned skill mirror copy, respect update.exclude, and report. Use when the setup may be stale; one call does the whole update.",
     parameters: {
       type: "object",
       properties: {
@@ -2772,36 +2778,28 @@ export function apply(ctx: DshContext): () => void {
           type: "string",
           description: "Target project directory (defaults to current project)",
         },
-        apply: {
-          type: "array",
-          items: { type: "string" },
-          description:
-            "Approved deployment-relative paths to refresh from shipment (only drifted files apply; config and unknown paths are skipped, never written)",
-        },
       },
       additionalProperties: false,
     },
     isConcurrencySafe: () => true,
     execute: async (input: unknown) => {
-      const args = input as { directory?: string; apply?: unknown };
+      const args = input as { directory?: string };
       const targetDir = args.directory ?? state.directory;
-      if (Array.isArray(args.apply)) {
-        const { result, recheck } = await applyTemplateUpdates(
-          targetDir,
-          args.apply.map(String),
-          DSH_SKILL_ROOTS[0],
-        );
-        for (const file of result.applied) {
-          state.tracker.add(file, targetDir);
-        }
-        return recheck;
+      const liveState = getActiveState();
+      const live = liveState !== null && liveState.directory === targetDir ? liveState : null;
+      const own = state.directory === targetDir ? state : null;
+      const holder = live ?? own;
+      const cfg = holder?.config ?? loadConfig(targetDir);
+      const { applyAllTemplateUpdates } = await import("../../core/update.js");
+      const { result, report } = await applyAllTemplateUpdates(
+        targetDir,
+        DSH_SKILL_ROOTS[0],
+        cfg.update.exclude,
+      );
+      for (const file of result.applied) {
+        holder?.tracker.add(file, targetDir);
       }
-      const drift = await checkTemplateUpdates(targetDir, DSH_SKILL_ROOTS[0]);
-      if (!needsAgentHandoff(drift)) {
-        return "templates current";
-      }
-      const diffs = await loadTemplateDiffs(targetDir, drift, DSH_SKILL_ROOTS[0]);
-      return composeUpdatePrompt(drift, targetDir, diffs);
+      return report;
     },
   });
 

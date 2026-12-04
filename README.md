@@ -257,7 +257,7 @@ Host mechanics: [`OpenCode`](docs/user/opencode.md#contracts) ·
 | `/df-verify` | Runs the verification suite manually; pass/fail summary in a modal. |
 | `/df-ignore` | Server-side command: marks scratch files so the gate skips them — globs ignored for this session (`-s` stores to `gate.ignore`, `-l` lists, `-r` removes). See the [scratch pitfall](docs/user/troubleshooting.md). |
 | `/df-init` | Server-side command: scaffolds templates, writes the detected config, trial-runs it, hands the brief to the agent. |
-| `/df-update` | Server-side command: diffs installed templates against shipped, refresh/add each with user approval (detection only, never writes). Drift is also mentioned once at session startup. |
+| `/df-update` | Server-side command: backs up overwritten files to `.dev-framework/backup/`, applies all template drift at once (respects `update.exclude`), and reports. Drift is also mentioned once at session startup. |
 | `/df-goal <objective>` | Server-side command: starts a **verified** native goal (requires native `/goal`, a blocking profile, and at least one real check). |
 
 The TUI commands open instantly and never feed the LLM; `/df-init`,

@@ -123,10 +123,10 @@ than displaying a modal:
   brief to the agent. On an already-configured project it reports status instead
   of touching anything. A clean non-interactive `df init` rerun stays silent
   server-side.
-- `/df-update` detects template drift and hands differing or missing files to
-  the agent through `session.prompt`; it never writes the templates itself. It
-  stays silent when everything matches because the server command API has no
-  result channel and a no-op agent turn would be waste. Startup also mentions
+- `/df-update` backs up, applies all template drift, and hands the
+  report to the agent through `session.prompt`; it stays silent when
+  everything matches because the server command API has no result
+  channel and a no-op agent turn would be waste. Startup also mentions
   drift once.
 - `/df-ignore` manages the session or stored ignore hotlist through the server
   command and its corresponding agent tool.

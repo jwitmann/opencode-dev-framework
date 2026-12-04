@@ -15,8 +15,8 @@
  * - ctx.command.transform(...) -> server-side `/df-init` project setup
  *   (deterministic scaffold in code, handoff back via session.prompt;
  *   see src/init.ts)
- * - ctx.command.transform(...) -> server-side `/df-update` template drift
- *   check (detection only, handoff back via session.prompt; see src/update.ts)
+ * - ctx.command.transform(...) -> server-side `/df-update` template update
+ *   (backup, apply all drift, report via session.prompt; see src/core/update.ts)
  *
  * Gate enforcement: no synchronous pre-stop veto. On `experimental.idle`
  * (same execution) we run the gate and if it fails inside budget we admit
@@ -300,7 +300,9 @@ const plugin = Plugin.define({
         if (startupID !== undefined && !hasSeenSessionStart(startupID)) {
           markSessionStartSeen(startupID);
           try {
-            const line = driftMentionLine(await checkTemplateUpdates(state.directory));
+            const line = driftMentionLine(
+              await checkTemplateUpdates(state.directory, undefined, state.config.update.exclude),
+            );
             if (line !== null) {
               event.system.push({ type: "text", text: line });
               await safeLog(state, "debug", "template drift mentioned at session startup");
@@ -422,7 +424,13 @@ const plugin = Plugin.define({
             // Pass/stand-down: completed evaluation, nothing to admit.
             stampIdleHandled(state, sessionID);
             state.continuationLevel = "idle";
-            stampRuntimeStatus(state.directory, idleHookVia, "idle");
+            stampRuntimeStatus(
+              state.directory,
+              idleHookVia,
+              "idle",
+              undefined,
+              state.config.update.exclude,
+            );
             return;
           }
           // Blocked: admit a synthetic continuation (same execution).
@@ -440,7 +448,13 @@ const plugin = Plugin.define({
           await ctx.session.synthetic({ sessionID, text: message });
           stampIdleHandled(state, sessionID);
           state.continuationLevel = "idle";
-          stampRuntimeStatus(state.directory, idleHookVia, "idle");
+          stampRuntimeStatus(
+            state.directory,
+            idleHookVia,
+            "idle",
+            undefined,
+            state.config.update.exclude,
+          );
           await safeLog(
             state,
             "info",
@@ -483,7 +497,13 @@ const plugin = Plugin.define({
     }
     // Record the registration outcome for `/df-runtime` even before the
     // first dispatch: "armed" is a real state, not a missing one.
-    stampRuntimeStatus(state.directory, idleHookVia, "armed");
+    stampRuntimeStatus(
+      state.directory,
+      idleHookVia,
+      "armed",
+      undefined,
+      state.config.update.exclude,
+    );
     await safeLog(
       state,
       "info",
@@ -1064,7 +1084,7 @@ const plugin = Plugin.define({
         editor.add({
           name: "dev_framework_update",
           description:
-            "Check the framework deployment for drift (bundled templates, including the skill set) and return the per-file refresh/add brief with inline diffs. Pass { apply: [...] } with approved deployment paths to copy and re-verify server-side. Use when the setup may be stale; ask exactly ONE approval question from the included diffs, exactly like /df-update, and never commit unreviewed.",
+            "Apply all opencode-dev-framework template drift now (the call is the consent — no approval rounds): back up overwritten files to .dev-framework/backup/ (single backup, replaced each run), refresh every drifted bundled template including the skill set, respect update.exclude, and report. Use when the setup may be stale; one call does the whole update.",
           input: {
             type: "object",
             properties: {
@@ -1072,45 +1092,28 @@ const plugin = Plugin.define({
                 type: "string",
                 description: "Project directory (defaults to current project)",
               },
-              apply: {
-                type: "array",
-                items: { type: "string" },
-                description:
-                  "Approved deployment-relative paths to refresh from shipment (only drifted files apply; config and unknown paths are skipped, never written)",
-              },
             },
             additionalProperties: false,
           },
           async execute(input: unknown) {
-            const {
-              applyTemplateUpdates,
-              checkTemplateUpdates,
-              composeUpdatePrompt,
-              loadTemplateDiffs,
-              needsAgentHandoff,
-            } = await import("../../core/update.js");
-            const args = input as { directory?: string; apply?: unknown };
+            const { applyAllTemplateUpdates } = await import("../../core/update.js");
+            const args = input as { directory?: string };
             const targetDir = args.directory ?? directory;
-            if (Array.isArray(args.apply)) {
-              const { result, recheck } = await applyTemplateUpdates(
-                targetDir,
-                args.apply.map(String),
-              );
-              const liveState = getActiveState();
-              const live = liveState && liveState.directory === targetDir ? liveState : null;
-              const own = state.directory === targetDir ? state : null;
-              const holder = live ?? own;
-              for (const file of result.applied) {
-                holder?.tracker.add(file, targetDir);
-              }
-              return { content: recheck };
+            const liveState = getActiveState();
+            const live = liveState && liveState.directory === targetDir ? liveState : null;
+            const own = state.directory === targetDir ? state : null;
+            const holder = live ?? own;
+            const cfg =
+              holder?.config ?? (await import("../../core/config.js")).loadConfig(targetDir);
+            const { result, report } = await applyAllTemplateUpdates(
+              targetDir,
+              undefined,
+              cfg.update.exclude,
+            );
+            for (const file of result.applied) {
+              holder?.tracker.add(file, targetDir);
             }
-            const drift = await checkTemplateUpdates(targetDir);
-            if (!needsAgentHandoff(drift)) {
-              return { content: "templates current" };
-            }
-            const diffs = await loadTemplateDiffs(targetDir, drift);
-            return { content: composeUpdatePrompt(drift, targetDir, diffs) };
+            return { content: report };
           },
         });
 
@@ -1301,22 +1304,21 @@ const plugin = Plugin.define({
     }
 
     // 3d) Template refresh — server-side `/df-update` through
-    // `ctx.command.transform` (same shape as `/df-init`). Detects drift
-    // between the deployed templates and the shipped set, then hands the
-    // lists back through `session.prompt` with the invocation delivery, so
-    // the agent diffs, presents per file, and applies only what the user
-    // approves. Detection only — the command never writes.
+    // `ctx.command.transform` (same shape as `/df-init`). Backs up,
+    // applies every drifted template, and hands the report back through
+    // `session.prompt` with the invocation delivery. The invocation is
+    // the consent: no per-file approval, the backup is the safety net.
     try {
       trackRegistration(
         await ctx.command.transform((editor) => {
           editor.add({
             name: "df-update",
             description:
-              "Check the project's installed templates against the shipped set and hand the drift to the agent: refresh differing files, add missing ones, each with user approval. Detection only, never writes.",
+              "Apply all drift between the project's installed templates and the shipped set now, then report. Backs up overwritten files first.",
             execute: async (invocation) => {
               if (getActiveState() !== state) {
                 throw new Error(
-                  "Cannot check for updates: the plugin session state changed " +
+                  "Cannot apply updates: the plugin session state changed " +
                     "(teardown or reload raced the command); retry /df-update.",
                 );
               }
@@ -1324,11 +1326,12 @@ const plugin = Plugin.define({
               const delivered = await runUpdateCommand({
                 directory: state.directory,
                 delivery: invocation.delivery,
+                exclude: state.config.update.exclude,
                 checkAlive: () => {
                   if (getActiveState() !== state) {
                     throw new Error(
-                      "Update check was superseded mid-run (teardown or reload raced the command); " +
-                        "retry /df-update — it only reads, never writes.",
+                      "Update was superseded mid-run (teardown or reload raced the command); " +
+                        "retry /df-update.",
                     );
                   }
                 },
@@ -1468,7 +1471,13 @@ const plugin = Plugin.define({
               }
               if (state.continuationLevel === undefined) {
                 state.continuationLevel = "fallback";
-                stampRuntimeStatus(state.directory, idleHookVia, "fallback");
+                stampRuntimeStatus(
+                  state.directory,
+                  idleHookVia,
+                  "fallback",
+                  undefined,
+                  state.config.update.exclude,
+                );
               }
               const message = await actOnVerdict(state, verdict);
               if (message === null) continue;

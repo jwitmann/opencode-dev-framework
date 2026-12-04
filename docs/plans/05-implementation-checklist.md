@@ -1200,3 +1200,22 @@ no plan doc (ad-hoc maintenance, same precedent as Phase 21).
   exit; OpenCode dispatch is agent-led), shell schema change (own RunCommand
   unaffected), `Tool` export (not imported), model.resolve/metadata/Code Mode
   repairs (FYI only).
+
+## Phase 49 — Trigger-is-consent template update (IN PROGRESS 2026-12-04)
+
+User directive: an explicitly triggered upgrade should just upgrade — no
+per-file approval rounds. The invocation is the consent; a single backup is
+the safety net; `update.exclude` keeps self-maintained trees out.
+
+- [x] 49.1 Core: `applyAllTemplateUpdates` (backup → apply → recheck →
+  report), single backup `.dev-framework/backup/`, exclusion filter in the
+  scan; removed approval machinery (`loadTemplateDiffs`, `unifiedFileDiff`,
+  `composeUpdatePrompt`, `needsAgentHandoff`, per-path `applyTemplateUpdates`).
+- [x] 49.2 Config: `update.exclude` (native + `update_exclude` flat key).
+- [x] 49.3 All three adapters (OpenCode/DSH/Pi, not DSH-only): tools apply on
+  invocation with the target dir's config; commands apply + report; startup
+  mentions and runtime snapshots respect exclusion.
+- [x] 49.4 Tests: apply-all/backup/exclusion/config coverage; suite green.
+- [x] 49.5 Docs: apply-all wording + `update.exclude` reference (user docs, README).
+- [x] 49.6 Peer-review battery (pattern/correctness/style/evidence) and final
+  commit. Local commits only; no push or release without the user.

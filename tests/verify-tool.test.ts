@@ -174,7 +174,7 @@ describe("Phase 26.1: dev_framework_verify tool (server-side gate, reshaped ship
     expect(existsSync(markerPath())).toBe(false);
   });
 
-  it("reports drift via dev_framework_update on a stale deployment", async () => {
+  it("applies missing templates via dev_framework_update on a stale deployment", async () => {
     writeConfig("profile: standard\n");
     const { ctx, addedTools } = createMockCtx();
     const mod = plugin as unknown as { setup: (c: unknown) => Promise<unknown> };
@@ -182,8 +182,9 @@ describe("Phase 26.1: dev_framework_verify tool (server-side gate, reshaped ship
     const tool = addedTools.get("dev_framework_update");
     expect(tool).toBeDefined();
     const result = await tool?.execute({ directory });
-    // Fresh temp dir: every template missing, so the brief lists adds.
-    expect(result?.content).toContain("Run /df-init");
+    // Fresh temp dir: every template missing, so the call installs them.
+    expect(result?.content).toContain("Applied");
+    expect(result?.content).toContain("templates current");
   });
 
   it("returns the runtime snapshot text via dev_framework_runtime", async () => {

@@ -42,18 +42,21 @@ non-interactive runs. It uses the same scaffold, detection, and trial-run, with
 `--overwrite-existing` / `--skip-existing` for conflicts. Adapter-specific
 scaffolding is documented in the relevant adapter manual.
 
-`df-update` detects installed-template drift: refresh differing files and add
-missing ones, each with user approval. Detection never writes; user config is
-not part of the template set and cannot be touched by the update. On a tree with
-nothing installed, run `df-init` instead. Startup mentions available drift once;
-current and empty trees stay silent.
+`df-update` applies installed-template drift in one call: the invocation
+is the consent, so there is no per-file approval. Overwritten files are
+backed up first to `.dev-framework/backup/` (a single backup, replaced on
+each run — history would be clutter for an explicitly triggered
+operation). Deployment-relative globs in `update.exclude` are left alone
+entirely — never reported as drift, never written — for trees you
+maintain yourself. User config is not part of the template set and cannot
+be touched by the update. On a tree with nothing installed, run `df-init`
+instead. Startup mentions available drift once; current and empty trees
+stay silent.
 
 The `dev_framework_init` agent tool accepts `wizard: true` to append the setup
-brief when scaffolding changed anything. `dev_framework_update` returns the
-drift brief with inline per-file diffs for agent-led review, and accepts an
-`apply` list of approved deployment paths to copy and re-verify server-side
-in the same call shape — one approval question from the included diffs, never
-an unreviewed write. For the complete package-upgrade and runtime
+brief when scaffolding changed anything. `dev_framework_update` is the same
+operation as `df-update` as a tool result: back up, apply everything the
+config allows, and report. For the complete package-upgrade and runtime
 restart sequence, see [Upgrade, disable, and remove](lifecycle.md).
 
 ## Ignore scratch files
@@ -112,7 +115,7 @@ The agent-facing `dev_framework_*` tools expose the operations needed mid-turn:
 - `dev_framework_set_profile` — immediate profile changes.
 - `dev_framework_verify` — report-only final-tree verification.
 - `dev_framework_init` and `dev_framework_update` — project scaffolding and
-  template-drift handoff.
+  template-drift apply (tool results carry the report directly, no handoff).
 - `dev_framework_ignore` — session or stored gate-ignore management.
 
 These are agent tools, not TUI or host commands. Child sessions cannot invoke

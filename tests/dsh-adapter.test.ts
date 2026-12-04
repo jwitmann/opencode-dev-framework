@@ -2705,7 +2705,7 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     }
   });
 
-  it("agent update tool returns the drift brief on a stale tree", async () => {
+  it("agent update tool installs missing templates in one call", async () => {
     writeConfig(directory, "profile: standard\n");
     const { ctx, captured } = stubContext();
     apply(ctx);
@@ -2714,11 +2714,16 @@ describe("DSH adapter (plan 25 slice 4)", () => {
         execute: (args: unknown, exec: unknown) => Promise<string>;
       };
     const updated = (await find("dev_framework_update")?.execute({}, {})) as string;
-    // Fresh temp dir: every template missing, so the brief redirects.
-    expect(updated).toContain("Run /df-init");
+    // Fresh temp dir: every template missing, so the call installs them.
+    expect(updated).toContain("Applied");
+    expect(updated).toContain("templates current");
+    const { listTemplateFiles } = await import("../src/core/installer");
+    for (const name of await listTemplateFiles()) {
+      expect(existsSync(join(directory, name))).toBe(true);
+    }
   });
 
-  it("agent update tool applies approved paths in one call and tracks them", async () => {
+  it("agent update tool applies all drift with one backup", async () => {
     writeConfig(directory, "profile: standard\n");
     const { installTemplates, listTemplateFiles, mirrorSkillsToDsh } = await import(
       "../src/core/installer"
@@ -2734,18 +2739,37 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     const all = await listTemplateFiles();
     const first = all[0] as string;
     writeFileSync(join(directory, first), "customized", "utf8");
-    const brief = (await find("dev_framework_update")?.execute({}, {})) as string;
-    expect(brief).toContain("Ask exactly ONE approval question");
-    expect(brief).toContain(first);
-    const applied = (await find("dev_framework_update")?.execute({ apply: [first] }, {})) as string;
+    const applied = (await find("dev_framework_update")?.execute({}, {})) as string;
+    expect(applied).toContain("Applied 1 file");
+    expect(applied).toContain(".dev-framework/backup/");
     expect(applied).toContain("templates current");
     expect(readFileSync(join(directory, first), "utf8")).not.toBe("customized");
-    // Refuses config structurally, even when named explicitly.
-    const refused = (await find("dev_framework_update")?.execute(
-      { apply: [".dev-framework.yml"] },
-      {},
-    )) as string;
-    expect(refused).toContain("skipped");
+    expect(readFileSync(join(directory, ".dev-framework/backup", first), "utf8")).toBe(
+      "customized",
+    );
+    // A second call finds nothing to do and keeps the single backup.
+    const again = (await find("dev_framework_update")?.execute({}, {})) as string;
+    expect(again).toContain("Applied 0 file(s)");
+    expect(again).toContain("templates current");
+  });
+
+  it("agent update tool honors update.exclude from config", async () => {
+    writeConfig(directory, "profile: standard\nupdate:\n  exclude:\n    - .opencode/agents/**\n");
+    const { installTemplates, listTemplateFiles } = await import("../src/core/installer");
+    await installTemplates(directory, { overwriteExisting: true });
+    const { ctx, captured } = stubContext();
+    apply(ctx);
+    const find = (name: string) =>
+      captured.tools.find((t) => t.name === name) as unknown as {
+        execute: (args: unknown, exec: unknown) => Promise<string>;
+      };
+    const all = await listTemplateFiles();
+    const agentFile = all.find((name) => name.startsWith(".opencode/agents/"));
+    expect(agentFile).toBeDefined();
+    writeFileSync(join(directory, agentFile as string), "customized", "utf8");
+    const updated = (await find("dev_framework_update")?.execute({}, {})) as string;
+    expect(updated).toContain("update.exclude");
+    expect(readFileSync(join(directory, agentFile as string), "utf8")).toBe("customized");
   });
 
   it("registers df-help with the command list", async () => {
@@ -2760,7 +2784,7 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     expect(out.text).toContain("/df-update");
   });
 
-  it("df-update hands the refresh list via followup when drift is detected", async () => {
+  it("df-update applies drift and hands the report via followup", async () => {
     const { ctx, captured } = stubContext();
     apply(ctx);
     const init = captured.registered.find((r) => r.name === "df-init");
@@ -2791,7 +2815,7 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     };
     expect(decision.kind).toBe("success");
     expect(followupImpl).toHaveBeenCalledTimes(1);
-    expect(decision.text).toMatch(/drift|refresh/i);
+    expect(decision.text).toMatch(/applied|report/i);
   });
 });
 

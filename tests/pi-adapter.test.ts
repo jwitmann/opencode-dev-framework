@@ -2578,7 +2578,7 @@ describe("pi adapter slice 5: tools and human commands", () => {
     expect(logged.join("\n")).toContain("already configured");
   });
 
-  it("hands the update brief off on drift and stays silent when current", async () => {
+  it("hands the update report off on drift and stays silent when current", async () => {
     const dir = isolatedDir("profile: standard\n");
     const harness = await mountSlice5(dir, "s-1");
     await harness.command("df-init");
@@ -2593,7 +2593,7 @@ describe("pi adapter slice 5: tools and human commands", () => {
     expect(String(harness.sent[1]?.message.content ?? "")).toContain("code-reviewer.md");
   });
 
-  it("returns init and update briefs as tool results without a session handoff", async () => {
+  it("returns init and update reports as tool results without a session handoff", async () => {
     const dir = isolatedDir("profile: standard\n");
     const harness = await mountSlice5(dir, "s-1");
     const before = harness.sent.length;

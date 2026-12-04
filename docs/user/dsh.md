@@ -163,13 +163,11 @@ following covers DSH registration, host services, and rendering only.
   reports PASS/FAIL (side-effect-free: never retries or blocks stopping).
 - **`df-profile <off|advisory|standard|strict>`**: switches profile;
   invalid names are rejected.
-- **`df-init` / `df-update`**: deterministic scaffold/drift-check in
-  code, judgment half handed to the agent via `followup`. DSH-native:
+- **`df-init` / `df-update`**: deterministic scaffold/apply in
+  code, the update report handed to the agent via `followup`. DSH-native:
   the scaffold also mirrors the shipped skills into `.dsh/skills/`,
-  the host's scanned project root, and the brief tells the agent to
-  load `project-config` with the `skill` tool and ask user-only
-  questions (at most 3) with `ask_user_question`. Safe to re-run;
-  mirrors never clobber user edits unasked and never read as drift.
+  the host's scanned project root. Safe to re-run; overwritten files
+  land in `.dev-framework/backup/` first.
 - **`df-status`**: live gate status (profile, config, level) plus host
   seam availability (tools/goals/approval/subagents/presets/sessionQuery)
   and who runs the formatter — a degraded mount reads as degraded,

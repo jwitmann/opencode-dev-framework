@@ -96,6 +96,17 @@ export interface OnEditConfig {
   lint: boolean;
 }
 
+/**
+ * Template-update policy. `exclude` holds deployment-relative globs
+ * (matched with picomatch, `dot: true`) for shipped files the update
+ * leaves alone — neither reported as drift nor written. Convenient for
+ * trees you maintain yourself: e.g. `.opencode/skills/my-skill/**`.
+ * Empty (default) updates everything.
+ */
+export interface UpdateConfig {
+  exclude: string[];
+}
+
 export interface RulesConfig {
   /** Default is `replace` for the bundled constitution. */
   mode: "replace" | "append";
@@ -114,6 +125,7 @@ export interface Config {
   protect_mode?: ProtectMode;
   protect_off?: boolean;
   gate?: Partial<GateConfig>;
+  update?: Partial<UpdateConfig>;
   on_edit?: Partial<OnEditConfig>;
   exclude?: string[];
   rules?: string[] | RulesConfig;
@@ -142,6 +154,7 @@ export interface ResolvedConfig {
   protect_mode: ProtectMode;
   protect_off: boolean;
   gate: GateConfig;
+  update: UpdateConfig;
   on_edit: OnEditConfig;
   exclude: string[];
   rules?: RulesConfig;

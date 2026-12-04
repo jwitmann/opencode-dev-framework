@@ -406,6 +406,36 @@ describe("resolveConfig", () => {
     );
     expect(() => loadConfig(dir)).toThrowError(/Invalid configuration in .*gate\.ignore/s);
   });
+
+  it("defaults update.exclude to empty", () => {
+    expect(resolveConfig({ profile: "standard" }).update).toEqual({ exclude: [] });
+  });
+
+  it("reads update.exclude from native config", () => {
+    write(
+      ".dev-framework.yml",
+      ["profile: standard", "update:", "  exclude:", "    - .opencode/skills/my-skill/**", ""].join(
+        "\n",
+      ),
+    );
+    expect(loadConfig(dir).update.exclude).toEqual([".opencode/skills/my-skill/**"]);
+  });
+
+  it("maps update_exclude from flat config", () => {
+    write(
+      ".dev-framework.yml",
+      ["profile: standard", "update_exclude: .opencode/skills/my-skill/**", ""].join("\n"),
+    );
+    expect(loadConfig(dir).update.exclude).toEqual([".opencode/skills/my-skill/**"]);
+  });
+
+  it("rejects a non-list update.exclude", () => {
+    write(
+      ".opencode-dev-framework.yml",
+      ["profile: strict", "update:", "  exclude: not-a-list", ""].join("\n"),
+    );
+    expect(() => loadConfig(dir)).toThrowError(/Invalid configuration in .*update\.exclude/s);
+  });
 });
 
 describe("gate acceptance checks", () => {

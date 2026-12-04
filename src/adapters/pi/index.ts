@@ -107,12 +107,9 @@ import {
 } from "../../core/specialist-signature.js";
 import type { Profile, ResolvedConfig } from "../../core/types.js";
 import {
-  applyTemplateUpdates,
+  applyAllTemplateUpdates,
   checkTemplateUpdates,
-  composeUpdatePrompt,
   driftMentionLine,
-  loadTemplateDiffs,
-  needsAgentHandoff,
   runUpdateCommand,
 } from "../../core/update.js";
 import { snapshotEnforceable } from "../../core/weakening.js";
@@ -1098,7 +1095,7 @@ export default function (pi: PiApi): void {
     // in-flight snapshot. Unknown identity keeps the current behavior —
     // only definitive identification suppresses.
     if (hook !== null && !(await resolvePiChild(ctx))) {
-      stampRuntimeStatus(directory, "settlement", "armed");
+      stampRuntimeStatus(directory, "settlement", "armed", undefined, hook.config.update.exclude);
     }
     // Registration is event-driven, not load-time: the API listing
     // throws while extensions load, so the first session (or turn) that
@@ -1198,7 +1195,9 @@ export default function (pi: PiApi): void {
         try {
           // No skill-mirror root: Pi defines no `.dsh/skills`-style
           // mirror yet, so the drift line covers templates only.
-          const detected = driftMentionLine(await checkTemplateUpdates(current.directory));
+          const detected = driftMentionLine(
+            await checkTemplateUpdates(current.directory, undefined, current.config.update.exclude),
+          );
           if (!isCurrentGeneration(expectedConfig)) {
             return undefined;
           }
@@ -1739,7 +1738,13 @@ export default function (pi: PiApi): void {
           // Delay the reset until after the logging await so an aborted
           // evaluation cannot consume reuse evidence it never delivered.
           scope.lastDispatchedSignature = null;
-          stampRuntimeStatus(current.directory, "settlement", "armed");
+          stampRuntimeStatus(
+            current.directory,
+            "settlement",
+            "armed",
+            undefined,
+            current.config.update.exclude,
+          );
           return undefined;
         }
         phase = "verdict-handled";
@@ -1756,7 +1761,13 @@ export default function (pi: PiApi): void {
           phase = "degraded";
           scope.settlementDispatched = false;
           scope.lastDispatchedSignature = null;
-          stampRuntimeStatus(current.directory, "settlement", "armed");
+          stampRuntimeStatus(
+            current.directory,
+            "settlement",
+            "armed",
+            undefined,
+            current.config.update.exclude,
+          );
           return undefined;
         }
         // Blocked: run the read-only specialists first (each may take up
@@ -1850,7 +1861,13 @@ export default function (pi: PiApi): void {
         }
         phase = "continued";
         scope.settlementDispatched = true;
-        stampRuntimeStatus(current.directory, "settlement", "idle");
+        stampRuntimeStatus(
+          current.directory,
+          "settlement",
+          "idle",
+          undefined,
+          current.config.update.exclude,
+        );
         return {
           entries: [
             ...event.entries.filter((entry) => entry.customType !== PI_COMPLETION_GATE_TYPE),
@@ -1979,7 +1996,7 @@ export default function (pi: PiApi): void {
    * the host cannot queue, so core converts it into the precise
    * scaffolded-but-no-handoff error.
    */
-  function deliverHandoff(kind: "odf-init-brief" | "odf-update-brief", text: string): void {
+  function deliverHandoff(kind: "odf-init-brief" | "odf-update-report", text: string): void {
     pi.sendMessage({ customType: kind, content: text, display: true }, { deliverAs: "nextTurn" });
   }
 
@@ -2759,7 +2776,7 @@ export default function (pi: PiApi): void {
   // -- df-update ------------------------------------------------------------
   pi.registerCommand("df-update", {
     description:
-      "Check for template drift between the deployed project files and the shipped set; hands the refresh list to the agent when drift needs attention. Read-only; safe to re-run.",
+      "Apply all template drift between the deployed project files and the shipped set now; hands the report to the agent. Backs up overwritten files first; safe to re-run.",
     handler: async (_args, ctx) => {
       try {
         ctx.signal?.throwIfAborted();
@@ -2770,15 +2787,16 @@ export default function (pi: PiApi): void {
         const delivered = await runUpdateCommand({
           directory: ctx.cwd,
           delivery: undefined,
+          exclude: current?.config.update.exclude ?? loadConfig(ctx.cwd).update.exclude,
           checkAlive: () => ctx.signal?.throwIfAborted(),
           deliver: async (text) => {
-            deliverHandoff("odf-update-brief", text);
+            deliverHandoff("odf-update-report", text);
           },
         });
         if (!delivered) {
           await showText(ctx, "df-update: templates current, nothing to do.");
         } else {
-          await showText(ctx, "df-update: drift detected; refresh list handed to the session.");
+          await showText(ctx, "df-update: drift applied; report handed to the session.");
         }
       } catch (error) {
         await showText(ctx, `df-update failed: ${(error as Error)?.message ?? error}`, "error");
@@ -3002,9 +3020,9 @@ export default function (pi: PiApi): void {
 
   registerPiTool({
     name: "dev_framework_update",
-    label: "Check template drift",
+    label: "Apply template updates",
     description:
-      "Check the framework deployment for drift and return the per-file refresh/add brief with inline diffs. Pass { apply: [...] } with approved deployment paths to copy and re-verify server-side. Mirrors the /df-update command without a session handoff: the brief comes back as this tool result.",
+      "Apply all opencode-dev-framework template drift now (the call is the consent — no approval rounds): back up overwritten files to .dev-framework/backup/ (single backup, replaced each run), refresh every drifted template, respect update.exclude, and report. Use when the setup may be stale; one call does the whole update.",
     parameters: {
       type: "object",
       properties: {
@@ -3012,33 +3030,30 @@ export default function (pi: PiApi): void {
           type: "string",
           description: "Project directory (defaults to current project)",
         },
-        apply: {
-          type: "array",
-          items: { type: "string" },
-          description:
-            "Approved deployment-relative paths to refresh from shipment (only drifted files apply; config and unknown paths are skipped, never written)",
-        },
       },
       additionalProperties: false,
     },
-    executionMode: "parallel",
+    executionMode: "sequential",
     execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
-      const args = params as { directory?: string; apply?: unknown };
+      const args = params as { directory?: string };
       const targetDir = resolveTargetDir(ctx, args.directory);
-      if (Array.isArray(args.apply)) {
-        const { result, recheck } = await applyTemplateUpdates(targetDir, args.apply.map(String));
-        const current = stateFor(ctx);
-        for (const file of result.applied) {
-          current?.tracker.add(file, targetDir);
-        }
-        return textResult(recheck);
+      let { hook: holder, config } = resolveHolder(ctx, targetDir);
+      if (holder !== null) {
+        await reloadNow(holder);
+        config = holder.config;
+      } else {
+        clearConfigCache();
+        config = loadConfig(targetDir);
       }
-      const drift = await checkTemplateUpdates(targetDir);
-      if (!needsAgentHandoff(drift)) {
-        return textResult("templates current");
+      const { result, report } = await applyAllTemplateUpdates(
+        targetDir,
+        undefined,
+        config.update.exclude,
+      );
+      for (const file of result.applied) {
+        holder?.tracker.add(file, targetDir);
       }
-      const diffs = await loadTemplateDiffs(targetDir, drift);
-      return textResult(composeUpdatePrompt(drift, targetDir, diffs));
+      return textResult(report);
     },
   });
 

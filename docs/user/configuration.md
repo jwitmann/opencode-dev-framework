@@ -68,6 +68,15 @@ gate:
   #     command: "./scripts/check-migrations.sh"
   #     timeout: 120
 
+# Optional: template-update policy. Globs match deployment-relative paths;
+# listed files are left alone entirely — never reported as drift, never
+# written. Convenient for trees you maintain yourself. Empty (default)
+# updates everything. Flat-key equivalent:
+# update_exclude: ".opencode/skills/my-skill/**".
+# update:
+#   exclude:
+#     - .opencode/skills/my-skill/**
+
 # Optional: pre-flight task list. When set, edit tools are denied
 # (standard/strict) until the agent writes its findings to
 # .dev-framework/preflight.md. As a backstop, the completion gate also

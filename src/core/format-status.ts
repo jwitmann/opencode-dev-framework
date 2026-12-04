@@ -168,7 +168,7 @@ export function renderHelp(options?: { includeGoal?: boolean }): string {
   }
   lines.push("/df-init      Set up this project (scaffold, detected config, trial-run, brief)");
   lines.push(
-    "/df-update    Check installed templates against shipped (refresh/add, approved per file)",
+    "/df-update    Apply installed-template drift now (invocation is the consent; single backup)",
   );
   lines.push("/df-help      Show this message");
   lines.push("/df-runtime   Show plugin version and live hook/gate runtime state");
