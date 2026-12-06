@@ -2274,6 +2274,19 @@ generation — the early return touches nothing, and the load-failure path
 returns a no-op closure. Three fail-sensitive pins (dispose pins plus a
 mid-gate generation-replacement pin) fail without the change.
 
+## Upstream: session forms API — future UX option (2026-12-06)
+
+Core `3dad49dbca` (shipped in v2.4.5): server plugins gain
+`ctx.session.form.{list,create,get,reply,cancel}` — host-rendered
+structured forms a plugin can create and read replies from. Purely
+additive; zero breakage risk, no adoption required.
+
+Future UX option only: the `df init` wizard's user-only questions and
+the `/df-profile` picker currently run as prose turns; forms could make
+those native UI instead. No action now — tracked here so it survives.
+Pinned dep stays `@opencode/plugin ^2.4.4`; 2.4.5 flows in on a fresh
+install with no changes on our side.
+
 ## References
 
 - OpenCode plugin docs: <https://opencode.ai/docs/plugins>
