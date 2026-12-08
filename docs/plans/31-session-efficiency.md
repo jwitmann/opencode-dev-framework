@@ -307,7 +307,9 @@ calls bypass it; agent-behavior territory per diagnosis item 1). Live post-B
 evidence is one evaluation (this session): deferred, zero commands. Verdict:
 the residual does not justify C's cost (proof-cache redesign plus the still
 missing eligibility design). Retain B and the existing full-fingerprint cache;
-revisit C only if review-rewrite-after-PASS patterns grow.
+revisit C only if review-rewrite-after-PASS patterns grow. Confirmed by the
+2026-12-08 post-B round (§10): residual commands-while-invalid are
+overwhelmingly post-edit or pre-B code; C still declined.
 
 Content identity still would not prove hermetic result equivalence. Dependencies,
 environment, out-of-tree state, time, and flakiness remain explicit limits; none may
@@ -382,6 +384,44 @@ Measure separately:
 4. cache hits/misses with provenance, if C is ever proposed for implementation;
 5. review rewrites per task, distinguishing required fresh artifacts from rewrites
    caused by avoidable block loops.
+
+Measurement 2026-12-08 (post-B round). Sample: 6 comparable OpenCode
+top-level sessions (ODF project, Dec 1–5 starts, plus one animeRSS parent)
+and 2 DSH top-level sessions (operator-memory, vcc-port), via the same
+`plan31_survey.py` + `plan31_c_scan.py` method (`/tmp/opencode/plan31_postb.py`);
+one-turn probes and reviewer children excluded as before. `gate-counters`
+lines for Dec 2–8: 1099 evaluations (Dec 1 rotated out of the 5 MB log —
+evidence limit). Pass: 185 stored (325 commands, legitimate first passes),
+16 hits (0 commands — the cache replays). Blocked gate (red trees):
+735 evaluations / ~748 commands, legitimate spend including one 728-eval
+single-check loop Dec 2. Blocked review: 121 deferred evaluations at
+0 commands (B firing where current code runs), against 36 full
+evaluations + 6 standdowns spending ~179 commands while review was invalid.
+The residual is dominated by one animeRSS session (27 stale+command evals)
+running A-without-B code — 0/27 deferred with the A prefill present, while
+B fires elsewhere — i.e. a stale `opencode serve` backend, the exact case
+in `docs/user/opencode.md` ("Rebuilt but behavior unchanged"). Its 12
+review rewrites all followed source edits (c-scan: 0 unchanged-source),
+so none of its command runs were C-savable. Non-dbbc residual is ~8–9
+evaluations. Unchanged-source review rewrites sample-wide: 60 (loose upper
+bound on C triggers; realized savings strictly smaller — each needs a
+cached PASS plus an evaluation before the next edit). Direct-call churn is
+unchanged in intensity: verify/edit 0.22–0.70 (baseline 0.2–0.5),
+full-check/edit identical in the heaviest session (0.10 vs baseline 0.11),
+and 340+ direct verify reruns on unchanged source — out of any cache's
+reach by construction. Shell `grep -n`/`sed -n` persists concentrated in
+one debugging-heavy session (498 vs 265 dedicated calls; reversed
+13 vs 414 in another): mixed picture, wording effect not demonstrated.
+Verdict: C still declined — the residual commands-while-invalid are
+overwhelmingly post-edit (legitimate) or pre-B code, and the trigger bound
+(~60/week) does not justify a proof-cache redesign plus the still-missing
+eligibility design. Retain B and the existing full-fingerprint cache.
+Methodology notes for future rounds: OC sessions inherit whatever code
+the background server loaded at its start (stale-backend caveat above);
+hook and event net both call `evaluateCompletion`, so correlate counters
+to verdicts per evaluation instead of summing naively; one 39-eval
+deferred series (`work.ts`, session `idle-defer-1`) could not be attributed
+to a known session and is kept in aggregates only.
 
 Transcript counts alone cannot establish identical-tree redundancy. A future
 implementation of B or C should emit structured, content-free counters so command
