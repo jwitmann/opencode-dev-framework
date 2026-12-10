@@ -38,6 +38,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && npm run build:tui",
     "build:tui": "tsc -p tsconfig.tui.json --declaration --emitDeclarationOnly --noEmit false --outDir dist",
+    "bench": "node bench/run.mjs",
     "pretypecheck": "npm run build",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.tui.json",
     "typecheck:tui": "tsc --noEmit -p tsconfig.tui.json",

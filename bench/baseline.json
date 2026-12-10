@@ -1,0 +1,239 @@
+{
+  "version": 1,
+  "scenarios": {
+    "S1": {
+      "fixture": {
+        "layer": "policy",
+        "profile": "standard",
+        "commands": {
+          "typecheck": "true",
+          "test": "true"
+        },
+        "requireReview": false,
+        "maxBlocks": 10,
+        "trackerFiles": [
+          "src/a.ts"
+        ],
+        "gitMode": "reports-dirt",
+        "memo": false,
+        "mutations": "none"
+      },
+      "verdicts": [
+        "pass"
+      ],
+      "observed": {
+        "evals": 1,
+        "spawns": 2
+      },
+      "threshold": {
+        "evals": 2,
+        "spawns": 3
+      },
+      "wallMsMedian": 4.4
+    },
+    "S2": {
+      "fixture": {
+        "layer": "policy",
+        "profile": "standard",
+        "commands": {
+          "typecheck": "false",
+          "test": "true"
+        },
+        "requireReview": false,
+        "maxBlocks": 10,
+        "trackerFiles": [
+          "src/a.ts"
+        ],
+        "gitMode": "reports-dirt",
+        "memo": false,
+        "mutations": "none"
+      },
+      "verdicts": [
+        "blocked"
+      ],
+      "observed": {
+        "evals": 1,
+        "spawns": 2
+      },
+      "threshold": {
+        "evals": 2,
+        "spawns": 3
+      },
+      "wallMsMedian": 3.8
+    },
+    "S3": {
+      "fixture": {
+        "layer": "policy",
+        "profile": "standard",
+        "commands": {
+          "typecheck": "false→true→false",
+          "test": "true"
+        },
+        "requireReview": false,
+        "maxBlocks": 10,
+        "trackerFiles": [
+          "src/a.ts"
+        ],
+        "gitMode": "reports-dirt",
+        "memo": false,
+        "mutations": "results-map flip per phase, same stores"
+      },
+      "verdicts": [
+        "blocked",
+        "blocked",
+        "pass",
+        "blocked"
+      ],
+      "observed": {
+        "evals": 4,
+        "spawns": 8
+      },
+      "threshold": {
+        "evals": 5,
+        "spawns": 9
+      },
+      "wallMsMedian": 3.6
+    },
+    "S4": {
+      "fixture": {
+        "layer": "policy",
+        "profile": "standard",
+        "commands": {
+          "typecheck": "false",
+          "test": "true"
+        },
+        "requireReview": false,
+        "maxBlocks": 10,
+        "trackerFiles": [
+          "src/a.ts"
+        ],
+        "gitMode": "reports-dirt",
+        "memo": false,
+        "mutations": "none — six identical evals"
+      },
+      "verdicts": [
+        "blocked",
+        "blocked",
+        "standdown",
+        "standdown",
+        "standdown",
+        "standdown"
+      ],
+      "observed": {
+        "evals": 6,
+        "spawns": 8
+      },
+      "threshold": {
+        "evals": 7,
+        "spawns": 9
+      },
+      "wallMsMedian": 5.9
+    },
+    "S5": {
+      "fixture": {
+        "layer": "inspection",
+        "profile": "standard",
+        "commands": {
+          "typecheck": "false→true",
+          "test": "true"
+        },
+        "requireReview": false,
+        "maxBlocks": 10,
+        "trackerFiles": [
+          "src/a.ts"
+        ],
+        "gitMode": "reports-dirt",
+        "memo": true,
+        "mutations": "results-map flip after eval 2"
+      },
+      "verdicts": [
+        "fail",
+        "fail",
+        "fail",
+        "pass",
+        "pass"
+      ],
+      "observed": {
+        "evals": 5,
+        "spawns": 6
+      },
+      "threshold": {
+        "evals": 6,
+        "spawns": 7
+      },
+      "wallMsMedian": 6.1
+    },
+    "S6": {
+      "fixture": {
+        "layer": "policy",
+        "profile": "standard",
+        "commands": {
+          "typecheck": "false",
+          "test": "true"
+        },
+        "requireReview": false,
+        "maxBlocks": 10,
+        "trackerFiles": [
+          "scratch/notes.md"
+        ],
+        "gitMode": "silent",
+        "memo": false,
+        "mutations": "none — four identical evals"
+      },
+      "verdicts": [
+        "blocked",
+        "blocked",
+        "standdown",
+        "standdown"
+      ],
+      "observed": {
+        "evals": 4,
+        "spawns": 6
+      },
+      "threshold": {
+        "evals": 5,
+        "spawns": 7
+      },
+      "wallMsMedian": 4.8
+    },
+    "S7": {
+      "fixture": {
+        "layer": "policy",
+        "profile": "standard",
+        "commands": {
+          "typecheck": "false",
+          "test": "true"
+        },
+        "requireReview": false,
+        "maxBlocks": 10,
+        "trackerFiles": [
+          "src/a.ts",
+          "+src/b.ts",
+          "scratch/notes.md"
+        ],
+        "gitMode": "reports-dirt then silent",
+        "memo": false,
+        "mutations": "tracker.add per part, file rewrite in part 2"
+      },
+      "verdicts": [
+        "blocked",
+        "blocked",
+        "standdown",
+        "blocked",
+        "blocked",
+        "blocked",
+        "standdown",
+        "standdown"
+      ],
+      "observed": {
+        "evals": 8,
+        "spawns": 16
+      },
+      "threshold": {
+        "evals": 9,
+        "spawns": 17
+      },
+      "wallMsMedian": 7.8
+    }
+  }
+}
