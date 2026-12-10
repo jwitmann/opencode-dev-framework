@@ -499,7 +499,14 @@ a verdict. Documented in "Scoped mutation check (pre-tag)" in
 `docs/dev/releasing.md`. Not a replacement for the human entailment rule
 at review time.
 
-## Phase 2 (parked)
+## Phase 2 (unblocked 2026-12-10 — no longer waits on semguard)
+
+User decision: the semguard #8 parking condition is dropped, not
+resolved — Semgrep as the reference producer needs nothing from
+upstream, so there is nothing to wait for. Semguard stays a
+watch-item only. Remaining work: the SARIF span bridge (detail-suffix
+convention + boundary translator) and the worked recipe; design to be
+detailed tomorrow.
 
 semguard composition: rules as gate commands (config recipe, zero code),
 native JSON-span consumption. Gated on their #8 resolution; #3 is
