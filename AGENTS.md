@@ -128,6 +128,10 @@ OpenCode loads the plugin via Bun at runtime, but all development and CI on this
 ### Don't
 
 - Don't rewrite `opencode.json` automatically from the plugin.
+- Don't ship domain rules or impose opinions about the user's code. The
+  plugin enforces the project's declared duties and holds opinions only
+  about loop integrity: a feature that needs judgment about what user
+  code should look like does not belong here.
 - Don't claim the completion gate can hard-block OpenCode from finishing.
   The gate continues the turn via `synthetic` at the idle boundary (same
   execution), bounded by `gate.max_blocks` (plugin-owned, no core 3-cap) —
