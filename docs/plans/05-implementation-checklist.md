@@ -1240,3 +1240,8 @@ repeated identical command suites. Plan: `docs/plans/35-gate-efficiency.md`.
   advisory/manual always run live; `replayed: true` counter marker.
 - [x] 50.4 Peer-review battery (pattern/correctness/style/evidence), findings
   applied, full gate green, final commit. Local commits only.
+- [x] 50.5 Tracker-only standdown follow-up: pre-fix the check key missed on
+  git-silent trees and the empty-tree skip false-passed while clearing the
+  memory; the check now reunites the snapshot's `files` with the rediscovery
+  (no second persisted list — pattern-guardian simplification). 3 new tests,
+  second battery, full gate green, committed locally.
