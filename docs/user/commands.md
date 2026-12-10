@@ -28,6 +28,15 @@ Those details, along with registration and host-only setup behavior, live in the
 The corresponding `dev_framework_verify` agent tool is the explicit final-tree
 check used by agents and verified goals.
 
+`df baseline` manages the accepted-failures baseline for legacy-red
+adoption (see [Accepted failures](enforcement.md#accepted-failures-failure-baseline)).
+Bare `df baseline` prints the recorded (check × file) pairs; only
+`df baseline --write` writes them — re-record after fixing entries to
+narrow the acceptance — and `df baseline --prune` removes entries that no
+longer fail. v1 accepts `lint` pairs only; any other check name fails
+closed at config load. The file (`.dev-framework/baseline.json`) is
+reviewed like code, including the `reason` on each entry.
+
 ## Project setup and drift
 
 `df-init` performs per-project setup: scaffold the bundled agents, skills, and

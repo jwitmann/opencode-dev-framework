@@ -85,6 +85,35 @@ Rules that keep the acceptance honest:
   continuous proof replaces one-time acceptance. `advisory`/`off` never
   consult the baseline at all.
 
+## Blocked-output findings
+
+Every non-pass completion summary ends with a `Findings (N blocking):`
+trailer: one row per blocking reason, capped at ten rows with an overflow
+line, plus a `Rerun:` line for the single-failure case. It rides every
+surface that reports the verdict — idle blocks, `/df-verify`, TUI toasts,
+and stand-down summaries — so the extraction reads the same everywhere.
+
+Row tags name the blocking layer:
+
+- `- [gate] <step> <outcome>` — a failed gate step (`failed (exit N)`,
+  `timed out`, `no result`). Per-file lint steps render as `lint:<file>`,
+  so the blame is file-scoped without opening the log.
+- `- [review] artifact <state>` — the unmet review duty, plus uncovered
+  files when the artifact exists but misses changes.
+- `- [preflight] <task> not recorded` — one row per open pre-flight task.
+- `- [weakened] <description>` — one row per mid-session contract
+  weakening.
+
+When the reasons exceed the row budget, the block shows the first rows
+and a `- +M more (see full text above)` line — the full text is always
+above the trailer, so nothing is hidden, only compacted. A trailing
+`Rerun: <command>` names the exact command to re-run when the gate alone
+is the reason, exactly one step failed, and that step ran a concrete
+command; multi-failure and review/preflight/weakened blocks carry no
+rerun line (re-running one thing would be a guess). The budget is tunable
+via `gate.findings_budget` (default 10); see the
+[configuration reference](configuration.md).
+
 ## Secrets
 
 Guardrails block secret *writes* — `.env`, key files, and your own globs via
