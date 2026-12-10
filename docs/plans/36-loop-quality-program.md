@@ -62,10 +62,128 @@ and does not ship.
 writes the file directly (with confirmation) or prints it; per-check
 scoping syntax in config; interaction with profiles (advisory + baseline?).
 
-**Verification sketch.** Fail-before: red tree with baselined signature
-→ pass-with-note, zero blocks, counters marked; same tree + one new
-failing check → block; fix a baselined failure → prune notice. Full gate
-green; review battery (product code).
+**Resolved design (sign-off-ready, 2026-12-10).** Decisions below;
+judgment calls were marked `[SIGN-OFF]`; all three are now decided (see below).
+
+*Granularity: (signature, files) pairs.* The no-progress machinery
+already compares exactly this pair (`src/core/harness.ts`: `signature`
+plus sorted `files`). A baseline entry accepts one pair:
+`{ signature, files, acceptedAt, by, reason }`. Match rule: the idle's
+failure pair must EQUAL a baseline entry's pair (same check names, same
+file set). Consequence, stated plainly: "new" is detected at
+check × file granularity — a new failing *file* or *check* blocks; a
+new error inside an already-failing file+check does not. The
+pass-with-note names the accepted pair every run
+(`gate:lint` on `src/a.ts`, exit 1 — accepted 2026-12-10 by X: reason),
+so the acceptance is always visible, never mute.
+
+*File location `[DECIDED 2026-12-10: (a)]`.* Two viable options. (a)
+`.dev-framework/baseline.json`: co-locates all framework state in one
+dir, next to the review artifact, no new root dotfile — the committed
+subset is carved out by a dir-local `.dev-framework/.gitignore`
+(`*` + `!baseline.json`), scaffolded by `df init`. (b) Repo-root
+`.dev-framework.baseline.json`: sibling of the committed
+`.dev-framework.yml`, committable with zero ignore surgery — at the
+price of one more root dotfile. Recommended and `[DECIDED 2026-12-10]`: (a); the dir-local ignore
+defaults everything new to ignored with committed files as explicit
+exceptions (safer than root, where new local files default to visible
+noise), and as a side effect it silences `review.md` /
+`runtime-status.json` untracked noise in team repos — no separate
+ignore-hygiene item needed. Either way the file is committed and
+reviewed like code. Config points at it:
+`gate: { baseline: { file, checks: ["lint"] } }`; absent section
+= feature off (inert by default, per the ground rule).
+
+*Consent: print first, write only on flag.* `df baseline` runs the gate
+checks and prints the proposed entries as JSON. It writes the file only
+with explicit `--write` (merge current failing pairs in, never remove —
+Psalm's `--set-baseline` semantics). Prune path: when a baselined pair
+stops failing, the gate reports loudly every run ("entry X no longer
+fails — run `df baseline --prune`") and never edits the file itself;
+`--prune` removes stale entries and never adds (Psalm's
+`--update-baseline`, PHPStan's `--fix`). This matches the industry
+pattern: PHPStan and Psalm never mutate the baseline on a normal run,
+surface staleness loudly (`was not matched`, `UnusedBaselineEntry` —
+both on by default), and require an explicit command to change the file.
+One principled deviation: they *fail the build* on stale entries, we
+only notify by default — blocking an agent loop because the repo got
+healthier would burn fix-cycles on good news. The strict variant is
+available as an opt-in, not a second default:
+`gate.baseline.stale: "notify" | "fail"` (default `"notify"`). In
+`"fail"` mode a stale entry blocks with a message naming
+`df baseline --prune`; the agent may run it (mechanical, pre-authorized
+by the team's own committed config — that opt-in IS the consent), and
+the command logs what it removed. Two guardrails: `"fail"` never
+overrides the profile contract — under `advisory` it downgrades to a
+notice (advisory never blocks); and the default stays `"notify"`, so
+standalone behavior is unchanged (ground rule). Auto-prune is likewise
+available as an opt-in: `gate.baseline.prune: "manual" | "auto"`
+(default `"manual"`). In `"auto"` mode a fully-stale entry (all its
+checks green in the current run) is removed by the gate with a log line
+naming it — never added to, same removal-only bound as Psalm
+`--update-baseline` / PHPStan `--fix`. It fails closed under flakiness:
+a flaky green that wrongly prunes an entry converts the next red run
+into a block (pair no longer baselined) plus one re-baseline, never a
+silent acceptance — the worst case is churn, not a waved-through
+failure. Partial staleness (entry `gate:lint,test`, current run
+`gate:lint`) is not pruned: the entry no longer matches, the current
+pair is unbaselined, so the run blocks on its merits with an info notice
+suggesting `df baseline --write` to narrow the entry. Like `"fail"`,
+`"auto"` acts only where the baseline is consulted (standard/strict);
+under advisory/off it observes and reports only. This deviates from the
+sketch's "auto-prune with a log line" — silent edits to a committed
+acceptance file violate the consent posture, so silent-by-default
+auto-prune is cut `[DECIDED 2026-12-10]`; the pre-authorized opt-ins
+above (`stale: "fail"`, `prune: "auto"`) are the only automatic paths.
+
+*Check scoping `[DECIDED 2026-12-10]`.* The machinery is check-agnostic, but v1
+honors only `lint`: if `checks` lists anything else, the gate errors
+loudly (fail-closed, never silent ignore) — `test`/`typecheck`
+baselining needs the separate approval the philosophy check already
+demands. Precedent converges here from three sides. (1) No mainstream
+runner offers blanket "accept failing tests": the test world
+grandfathers per-test, in code (`pytest.mark.xfail`, `skip`,
+`@ts-expect-error`) — and its strict variants (`xfail_strict`,
+`@ts-expect-error` erroring on unused suppression) make staleness fail,
+the same norm our `stale: "fail"` option follows. (2) Cross-kind policy
+does scope by kind: SonarQube's default "Clean as You Code" gate demands
+0 new bugs/vulnerabilities while grandfathering legacy, with
+maintainability (code smells) as the lenient axis — our
+`test`/`typecheck` ≈ their bugs (behavioral, zero tolerance), our `lint`
+≈ their smells (grandfatherable). (3) Single-kind baseliners (PHPStan,
+Psalm, RuboCop-todo) accept everything their tool reports — but their
+tool reports only one kind (≈ lint), so the question can't arise for
+them; our gate runs heterogeneous commands, which puts the scoping
+question in Sonar territory. Granularity note: Sonar grandfathers
+new-vs-old code (line-level); we grandfather new-vs-old failure pairs
+(check × file) — coarser than Sonar, finer than blanket — because
+line-level findings would need per-tool output parsing, the treadmill
+Feature B defers. No `lint` special-casing in product code beyond the
+entry validation: the check names come from the user's own `commands:`
+map, so the plugin holds no opinion about what a check means.
+
+*Profiles.* Baseline is consulted only on the block path
+(standard/strict). Advisory/off never consult it — nothing blocks there,
+so there is nothing to accept. Documented, no warning (absence of a
+block is not a finding).
+
+*State semantics.* A baselined pass clears stuck snapshots + block
+counts like a real pass (the failure is accepted, not stuck — it must
+not feed no-progress standdown), but does NOT populate the pass cache:
+the tree is still red, so every idle re-runs the gate live. Cost,
+stated: a baselined repo pays full gate spawns each idle in exchange
+for continuous verification that nothing *new* failed. Counters carry
+`baselined: true` (analyze-log follows up with a `baselined` total).
+
+*Toil accepted.* Renaming a failing file changes the pair → block →
+re-run `df baseline --write`. Correct (reveal) at the price of one
+command; the block message says exactly this.
+
+**Verification sketch.** Fail-before: red tree with baselined pair →
+pass-with-note, zero blocks, counters marked; same tree + one new
+failing file → block; fix a baselined failure → prune notice, no
+silent edit. Bench S8 (baselined red tree → pass-with-note, 2 spawns).
+Full gate green; review battery (product code).
 
 ## Feature B — Structured, agent-actionable findings
 

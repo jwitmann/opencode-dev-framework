@@ -89,7 +89,7 @@ async function freshDir(files) {
 
 // One shared stub run, tracker, and stores per scenario; the run's result
 // map is mutable so phases (red/green/red) share one spawn log.
-function policyHarness({ gitStdout, results, config, trackerFiles }) {
+function policyHarness({ gitStdout, results, config, trackerFiles, log = silentLog }) {
   const stub = stubRun((cmd) => {
     if (cmd[0] === "git") return { stdout: gitStdout, stderr: "", exitCode: 0 };
     if (cmd[0] === "false") return { exitCode: results.get("false") ?? 1 };
@@ -105,7 +105,7 @@ function policyHarness({ gitStdout, results, config, trackerFiles }) {
     tracker,
     blockCounts: createBlockStore(undefined),
     stuckSnapshots: createStuckSnapshotStore(undefined),
-    log: silentLog,
+    log,
   };
   return { calls: stub.calls, deps, results };
 }
@@ -297,6 +297,104 @@ const scenarios = {
         return { verdicts, evals: 8, spawns };
       },
     ),
+
+  // Witness: `passes with a naming note on a baselined pair, running live`
+  // (plan 38). Lint-red tree with a matching baseline entry.
+  S8: () =>
+    withDir({ "src/a.ts": "export const a = 1;\n" }, async (dir) => {
+      const entries = [];
+      const h = policyHarness({
+        gitStdout: " M src/a.ts\n",
+        results: new Map(),
+        config: resolveConfig({
+          profile: "standard",
+          commands: { test: "true", lint: "false" },
+          gate: {
+            run_typecheck: false,
+            require_review: false,
+            max_blocks: 10,
+            lint_changed: true,
+            baseline: { file: ".dev-framework/baseline.json", checks: ["lint"] },
+          },
+        }),
+        trackerFiles: ["src/a.ts"],
+        log: async (_level, message, extra) => {
+          entries.push({ message, extra });
+        },
+      });
+      h.deps.directory = dir;
+      await mkdir(join(dir, ".dev-framework"), { recursive: true });
+      await writeFile(
+        join(dir, ".dev-framework/baseline.json"),
+        JSON.stringify({
+          version: 1,
+          entries: [
+            {
+              signature: "gate:lint:src/a.ts",
+              files: ["src/a.ts"],
+              acceptedAt: "2026-12-10",
+              by: "bench",
+              reason: "S8 fixture",
+            },
+          ],
+        }),
+      );
+      const verdict = await evaluateCompletion(h.deps);
+      const marked = entries.filter(
+        (e) => e.message === "gate-counters" && e.extra?.baselined === true,
+      );
+      if (marked.length !== 1)
+        throw new Error(`S8: expected 1 baselined counter, got ${marked.length}`);
+      if (!verdict.note?.includes("0 new failures")) {
+        throw new Error("S8: acceptance note missing");
+      }
+      return { verdicts: [verdict.decision], evals: 1, spawns: gateRuns(h.calls) };
+    }),
+
+  // Witness: `blocks with a prune notice on a stale entry in notify mode`
+  // (plan 38). Lint-red tree, stale `gate:test` entry (test runs green),
+  // current pair unbaselined — defaults notify/manual, no pruning.
+  S9: () =>
+    withDir({ "src/a.ts": "export const a = 1;\n" }, async (dir) => {
+      const h = policyHarness({
+        gitStdout: " M src/a.ts\n",
+        results: new Map(),
+        config: resolveConfig({
+          profile: "standard",
+          commands: { test: "true", lint: "false" },
+          gate: {
+            run_typecheck: false,
+            require_review: false,
+            max_blocks: 10,
+            lint_changed: true,
+            baseline: { file: ".dev-framework/baseline.json", checks: ["lint"] },
+          },
+        }),
+        trackerFiles: ["src/a.ts"],
+      });
+      h.deps.directory = dir;
+      await mkdir(join(dir, ".dev-framework"), { recursive: true });
+      await writeFile(
+        join(dir, ".dev-framework/baseline.json"),
+        JSON.stringify({
+          version: 1,
+          entries: [
+            {
+              signature: "gate:test",
+              files: ["src/a.ts"],
+              acceptedAt: "2026-12-10",
+              by: "bench",
+              reason: "S9 stale fixture",
+            },
+          ],
+        }),
+      );
+      const verdict = await evaluateCompletion(h.deps);
+      if (!verdict.summary?.includes("no longer fails")) {
+        throw new Error("S9: stale notice missing from block summary");
+      }
+      return { verdicts: [verdict.decision], evals: 1, spawns: gateRuns(h.calls) };
+    }),
 };
 
 // Static fixture descriptors, recorded verbatim into baseline.json so a
@@ -379,8 +477,38 @@ const FIXTURES = {
     memo: false,
     mutations: "tracker.add per part, file rewrite in part 2",
   },
+  S8: {
+    layer: "policy",
+    profile: "standard",
+    commands: { test: "true", lint: "false" },
+    requireReview: false,
+    maxBlocks: 10,
+    lintChanged: true,
+    baseline: { file: ".dev-framework/baseline.json", checks: ["lint"] },
+    stale: "notify",
+    prune: "manual",
+    trackerFiles: ["src/a.ts"],
+    gitMode: "reports-dirt",
+    memo: false,
+    mutations: "none — one baselined eval",
+  },
+  S9: {
+    layer: "policy",
+    profile: "standard",
+    commands: { test: "true", lint: "false" },
+    requireReview: false,
+    maxBlocks: 10,
+    lintChanged: true,
+    baseline: { file: ".dev-framework/baseline.json", checks: ["lint"] },
+    stale: "notify",
+    prune: "manual",
+    trackerFiles: ["src/a.ts"],
+    gitMode: "reports-dirt",
+    memo: false,
+    mutations: "none — stale gate:test entry, unbaselined lint pair",
+  },
 };
-const EXPECTED_ORDER = ["S1", "S2", "S3", "S4", "S5", "S6", "S7"];
+const EXPECTED_ORDER = ["S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9"];
 
 // ---------------------------------------------------------------------------
 // Runner: rebase (record) or compare (enforce).

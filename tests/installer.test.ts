@@ -1,20 +1,24 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { clearConfigCache, loadConfig } from "../src/core/config";
 import type { CommandResult, RunCommand, RunCommandOptions } from "../src/core/host";
 import {
   buildWizardBrief,
+  ensureBaselineGitignore,
   formatTrialRun,
   formatWizardBrief,
   installTemplates,
   listMakefileTargets,
   listTemplateFiles,
   mirrorSkillsToDsh,
+  printBaseline,
+  pruneBaseline,
   statusTemplates,
   storeGateIgnores,
   trialRunDetectedCommands,
+  writeBaseline,
   writeDetectedConfig,
 } from "../src/core/installer";
 
@@ -494,5 +498,137 @@ describe("storeGateIgnores shape edge cases", () => {
     await writeFile(path, "profile: standard\ngate:\n  skip_unchanged: true\n", "utf8");
     await storeGateIgnores(path, ["my dir/**"]);
     expect(await readFile(path, "utf8")).toContain("my dir/**");
+  });
+});
+
+describe("df baseline (plan 38)", () => {
+  const CONFIG = [
+    "profile: standard",
+    "commands:",
+    '  test: "true"',
+    '  lint: "false"',
+    "gate:",
+    "  run_typecheck: false",
+    "  require_review: false",
+    "  lint_changed: true",
+    "  baseline:",
+    "    file: .dev-framework/baseline.json",
+    "    checks: [lint]",
+    "",
+  ].join("\n");
+
+  function stubRun(opts: { gitStdout?: string; gitExit?: number; revParseExit?: number } = {}) {
+    const run: RunCommand = async (command) => {
+      if (command[0] === "git" && command.includes("rev-parse")) {
+        return { stdout: "true\n", stderr: "", exitCode: opts.revParseExit ?? 0, timedOut: false };
+      }
+      if (command[0] === "git") {
+        return {
+          stdout: opts.gitStdout ?? "",
+          stderr: "",
+          exitCode: opts.gitExit ?? 0,
+          timedOut: false,
+        };
+      }
+      if (command[0] === "false") return { stdout: "", stderr: "", exitCode: 1, timedOut: false };
+      return { stdout: "", stderr: "", exitCode: 0, timedOut: false };
+    };
+    return run;
+  }
+
+  async function setupTree(gitStdout: string) {
+    await writeFile(join(dir, ".dev-framework.yml"), CONFIG, "utf8");
+    await mkdir(dirname(join(dir, "src/a.ts")), { recursive: true });
+    await writeFile(join(dir, "src/a.ts"), "export const x = 1;\n", "utf8");
+    clearConfigCache();
+    return stubRun({ gitStdout });
+  }
+
+  it("prints proposed entries for a red tree", async () => {
+    const run = await setupTree(" M src/a.ts\n");
+    const printed = await printBaseline(dir, run);
+    const proposed = JSON.parse(printed);
+    expect(proposed.version).toBe(1);
+    expect(proposed.entries).toHaveLength(1);
+    expect(proposed.entries[0].signature).toBe("gate:lint:src/a.ts");
+    expect(proposed.entries[0].files).toEqual(["src/a.ts"]);
+    expect(proposed.entries[0].reason).toContain("TODO");
+  });
+
+  it("prints tree-clean when git reports no changes", async () => {
+    const run = await setupTree("");
+    await expect(printBaseline(dir, run)).resolves.toContain("Tree clean");
+  });
+
+  it("refuses instead of calling a clean tree on git failure", async () => {
+    await writeFile(join(dir, ".dev-framework.yml"), CONFIG, "utf8");
+    clearConfigCache();
+    const run = stubRun({ gitStdout: "", gitExit: 128, revParseExit: 128 });
+    await expect(printBaseline(dir, run)).rejects.toThrowError(/Not a git repo or git failed/);
+  });
+
+  it("refuses without a baseline section", async () => {
+    await writeFile(join(dir, ".dev-framework.yml"), "profile: standard\n", "utf8");
+    clearConfigCache();
+    await expect(printBaseline(dir, stubRun())).rejects.toThrowError(/No gate.baseline in config/);
+  });
+
+  it("writes, merges without clobbering, and ensures the gitignore", async () => {
+    const run = await setupTree(" M src/a.ts\n");
+    const first = await writeBaseline(dir, run);
+    expect(first.added).toBe(1);
+    expect(first.kept).toBe(0);
+    const stored = JSON.parse(await readFile(join(dir, ".dev-framework/baseline.json"), "utf8"));
+    expect(stored.entries).toHaveLength(1);
+    expect(await readFile(join(dir, ".dev-framework/.gitignore"), "utf8")).toBe(
+      "*\n!baseline.json\n",
+    );
+    // Second write keeps the curated reason instead of the TODO placeholder.
+    const second = await writeBaseline(dir, run);
+    expect(second).toEqual({ path: join(dir, ".dev-framework/baseline.json"), added: 0, kept: 1 });
+    expect(JSON.parse(await readFile(join(dir, ".dev-framework/baseline.json"), "utf8"))).toEqual(
+      stored,
+    );
+  });
+
+  it("refuses to merge into a corrupt file", async () => {
+    const run = await setupTree(" M src/a.ts\n");
+    await mkdir(join(dir, ".dev-framework"), { recursive: true });
+    await writeFile(join(dir, ".dev-framework/baseline.json"), "{ not json", "utf8");
+    await expect(writeBaseline(dir, run)).rejects.toThrowError(/corrupt/);
+  });
+
+  it("prunes stale entries and never adds", async () => {
+    const run = await setupTree(" M src/a.ts\n");
+    await writeBaseline(dir, run);
+    // Fix the failure: lint now passes, so the entry is stale.
+    const greenRun: RunCommand = async (command, options) => {
+      if (command[0] === "false") return { stdout: "", stderr: "", exitCode: 0, timedOut: false };
+      return run(command, options);
+    };
+    const pruned = await pruneBaseline(dir, greenRun);
+    expect(pruned.removed).toBe(1);
+    expect(pruned.remaining).toBe(0);
+    expect(JSON.parse(await readFile(join(dir, ".dev-framework/baseline.json"), "utf8"))).toEqual({
+      version: 1,
+      entries: [],
+    });
+  });
+
+  it("prune reports nothing to do when clean", async () => {
+    const run = await setupTree("");
+    const pruned = await pruneBaseline(dir, run);
+    expect(pruned.remaining).toBe(0);
+  });
+
+  it("ensureBaselineGitignore creates once and never overwrites", async () => {
+    expect(await ensureBaselineGitignore(dir)).toBe("created");
+    expect(await readFile(join(dir, ".dev-framework/.gitignore"), "utf8")).toBe(
+      "*\n!baseline.json\n",
+    );
+    expect(await ensureBaselineGitignore(dir)).toBe("kept");
+    await writeFile(join(dir, ".dev-framework/.gitignore"), "custom\n", "utf8");
+    expect(await ensureBaselineGitignore(dir)).toBe("kept");
+    expect(await readFile(join(dir, ".dev-framework/.gitignore"), "utf8")).toBe("custom\n");
   });
 });

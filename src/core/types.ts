@@ -56,6 +56,21 @@ export interface AcceptanceCheck {
   timeout?: number;
 }
 
+/**
+ * Failure baseline (plan 38): accepted (check × file) failure pairs.
+ * Optional throughout; `resolveConfig` fills `stale`/`prune` defaults.
+ * Unrelated to `deps.baseline: EnforceableSnapshot` (plan 31 contract
+ * weakening) — same word, different concept.
+ */
+export interface BaselineConfig {
+  /** Project-relative path of the committed baseline file. */
+  file: string;
+  /** Check identities eligible for acceptance (v1: `lint` only). */
+  checks: string[];
+  stale?: "notify" | "fail";
+  prune?: "manual" | "auto";
+}
+
 export interface GateConfig {
   run_typecheck: boolean;
   run_tests: boolean;
@@ -89,6 +104,8 @@ export interface GateConfig {
    * this list and die with the session.
    */
   ignore: string[];
+  /** Failure baseline (plan 38); absent = feature off (inert by default). */
+  baseline?: BaselineConfig;
 }
 
 export interface OnEditConfig {

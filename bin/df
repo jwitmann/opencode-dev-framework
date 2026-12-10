@@ -6,16 +6,22 @@ import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  BaselineCommandError,
   buildWizardBrief,
   DSH_SKILL_ROOTS,
+  ensureBaselineGitignore,
+  formatBriefSkipped,
   formatTrialRun,
   formatWizardBrief,
   installTemplates,
   mirrorSkillsToDsh,
+  printBaseline,
+  pruneBaseline,
   resolveTargetDir,
   setProfileInFile,
   statusTemplates,
   trialRunDetectedCommands,
+  writeBaseline,
   writeDetectedConfig,
 } from "../dist/core/installer.js";
 import { detectProject } from "../dist/core/detect.js";
@@ -36,6 +42,9 @@ Usage:
   df init [dir]        Scaffold templates into a project (default: cwd)
   df profile <name> [dir]  Set profile to off, advisory, standard, or strict
   df status [dir]      Show which template files are missing/present/different
+  df baseline [dir]    Print proposed failure-baseline entries as JSON
+  df baseline --write [dir]  Merge proposed entries into the baseline file
+  df baseline --prune [dir]  Remove stale entries from the baseline file
   df install-dsh --profile <name>  Wire the adapter into a DSH profile
                        (managed patch block; npm-first, --dist for local)
   df version           Print the plugin version
@@ -162,6 +171,43 @@ async function main() {
     return;
   }
 
+  if (command === "baseline") {
+    const write = flags.has("--write");
+    const prune = flags.has("--prune");
+    if (write && prune) {
+      console.error("Cannot use both --write and --prune");
+      process.exitCode = 1;
+      return;
+    }
+    const baselineDir = resolveTargetDir(positional[0]);
+    try {
+      if (write) {
+        const written = await writeBaseline(baselineDir, runCommand);
+        console.log(`Wrote ${written.path}: ${written.added} new, ${written.kept} kept`);
+      } else if (prune) {
+        const result = await pruneBaseline(baselineDir, runCommand);
+        for (const signature of result.pruned) {
+          console.log(`Pruned stale entry: ${signature}`);
+        }
+        console.log(
+          result.removed === 0
+            ? "Nothing to prune"
+            : `Pruned ${result.removed}, ${result.remaining} remaining`,
+        );
+      } else {
+        console.log(await printBaseline(baselineDir, runCommand));
+      }
+    } catch (error) {
+      if (error instanceof BaselineCommandError) {
+        console.error(error.message);
+        process.exitCode = 1;
+        return;
+      }
+      throw error;
+    }
+    return;
+  }
+
   if (command !== "init" && command !== "status") {
     console.error(`Unknown command: ${command}`);
     printHelp();
@@ -209,6 +255,10 @@ async function main() {
     console.log(line);
   }
   console.log(`\nConfig: ${configResult.action}`);
+  const baselineGitignore = await ensureBaselineGitignore(targetDir);
+  if (baselineGitignore === "created") {
+    console.log("Created .dev-framework/.gitignore (baseline allowlist)");
+  }
   if (flags.has("--dsh")) {
     const mirror = await mirrorSkillsToDsh(targetDir, DSH_SKILL_ROOTS[0], {
       overwriteExisting: flags.has("--overwrite-existing"),

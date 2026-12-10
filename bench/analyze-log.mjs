@@ -39,9 +39,17 @@ for (const line of lines) {
   parsed += 1;
   const extra = entry.extra ?? {};
   const id = String(extra.sessionID ?? "unknown");
-  const session = sessions.get(id) ?? { pass: 0, blocked: 0, standdown: 0, notice: 0, commands: 0 };
+  const session = sessions.get(id) ?? {
+    pass: 0,
+    blocked: 0,
+    standdown: 0,
+    notice: 0,
+    commands: 0,
+    baselined: 0,
+  };
   const outcome = String(extra.outcome ?? "unknown");
   if (outcome in session) session[outcome] += 1;
+  if (extra.baselined === true) session.baselined += 1;
   session.commands += Number(extra.commandsExecuted ?? 0);
   sessions.set(id, session);
 }
@@ -59,6 +67,7 @@ const report = {
     standdown: total((s) => s.standdown),
     notice: total((s) => s.notice),
     commands: total((s) => s.commands),
+    baselined: total((s) => s.baselined),
   },
   blocksPerSession: {
     p50: blockedCounts.length === 0 ? 0 : blockedCounts[Math.floor(blockedCounts.length / 2)],

@@ -98,6 +98,14 @@ const configSchema = z.object({
       max_blocks: z.number().int().positive().optional(),
       ignore: z.array(z.string()).optional(),
       acceptance: acceptanceListSchema,
+      baseline: z
+        .object({
+          file: z.string().min(1),
+          checks: z.array(z.string()).min(1),
+          stale: z.enum(["notify", "fail"]).optional(),
+          prune: z.enum(["manual", "auto"]).optional(),
+        })
+        .optional(),
     })
     .optional(),
   preflight: z.union([z.array(z.string()), z.string()]).optional(),
@@ -381,7 +389,7 @@ function profileDefaults(profile: Profile): ProfileDefaults {
 export function resolveConfig(raw: Config, configPath?: string): ResolvedConfig {
   const profile: Profile = raw.profile ?? (configPath ? "standard" : "off");
   const defaults = profileDefaults(profile);
-  return {
+  const resolved: ResolvedConfig = {
     profile,
     configPath,
     commands: raw.commands ?? {},
@@ -400,6 +408,14 @@ export function resolveConfig(raw: Config, configPath?: string): ResolvedConfig 
       max_blocks: raw.gate?.max_blocks ?? 3,
       ignore: raw.gate?.ignore ?? [],
       acceptance: raw.gate?.acceptance ?? [],
+      baseline:
+        raw.gate?.baseline === undefined
+          ? undefined
+          : {
+              ...raw.gate.baseline,
+              stale: raw.gate.baseline.stale ?? "notify",
+              prune: raw.gate.baseline.prune ?? "manual",
+            },
     },
     on_edit: {
       format: raw.on_edit?.format ?? defaults.on_edit_format,
@@ -414,6 +430,18 @@ export function resolveConfig(raw: Config, configPath?: string): ResolvedConfig 
     precommit: raw.precommit ?? "off",
     preflight: raw.preflight ?? [],
   };
+  assertBaselineChecks(resolved);
+  return resolved;
+}
+
+function assertBaselineChecks(config: ResolvedConfig): void {
+  const checks = config.gate.baseline?.checks;
+  if (checks?.some((check) => check !== "lint")) {
+    throw new Error(
+      'gate.baseline.checks: only "lint" is supported in v1 ' +
+        "(test/typecheck baselining needs separate approval — plan 36).",
+    );
+  }
 }
 
 /**

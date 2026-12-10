@@ -1,4 +1,4 @@
-# Gate overhead benchmarks (plan 37)
+# Gate overhead benchmarks (plans 37–38)
 
 Pinned synthetic scenarios that fail CI when the gate gets more
 expensive: verdict sequences must match exactly, evaluation and
@@ -16,6 +16,8 @@ command-spawn counts must stay under threshold, wall time alerts
 | S5 | The failure memo replays without spawning, then a live re-run recovers from the flake (inspection layer — the only place the replay budget is observable). |
 | S6 | Tracker-only (git-silent) trees stay silent after standdown instead of false-passing. |
 | S7 | New files and same-tree edits both invalidate memory/memo into live re-evaluation. |
+| S8 | A baselined red tree passes with a naming note in one live eval (test + lint). |
+| S9 | A stale entry on a still-red tree blocks with a prune notice (notify mode). |
 
 Witness mapping (if a sequence disagrees with its test, the test wins):
 
@@ -24,6 +26,8 @@ Witness mapping (if a sequence disagrees with its test, the test wins):
 - S5 → `forces a full re-run after two replays, recovering from flakes`
 - S6 → `stays silent on an identical tracker-only tree after standdown`
 - S7 → `re-evaluates after an edit`, `re-evaluates after the ignored file changes`
+- S8 → `passes with a naming note on a baselined pair, running live`
+- S9 → `blocks with a prune notice on a stale entry in notify mode`
 
 All in `tests/harness.test.ts`.
 
@@ -47,7 +51,8 @@ node bench/analyze-log.mjs /path/to/plugin.log
 ```
 
 JSON document to stdout (sessions, per-session blocks, block
-distribution, outliers, totals) for trending and diffing; human summary
+distribution, outliers, totals including a `baselined` count of
+acceptance-note passes) for trending and diffing; human summary
 to stderr. Run after each release and monthly; compare against CI
 scenario numbers. A production shape with no matching scenario is a
 gap — add the scenario. Logs never enter CI or the repo.

@@ -438,6 +438,63 @@ describe("resolveConfig", () => {
   });
 });
 
+describe("gate.baseline (plan 38)", () => {
+  it("stays undefined when unconfigured (inert by default)", () => {
+    expect(resolveConfig({ profile: "standard" }).gate.baseline).toBeUndefined();
+  });
+
+  it("passes a lint-only baseline through", () => {
+    const config = resolveConfig({
+      profile: "standard",
+      gate: { baseline: { file: ".dev-framework/baseline.json", checks: ["lint"] } },
+    });
+    expect(config.gate.baseline).toEqual({
+      file: ".dev-framework/baseline.json",
+      checks: ["lint"],
+      stale: "notify",
+      prune: "manual",
+    });
+  });
+
+  it("rejects non-lint checks fail-closed", () => {
+    expect(() =>
+      resolveConfig({
+        profile: "standard",
+        gate: { baseline: { file: ".dev-framework/baseline.json", checks: ["test"] } },
+      }),
+    ).toThrowError(/only "lint" is supported in v1/);
+  });
+
+  it("ignores flat gate_baseline_* keys (nested-only)", () => {
+    write(
+      ".dev-framework.yml",
+      ["profile: standard", "gate_baseline_file: .dev-framework/baseline.json", ""].join("\n"),
+    );
+    expect(loadConfig(dir).gate.baseline).toBeUndefined();
+  });
+
+  it("reads a nested baseline section from YAML", () => {
+    write(
+      ".dev-framework.yml",
+      [
+        "profile: standard",
+        "gate:",
+        "  baseline:",
+        "    file: .dev-framework/baseline.json",
+        "    checks: [lint]",
+        '    stale: "fail"',
+        "",
+      ].join("\n"),
+    );
+    expect(loadConfig(dir).gate.baseline).toEqual({
+      file: ".dev-framework/baseline.json",
+      checks: ["lint"],
+      stale: "fail",
+      prune: "manual",
+    });
+  });
+});
+
 describe("gate acceptance checks", () => {
   it("defaults to an empty list", () => {
     expect(resolveConfig({ profile: "standard" }).gate.acceptance).toEqual([]);

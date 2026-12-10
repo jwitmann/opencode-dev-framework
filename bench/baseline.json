@@ -29,7 +29,7 @@
         "evals": 2,
         "spawns": 3
       },
-      "wallMsMedian": 4.4
+      "wallMsMedian": 4.2
     },
     "S2": {
       "fixture": {
@@ -59,7 +59,7 @@
         "evals": 2,
         "spawns": 3
       },
-      "wallMsMedian": 3.8
+      "wallMsMedian": 3.9
     },
     "S3": {
       "fixture": {
@@ -92,7 +92,7 @@
         "evals": 5,
         "spawns": 9
       },
-      "wallMsMedian": 3.6
+      "wallMsMedian": 4
     },
     "S4": {
       "fixture": {
@@ -127,7 +127,7 @@
         "evals": 7,
         "spawns": 9
       },
-      "wallMsMedian": 5.9
+      "wallMsMedian": 7.3
     },
     "S5": {
       "fixture": {
@@ -161,7 +161,7 @@
         "evals": 6,
         "spawns": 7
       },
-      "wallMsMedian": 6.1
+      "wallMsMedian": 6.6
     },
     "S6": {
       "fixture": {
@@ -194,7 +194,7 @@
         "evals": 5,
         "spawns": 7
       },
-      "wallMsMedian": 4.8
+      "wallMsMedian": 4.5
     },
     "S7": {
       "fixture": {
@@ -233,7 +233,85 @@
         "evals": 9,
         "spawns": 17
       },
-      "wallMsMedian": 7.8
+      "wallMsMedian": 7.9
+    },
+    "S8": {
+      "fixture": {
+        "layer": "policy",
+        "profile": "standard",
+        "commands": {
+          "test": "true",
+          "lint": "false"
+        },
+        "requireReview": false,
+        "maxBlocks": 10,
+        "lintChanged": true,
+        "baseline": {
+          "file": ".dev-framework/baseline.json",
+          "checks": [
+            "lint"
+          ]
+        },
+        "stale": "notify",
+        "prune": "manual",
+        "trackerFiles": [
+          "src/a.ts"
+        ],
+        "gitMode": "reports-dirt",
+        "memo": false,
+        "mutations": "none — one baselined eval"
+      },
+      "verdicts": [
+        "pass"
+      ],
+      "observed": {
+        "evals": 1,
+        "spawns": 2
+      },
+      "threshold": {
+        "evals": 2,
+        "spawns": 3
+      },
+      "wallMsMedian": 4.7
+    },
+    "S9": {
+      "fixture": {
+        "layer": "policy",
+        "profile": "standard",
+        "commands": {
+          "test": "true",
+          "lint": "false"
+        },
+        "requireReview": false,
+        "maxBlocks": 10,
+        "lintChanged": true,
+        "baseline": {
+          "file": ".dev-framework/baseline.json",
+          "checks": [
+            "lint"
+          ]
+        },
+        "stale": "notify",
+        "prune": "manual",
+        "trackerFiles": [
+          "src/a.ts"
+        ],
+        "gitMode": "reports-dirt",
+        "memo": false,
+        "mutations": "none — stale gate:test entry, unbaselined lint pair"
+      },
+      "verdicts": [
+        "blocked"
+      ],
+      "observed": {
+        "evals": 1,
+        "spawns": 2
+      },
+      "threshold": {
+        "evals": 2,
+        "spawns": 3
+      },
+      "wallMsMedian": 4.4
     }
   }
 }

@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -59,20 +59,29 @@ interface RunCall {
  * single test to park one `stat`/`readFile` while a mutation lands.
  */
 const fpGate = vi.hoisted(() => ({
-  gate: null as null | ((path: string, op: "stat" | "readFile") => Promise<void>),
+  gate: null as null | ((path: string, op: "stat" | "readFile" | "writeFile") => Promise<void>),
   failReads: new Set<string>(),
+  failWrites: new Set<string>(),
 }));
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const original = await importOriginal<typeof import("node:fs/promises")>();
-  const passthrough = (fn: (...args: unknown[]) => Promise<unknown>, op: "stat" | "readFile") => {
+  const passthrough = (
+    fn: (...args: unknown[]) => Promise<unknown>,
+    op: "stat" | "readFile" | "writeFile",
+  ) => {
     return async (...args: unknown[]) => {
       const gate = fpGate.gate;
-      if (gate !== null && typeof args[0] === "string") {
+      // The plan-33 rendezvous gates reads only: gating writes would park
+      // the very mutation a test stages mid-read (self-deadlock).
+      if (op !== "writeFile" && gate !== null && typeof args[0] === "string") {
         await gate(args[0], op);
       }
       if (typeof args[0] === "string" && fpGate.failReads.has(args[0])) {
         throw Object.assign(new Error("simulated EIO"), { code: "EIO" });
+      }
+      if (op === "writeFile" && typeof args[0] === "string" && fpGate.failWrites.has(args[0])) {
+        throw Object.assign(new Error("simulated ENOSPC"), { code: "ENOSPC" });
       }
       return fn(...args);
     };
@@ -87,6 +96,10 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       original.readFile as (...args: unknown[]) => Promise<unknown>,
       "readFile",
     ) as typeof original.readFile,
+    writeFile: passthrough(
+      original.writeFile as (...args: unknown[]) => Promise<unknown>,
+      "writeFile",
+    ) as typeof original.writeFile,
   };
 });
 
@@ -95,6 +108,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 afterEach(() => {
   fpGate.gate = null;
   fpGate.failReads.clear();
+  fpGate.failWrites.clear();
 });
 
 /** Stubbed runner; `resultFor` customizes results per command. */
@@ -1668,6 +1682,288 @@ describe("evaluateCompletion", () => {
       // memory misses and the tree re-evaluates instead of staying silent.
       expect(built.gateRuns()).toBeGreaterThan(runsBefore);
       expect(next.decision).toBe("standdown");
+    });
+  });
+
+  describe("failure baseline (plan 38)", () => {
+    const BASELINE_REL = ".dev-framework/baseline.json";
+
+    /** Lint-red deps: lint fails per file (`lint:<path>` steps, plan 38 §7). */
+    async function lintDeps(
+      opts: {
+        files?: string[];
+        gitFiles?: string[];
+        lintExit?: number;
+        testExit?: number;
+        baseline?: object | "corrupt" | "missing";
+        stale?: "notify" | "fail";
+        prune?: "manual" | "auto";
+        checks?: string[];
+        requireReview?: boolean;
+        preflight?: string[];
+        maxBlocks?: number;
+        advisory?: boolean;
+        passCache?: boolean;
+      } = {},
+    ) {
+      const files = opts.files ?? ["src/a.ts"];
+      for (const f of files) {
+        await mkdir(dirname(join(dir, f)), { recursive: true });
+        await writeFile(join(dir, f), "export const x = 1;\n");
+      }
+      const gitFiles = opts.gitFiles ?? [...files];
+      const { calls, run } = stubRun((cmd) => {
+        if (cmd[0] === "git") return { stdout: gitFiles.map((f) => ` M ${f}\n`).join("") };
+        if (cmd[0] === "false") return { exitCode: opts.lintExit ?? 1 };
+        if (cmd[0] === "never-fails") return { exitCode: opts.testExit ?? 1 };
+        return {};
+      });
+      const { entries, log } = stubLog();
+      const tracker = createChangedFileTracker();
+      for (const f of files) tracker.add(f);
+      const baselineFile = join(dir, BASELINE_REL);
+      if (opts.baseline !== undefined && opts.baseline !== "missing") {
+        await mkdir(dirname(baselineFile), { recursive: true });
+        await writeFile(
+          baselineFile,
+          opts.baseline === "corrupt" ? "{ not json" : JSON.stringify(opts.baseline),
+        );
+      }
+      const raw = {
+        profile: (opts.advisory === true ? "advisory" : "standard") as "advisory" | "standard",
+        commands: {
+          test: "true",
+          lint: "false",
+          ...(opts.testExit !== undefined ? { test: "never-fails" } : {}),
+        },
+        gate: {
+          run_typecheck: false,
+          require_review: opts.requireReview ?? false,
+          max_blocks: opts.maxBlocks ?? 10,
+          lint_changed: true,
+          ...(opts.baseline === undefined
+            ? {}
+            : {
+                baseline: {
+                  file: BASELINE_REL,
+                  checks: opts.checks ?? ["lint"],
+                  ...(opts.stale === undefined ? {} : { stale: opts.stale }),
+                  ...(opts.prune === undefined ? {} : { prune: opts.prune }),
+                },
+              }),
+        },
+        ...(opts.preflight === undefined ? {} : { preflight: opts.preflight }),
+      };
+      const deps = {
+        run,
+        config: resolve(raw),
+        directory: dir,
+        sessionID: "s1",
+        tracker,
+        blockCounts: createBlockStore(undefined),
+        stuckSnapshots: createStuckSnapshotStore(undefined),
+        log,
+        ...(opts.passCache === true ? { passCache: createPassCache() } : {}),
+      };
+      const gateRuns = () => calls.filter((c) => c.command[0] !== "git").length;
+      const counters = () => entries.filter((e) => e.message === "gate-counters");
+      const baselined = () => counters().filter((e) => e.extra?.baselined === true);
+      return { deps, entries, tracker, gateRuns, counters, baselined, gitFiles, baselineFile };
+    }
+
+    const pairEntry = (signature: string, files: string[]) => ({
+      version: 1 as const,
+      entries: [
+        {
+          signature,
+          files,
+          acceptedAt: "2026-12-10",
+          by: "X",
+          reason: "legacy lint debt",
+        },
+      ],
+    });
+
+    it("passes with a naming note on a baselined pair, running live", async () => {
+      const built = await lintDeps({ baseline: pairEntry("gate:lint:src/a.ts", ["src/a.ts"]) });
+      const first = await evaluateCompletion(built.deps);
+      expect(first.decision).toBe("pass");
+      if (first.decision === "pass") {
+        expect(first.note).toContain("Known failures accepted in baseline");
+        expect(first.note).toContain("gate:lint:src/a.ts");
+        expect(first.note).toContain("legacy lint debt");
+        expect(first.note).toContain("0 new failures");
+      }
+      expect(built.gateRuns()).toBe(2);
+      expect(built.baselined()).toHaveLength(1);
+      expect(await built.deps.blockCounts.get("s1")).toBe(0);
+    });
+
+    it("re-runs live (no pass-cache replay) after a baselined pass", async () => {
+      const built = await lintDeps({
+        baseline: pairEntry("gate:lint:src/a.ts", ["src/a.ts"]),
+        passCache: true,
+      });
+      expect((await evaluateCompletion(built.deps)).decision).toBe("pass");
+      const second = await evaluateCompletion(built.deps);
+      expect(second.decision).toBe("pass");
+      expect(built.gateRuns()).toBe(4);
+      expect(built.baselined()).toHaveLength(2);
+      expect(built.deps.passCache?.key).toBeNull();
+    });
+
+    it("blocks on a new failing file and names re-baselining", async () => {
+      const built = await lintDeps({ baseline: pairEntry("gate:lint:src/a.ts", ["src/a.ts"]) });
+      await mkdir(dirname(join(dir, "src/b.ts")), { recursive: true });
+      await writeFile(join(dir, "src/b.ts"), "export const y = 2;\n");
+      built.gitFiles.push("src/b.ts");
+      built.tracker.add("src/b.ts");
+      const verdict = await evaluateCompletion(built.deps);
+      expect(verdict.decision).toBe("blocked");
+      if (verdict.decision === "blocked") {
+        expect(verdict.summary).toContain("df baseline --write");
+      }
+      expect(built.baselined()).toHaveLength(0);
+    });
+
+    it("reports a fixed failure on the pass note without touching the file", async () => {
+      const file = pairEntry("gate:lint:src/a.ts", ["src/a.ts"]);
+      const built = await lintDeps({ baseline: file, lintExit: 0 });
+      const verdict = await evaluateCompletion(built.deps);
+      expect(verdict.decision).toBe("pass");
+      if (verdict.decision === "pass") {
+        expect(verdict.note).toContain("no longer fails");
+        expect(verdict.note).toContain("df baseline --prune");
+      }
+      expect(JSON.parse(readFileSync(built.baselineFile, "utf8"))).toEqual(file);
+    });
+
+    it("fails closed on a corrupt baseline file", async () => {
+      const built = await lintDeps({ baseline: "corrupt" });
+      const verdict = await evaluateCompletion(built.deps);
+      expect(verdict.decision).toBe("blocked");
+      expect(
+        built.entries.some((e) => e.level === "error" && e.message.includes(BASELINE_REL)),
+      ).toBe(true);
+    });
+
+    it("falls through with a one-line log when the file is missing", async () => {
+      const built = await lintDeps({ baseline: "missing" });
+      const verdict = await evaluateCompletion(built.deps);
+      expect(verdict.decision).toBe("blocked");
+      expect(
+        built.entries.some((e) => e.level === "error" && e.message.includes("df baseline --write")),
+      ).toBe(true);
+    });
+
+    it("blocks with a prune notice on a stale entry in notify mode", async () => {
+      const stale = pairEntry("gate:lint:src/old.ts", ["src/old.ts"]);
+      const built = await lintDeps({ baseline: stale, lintExit: 0, testExit: 1 });
+      const verdict = await evaluateCompletion(built.deps);
+      expect(verdict.decision).toBe("blocked");
+      if (verdict.decision === "blocked") {
+        expect(verdict.summary).toContain("no longer fails");
+        expect(verdict.summary).toContain("df baseline --prune");
+      }
+      expect(JSON.parse(readFileSync(built.baselineFile, "utf8"))).toEqual(stale);
+    });
+
+    it("blocks on a stale entry in fail mode, downgrades in advisory", async () => {
+      const stale = pairEntry("gate:lint:src/old.ts", ["src/old.ts"]);
+      const failing = await lintDeps({ baseline: stale, stale: "fail", lintExit: 0, testExit: 1 });
+      const blocked = await evaluateCompletion(failing.deps);
+      expect(blocked.decision).toBe("blocked");
+      if (blocked.decision === "blocked") {
+        expect(blocked.summary).toContain("df baseline --prune");
+      }
+      const notified = await lintDeps({ baseline: stale, testExit: 1, advisory: true });
+      const passed = await evaluateCompletion(notified.deps);
+      expect(passed.decision).toBe("pass");
+    });
+
+    it("auto-prunes a stale entry, logs it, and still blocks on merits", async () => {
+      const stale = pairEntry("gate:lint:src/old.ts", ["src/old.ts"]);
+      const built = await lintDeps({ baseline: stale, prune: "auto", lintExit: 0, testExit: 1 });
+      const verdict = await evaluateCompletion(built.deps);
+      expect(verdict.decision).toBe("blocked");
+      expect(JSON.parse(readFileSync(built.baselineFile, "utf8"))).toEqual({
+        version: 1,
+        entries: [],
+      });
+      expect(built.entries.some((e) => e.message.includes("gate:lint:src/old.ts"))).toBe(true);
+    });
+
+    it("never prunes a partially stale entry", async () => {
+      const partial = pairEntry("gate:lint:src/a.ts,test", ["src/a.ts"]);
+      const built = await lintDeps({ baseline: partial, prune: "auto" });
+      const verdict = await evaluateCompletion(built.deps);
+      expect(verdict.decision).toBe("blocked");
+      expect(JSON.parse(readFileSync(built.baselineFile, "utf8"))).toEqual(partial);
+    });
+
+    it("blocks on merits when the prune write fails", async () => {
+      const stale = pairEntry("gate:lint:src/old.ts", ["src/old.ts"]);
+      const built = await lintDeps({ baseline: stale, prune: "auto", lintExit: 0, testExit: 1 });
+      fpGate.failWrites.add(built.baselineFile);
+      const verdict = await evaluateCompletion(built.deps);
+      expect(verdict.decision).toBe("blocked");
+      if (verdict.decision === "blocked") expect(verdict.reason).toBe("gate");
+      expect(
+        built.entries.some(
+          (e) => e.level === "error" && e.message.includes("baseline prune failed"),
+        ),
+      ).toBe(true);
+      expect(JSON.parse(readFileSync(built.baselineFile, "utf8"))).toEqual(stale);
+    });
+
+    it("never consults the baseline for review, preflight, or weakened failures", async () => {
+      const entry = pairEntry("gate:lint:src/a.ts", ["src/a.ts"]);
+      const review = await lintDeps({ baseline: entry, requireReview: true });
+      const reviewVerdict = await evaluateCompletion(review.deps);
+      expect(reviewVerdict.decision).toBe("blocked");
+      if (reviewVerdict.decision === "blocked") expect(reviewVerdict.reason).toBe("review");
+
+      const preflight = await lintDeps({ baseline: entry, preflight: ["Survey the module"] });
+      const preflightVerdict = await evaluateCompletion(preflight.deps);
+      // Preflight-open outranks the gate failure in the guard, so the
+      // baseline is never consulted: still blocked, never a baselined pass.
+      expect(preflightVerdict.decision).toBe("blocked");
+      expect(preflight.baselined()).toHaveLength(0);
+
+      const weak = await lintDeps({ baseline: entry, maxBlocks: 3 });
+      const { snapshotEnforceable } = await import("../src/core/weakening.js");
+      const strong = resolve({
+        profile: "standard",
+        commands: { test: "true", lint: "false" },
+        gate: { run_typecheck: false, require_review: false, max_blocks: 10, lint_changed: true },
+      });
+      const weakenedVerdict = await evaluateCompletion({
+        ...weak.deps,
+        baseline: snapshotEnforceable(strong),
+      });
+      expect(weakenedVerdict.decision).toBe("blocked");
+      if (weakenedVerdict.decision === "blocked") expect(weakenedVerdict.reason).toBe("weakened");
+    });
+
+    it("stays silent on pre-existing standdown memory, then honors the baseline", async () => {
+      const built = await lintDeps({ baseline: "missing" });
+      expect((await evaluateCompletion(built.deps)).decision).toBe("blocked");
+      expect((await evaluateCompletion(built.deps)).decision).toBe("blocked");
+      expect((await evaluateCompletion(built.deps)).decision).toBe("standdown");
+      await mkdir(dirname(built.baselineFile), { recursive: true });
+      await writeFile(
+        built.baselineFile,
+        JSON.stringify(pairEntry("gate:lint:src/a.ts", ["src/a.ts"])),
+      );
+      const runsBefore = built.gateRuns();
+      expect((await evaluateCompletion(built.deps)).decision).toBe("standdown");
+      expect(built.gateRuns()).toBe(runsBefore);
+      expect(built.baselined()).toHaveLength(0);
+      expect((await evaluateCompletion(built.deps)).decision).toBe("standdown");
+      const sixth = await evaluateCompletion(built.deps);
+      expect(sixth.decision).toBe("pass");
+      if (sixth.decision === "pass") expect(sixth.note).toContain("0 new failures");
+      expect(built.baselined()).toHaveLength(1);
     });
   });
 

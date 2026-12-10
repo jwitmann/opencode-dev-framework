@@ -3,16 +3,29 @@ import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { type Document, isMap, isScalar, isSeq, parseDocument } from "yaml";
+import {
+  type BaselineEntry,
+  type BaselineFile,
+  baselinePairKey,
+  fullyStaleEntries,
+  gateFailureSignature,
+  loadBaselineFile,
+  mergeBaselineEntries,
+  writeBaselineFile,
+} from "./baseline.js";
 import { splitCommand } from "./command-utils.js";
 import {
   checkConfigEnforceable,
   DEFAULT_PROTECT,
   existingConfigPath,
+  loadConfig,
   resolveConfig,
 } from "./config.js";
 import { detectProject, renderCommandsYaml } from "./detect.js";
+import { type GateReport, runGate } from "./gate.js";
+import { filterGateIgnored, gitChangedFiles } from "./harness.js";
 import type { CommandResult, RunCommand } from "./host.js";
-import type { CommandsConfig, Profile } from "./types.js";
+import type { BaselineConfig, CommandsConfig, Profile, ResolvedConfig } from "./types.js";
 
 /** Directory containing the project templates shipped with the package. */
 export const TEMPLATES_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "templates");
@@ -869,4 +882,152 @@ async function storeGateIgnoresJson(configPath: string, fresh: string[]): Promis
   gate.ignore = current;
   await fs.writeFile(configPath, `${JSON.stringify(obj, null, 2)}\n`, "utf8");
   return added;
+}
+
+/** CLI-facing failure from a baseline command (usage/config errors). */
+export class BaselineCommandError extends Error {}
+
+export interface BaselineTarget {
+  config: ResolvedConfig;
+  baseline: BaselineConfig;
+  files: string[];
+  report: GateReport;
+}
+
+/**
+ * Load the repo config and compute the failure-pair inputs (plan 38 §6):
+ * filtered changed files plus a live gate report. Throws
+ * BaselineCommandError for CLI-facing failures (missing section,
+ * unusable git). Never writes.
+ */
+export async function evaluateBaselineTarget(
+  directory: string,
+  run: RunCommand,
+): Promise<BaselineTarget> {
+  const config = loadConfig(directory);
+  const baseline = config.gate.baseline;
+  if (baseline === undefined) {
+    throw new BaselineCommandError("No gate.baseline in config — add it first");
+  }
+  const gitFiles = await gitChangedFiles(run, directory);
+  if (gitFiles.length === 0) {
+    const probe = await run(["git", "rev-parse", "--is-inside-work-tree"], { cwd: directory });
+    if (probe.exitCode !== 0 || probe.timedOut) {
+      throw new BaselineCommandError(
+        "Not a git repo or git failed — cannot compute the failure pair",
+      );
+    }
+  }
+  const files = filterGateIgnored(config, [], gitFiles, directory);
+  const report = await runGate(run, config, files, { cwd: directory });
+  return { config, baseline, files, report };
+}
+
+/** Proposed entries for the current failure pair (plan 38 §6). */
+export function proposeBaselineEntries(files: string[], report: GateReport): BaselineEntry[] {
+  if (!report.ran || report.ok || report.failedSteps.length === 0) return [];
+  return [
+    {
+      signature: gateFailureSignature(report.failedSteps.map((step) => step.name)),
+      files: [...files].sort(),
+      acceptedAt: new Date().toISOString().slice(0, 10),
+      reason: "TODO: why this is accepted",
+    },
+  ];
+}
+
+/** Print proposed entries as JSON, or the tree-clean message. Never writes. */
+export async function printBaseline(directory: string, run: RunCommand): Promise<string> {
+  const { report, files } = await evaluateBaselineTarget(directory, run);
+  const proposed = proposeBaselineEntries(files, report);
+  if (proposed.length === 0) return "Tree clean — nothing to baseline";
+  return JSON.stringify({ version: 1, entries: proposed } as BaselineFile, null, 2);
+}
+
+/**
+ * Merge proposed entries into the baseline file (existing keys win —
+ * a re-baseline never clobbers a curated reason). Creates the file and
+ * the dir-local gitignore when absent. Refuses a corrupt file.
+ */
+export async function writeBaseline(
+  directory: string,
+  run: RunCommand,
+): Promise<{ path: string; added: number; kept: number }> {
+  const { baseline, report, files } = await evaluateBaselineTarget(directory, run);
+  const proposed = proposeBaselineEntries(files, report);
+  if (proposed.length === 0) {
+    throw new BaselineCommandError("Tree clean — nothing to baseline");
+  }
+  const absPath = resolve(directory, baseline.file);
+  let existing: BaselineEntry[] = [];
+  try {
+    const current = await loadBaselineFile(absPath);
+    if (current !== null) existing = current.entries;
+  } catch {
+    throw new BaselineCommandError(`Baseline file is corrupt, refusing to merge: ${absPath}`);
+  }
+  const before = new Set(existing.map((entry) => baselinePairKey(entry)));
+  const merged = mergeBaselineEntries(existing, proposed);
+  const added = merged.filter((entry) => !before.has(baselinePairKey(entry))).length;
+  await fs.mkdir(dirname(absPath), { recursive: true });
+  await writeBaselineFile(absPath, { version: 1, entries: merged });
+  await ensureBaselineGitignore(directory);
+  return { path: absPath, added, kept: merged.length - added };
+}
+
+interface PruneResult {
+  path: string;
+  removed: number;
+  remaining: number;
+  pruned: string[];
+}
+
+/**
+ * Remove fully-stale entries (never add). Absent file: nothing to do,
+ * no file created. Refuses a corrupt file.
+ */
+export async function pruneBaseline(directory: string, run: RunCommand): Promise<PruneResult> {
+  const { baseline, report } = await evaluateBaselineTarget(directory, run);
+  const absPath = resolve(directory, baseline.file);
+  let entries: BaselineEntry[];
+  try {
+    const current = await loadBaselineFile(absPath);
+    if (current === null) return { path: absPath, removed: 0, remaining: 0, pruned: [] };
+    entries = current.entries;
+  } catch {
+    throw new BaselineCommandError(`Baseline file is corrupt, refusing to prune: ${absPath}`);
+  }
+  const stale = fullyStaleEntries(entries, report);
+  if (stale.length === 0) {
+    return { path: absPath, removed: 0, remaining: entries.length, pruned: [] };
+  }
+  const staleSet = new Set(stale);
+  const kept = entries.filter((entry) => !staleSet.has(entry));
+  await writeBaselineFile(absPath, { version: 1, entries: kept });
+  return {
+    path: absPath,
+    removed: stale.length,
+    remaining: kept.length,
+    pruned: stale.map((entry) => entry.signature),
+  };
+}
+
+export const BASELINE_GITIGNORE = "*\n!baseline.json\n";
+
+/**
+ * Ensure the dir-local baseline gitignore (plan 38 §6, DECIDED option
+ * (a)): committed baseline carved out of local-only framework state.
+ * Creates once, never overwrites — a custom file is always kept.
+ */
+export async function ensureBaselineGitignore(directory: string): Promise<"created" | "kept"> {
+  const absPath = join(directory, ".dev-framework", ".gitignore");
+  try {
+    await fs.readFile(absPath, "utf8");
+    return "kept";
+  } catch (error) {
+    if ((error as { code?: unknown })?.code !== "ENOENT") throw error;
+  }
+  await fs.mkdir(dirname(absPath), { recursive: true });
+  await fs.writeFile(absPath, BASELINE_GITIGNORE, "utf8");
+  return "created";
 }

@@ -20,7 +20,19 @@
 import { createHash } from "node:crypto";
 import type { Stats } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
-import { basename, isAbsolute, join, normalize, relative } from "node:path";
+import { basename, isAbsolute, join, normalize, relative, resolve } from "node:path";
+import {
+  type BaselineEntry,
+  checkIdentity,
+  entryChecks,
+  formatAcceptanceNote,
+  formatStaleNotice,
+  fullyStaleEntries,
+  gateFailureSignature,
+  loadBaselineFile,
+  matchBaselinePair,
+  writeBaselineFile,
+} from "./baseline.js";
 import type { BlockStore, StuckSnapshot, StuckSnapshotStore } from "./block-store.js";
 import { compileGlobMatchers } from "./command-utils.js";
 import { type ChangedFileTracker, type GateReport, runGate, summarizeGate } from "./gate.js";
@@ -1094,6 +1106,18 @@ export interface CompletionInspection {
   notice?: boolean;
 }
 
+/** Shared failure-signature computation (plan 38): the no-progress
+ * pair check and the failure-baseline path must compute it identically. */
+function failureSignature(report: GateReport, inspection: CompletionInspection): string {
+  return inspection.weakenings.length > 0
+    ? `weakened:${[...inspection.weakenings].sort().join("|")}`
+    : report.ran && !report.ok
+      ? gateFailureSignature(report.failedSteps.map((step) => step.name))
+      : inspection.preflightOpen
+        ? `preflight:open`
+        : `review:${inspection.reviewState}`;
+}
+
 /** Lead section for a weakened-contract summary; the live gate detail follows. */
 export function weakeningSection(weakenings: string[]): string {
   const lines = weakenings.map((w) => `  - ${w}`);
@@ -1704,6 +1728,7 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
   const emitCounters = (
     decision: "pass" | "blocked" | "standdown" | "notice",
     counterReason: string,
+    extra?: { baselined?: true },
   ): Promise<void> =>
     deps.log("info", "gate-counters", {
       outcome: decision,
@@ -1713,6 +1738,7 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
       cache: inspection.cache,
       review: inspection.reviewRequired ? inspection.reviewState : "not-required",
       ...(inspection.replayed === true ? { replayed: true as const } : {}),
+      ...(extra?.baselined === true ? { baselined: true as const } : {}),
     });
 
   if (inspection.notice === true) {
@@ -1796,6 +1822,50 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
       deps.failureMemo.report = null;
       deps.failureMemo.reuses = 0;
     }
+    // Failure-baseline staleness on the pass path (plan 38 §4 step 0): a
+    // clean pass never accepts anything, but without this a fully-fixed
+    // tree would never surface its stale entries. Read-only reporting
+    // plus opt-in auto-prune; never a verdict change. Advisory/off never
+    // reach here (returned above).
+    let baselineStaleNotice: string | undefined;
+    if (
+      config.gate.baseline !== undefined &&
+      config.gate.block_on_failure &&
+      !inspection.skipped &&
+      report.ran
+    ) {
+      const baselinePath = resolve(directory, config.gate.baseline.file);
+      let stale: BaselineEntry[] = [];
+      try {
+        const baselineFile = await loadBaselineFile(baselinePath);
+        if (baselineFile !== null) {
+          stale = fullyStaleEntries(baselineFile.entries, report);
+          if (stale.length > 0 && (config.gate.baseline.prune ?? "manual") === "auto") {
+            const kept = baselineFile.entries.filter((entry) => !stale.includes(entry));
+            await writeBaselineFile(baselinePath, { version: 1, entries: kept });
+            for (const entry of stale) {
+              await deps.log("info", `baseline entry no longer fails, pruned: ${entry.signature}`, {
+                reason,
+                sessionID,
+              });
+            }
+            stale = [];
+          }
+        }
+      } catch {
+        await deps.log(
+          "error",
+          `baseline file unreadable, continuing pass unchanged: ${baselinePath}`,
+          { reason, sessionID },
+        );
+      }
+      if (isAbortedSignal(deps.signal)) {
+        return cancelPolicyMutation(policyBlockCountBefore, policySnapshotBefore, trackedBefore);
+      }
+      if (stale.length > 0) {
+        baselineStaleNotice = formatStaleNotice(stale);
+      }
+    }
     // Skipped evaluations stay silent: they ran no commands and consulted
     // no cache, so there is nothing to count (and the skip path asserts
     // zero log entries).
@@ -1805,12 +1875,17 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
         return cancelPolicyMutation(policyBlockCountBefore, policySnapshotBefore, trackedBefore);
       }
     }
+    const passNote = report.ran || inspection.skipped ? inspection.summary : undefined;
     return {
       decision: "pass",
       changedFiles,
       // Preserve the historical note shape: detailed on run, skip note on
-      // skip, absent when the gate never ran for any other reason.
-      note: report.ran || inspection.skipped ? inspection.summary : undefined,
+      // skip, absent when the gate never ran for any other reason. A stale
+      // baseline notice appends without reshaping it.
+      note:
+        baselineStaleNotice === undefined || passNote === undefined
+          ? passNote
+          : `${passNote}\n\n${baselineStaleNotice}`,
     };
   }
 
@@ -1831,6 +1906,104 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
       note: `completion gate (advisory — not blocking) saw problems:\n${advisorySummary}`,
     };
   }
+  // Failure baseline (plan 38 §4): accept configured (check × file)
+  // pairs that failed before, block on anything new. Blocking-path only —
+  // advisory/off returned above. Non-gate failures never consult it.
+  let baselineAppendix = "";
+  if (
+    config.gate.baseline !== undefined &&
+    gateFailed &&
+    !reviewMissing &&
+    !preflightOpen &&
+    !weakened
+  ) {
+    const baselineConfig = config.gate.baseline;
+    const signature = failureSignature(report, inspection);
+    const files = [...changedFiles].sort();
+    const baselinePath = resolve(directory, baselineConfig.file);
+    let entries: BaselineEntry[] = [];
+    try {
+      const baselineFile = await loadBaselineFile(baselinePath);
+      if (baselineFile === null) {
+        await deps.log(
+          "error",
+          `baseline configured but file missing — run \`df baseline --write\`: ${baselinePath}`,
+          { reason, sessionID },
+        );
+      } else {
+        entries = baselineFile.entries;
+      }
+    } catch {
+      await deps.log("error", `baseline file unreadable, blocking on merits: ${baselinePath}`, {
+        reason,
+        sessionID,
+      });
+    }
+    if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
+    const inScope =
+      entries.length > 0 &&
+      report.failedSteps.every((step) => baselineConfig.checks.includes(checkIdentity(step.name)));
+    const matched = inScope ? matchBaselinePair(entries, signature, files) : undefined;
+    if (matched !== undefined) {
+      // Baselined pass: mirror the real pass state ops exactly. The tree
+      // is still red, so the pass cache is invalidated, never populated —
+      // every idle re-verifies live.
+      const trackedBefore = tracker.getChangedFiles();
+      tracker.removeFiles(changedFiles, directory);
+      await blockCounts.clear(sessionID);
+      if (isAbortedSignal(deps.signal)) {
+        return cancelPolicyMutation(policyBlockCountBefore, policySnapshotBefore, trackedBefore);
+      }
+      await stuckSnapshots.clear(sessionID);
+      if (isAbortedSignal(deps.signal)) {
+        return cancelPolicyMutation(policyBlockCountBefore, policySnapshotBefore, trackedBefore);
+      }
+      if (deps.failureMemo !== undefined) {
+        deps.failureMemo.fingerprint = null;
+        deps.failureMemo.report = null;
+        deps.failureMemo.reuses = 0;
+      }
+      if (deps.passCache !== undefined) {
+        deps.passCache.key = null;
+        deps.passCache.summary = null;
+      }
+      await emitCounters("pass", reason, { baselined: true });
+      if (isAbortedSignal(deps.signal)) {
+        return cancelPolicyMutation(policyBlockCountBefore, policySnapshotBefore, trackedBefore);
+      }
+      return { decision: "pass", changedFiles, note: formatAcceptanceNote(matched) };
+    }
+    // No match: staleness on the current run's evidence, then fall through
+    // to the normal block path below (the appendix rides `summary`).
+    const stale = fullyStaleEntries(entries, report);
+    if (stale.length > 0 && (baselineConfig.prune ?? "manual") === "auto") {
+      try {
+        const kept = entries.filter((entry) => !stale.includes(entry));
+        await writeBaselineFile(baselinePath, { version: 1, entries: kept });
+        for (const entry of stale) {
+          await deps.log("info", `baseline entry no longer fails, pruned: ${entry.signature}`, {
+            reason,
+            sessionID,
+          });
+        }
+      } catch {
+        await deps.log("error", `baseline prune failed, blocking on merits: ${baselinePath}`, {
+          reason,
+          sessionID,
+        });
+      }
+      if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
+    } else if (stale.length > 0) {
+      baselineAppendix = `\n\n${formatStaleNotice(stale)}`;
+    } else if (entries.length > 0) {
+      const sharesCheck = report.failedSteps.some((step) =>
+        entries.some((entry) => entryChecks(entry).includes(checkIdentity(step.name))),
+      );
+      baselineAppendix =
+        `\n\nPair differs from baseline — run \`df baseline --write\` to ` +
+        (sharesCheck ? "narrow the entry, or fix the failure." : "accept it, or fix the failure.");
+    }
+  }
   // Proposal A (plan 31): review-reason blocks carry the prefilled skeleton.
   // Blocking-verdict boundary only — the advisory pass-through above and the
   // manual `verifyGate` path (raw `inspectCompletion`) never see this text.
@@ -1838,7 +2011,7 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
     reason === "review"
       ? `\n\n${reviewSkeletonPrefill(coverableChangedFiles(directory, changedFiles))}`
       : "";
-  const summary = `${inspection.summary}${prefill}`;
+  const summary = `${inspection.summary}${prefill}${baselineAppendix}`;
   const maxBlocks = config.gate.max_blocks ?? 3;
 
   // No-progress early stand-down (docs/plans/14-stuck-detection.md): consecutive blocked
@@ -1846,16 +2019,7 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
   // zero information, so stop spending the budget on them. One
   // investigate-then-fix cycle is tolerated (a single repeat still
   // blocks); the third identical evaluation stands down.
-  const signature = weakened
-    ? `weakened:${[...inspection.weakenings].sort().join("|")}`
-    : gateFailed
-      ? `gate:${report.failedSteps
-          .map((s) => s.name)
-          .sort()
-          .join(",")}`
-      : preflightOpen
-        ? `preflight:open`
-        : `review:${inspection.reviewState}`;
+  const signature = failureSignature(report, inspection);
   const files = [...changedFiles].sort();
   const previous = await stuckSnapshots.get(sessionID);
   if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
