@@ -132,6 +132,9 @@ OpenCode loads the plugin via Bun at runtime, but all development and CI on this
   plugin enforces the project's declared duties and holds opinions only
   about loop integrity: a feature that needs judgment about what user
   code should look like does not belong here.
+- Don't change default behavior: every addition is opt-in and inert
+  unless configured. Standalone use with default config behaves exactly
+  as today — adoption is a single setting, never new required setup.
 - Don't claim the completion gate can hard-block OpenCode from finishing.
   The gate continues the turn via `synthetic` at the idle boundary (same
   execution), bounded by `gate.max_blocks` (plugin-owned, no core 3-cap) —

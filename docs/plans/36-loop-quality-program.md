@@ -7,6 +7,12 @@ OOM) is resolved; never bundle semguard** (it stays a user-installed
 gate command, same status as `tsc` — our lightweight constraint forbids
 a 633 MB dependency).
 
+Ground rule, stated by user 2026-12-10: everything in this program is
+opt-in and inert by default — standalone use with default config behaves
+exactly as today, and each feature adopts via a single setting, never new
+required setup. A design that changes gate behavior for existing users
+without them opting in fails this check.
+
 No slicing yet — this document details each feature first. Nothing here
 is approved for implementation until its design section gets explicit sign-off.
 
