@@ -168,6 +168,37 @@ shapes); CI budget numbers; where results live (`bench/`-style dir?).
 **Verification sketch.** Suite runs green; deliberately reintroduce a
 redundant-spawn path on a branch and confirm the budget catches it.
 
+## Parked candidates (not approved, not sliced)
+
+### Effort sub-profile — PARKED 2026-12-10
+
+Profiles answer "what happens on failure" (intensity). A sub-profile
+would answer "how hard does each intensity try": an effort knob in the
+spirit of LLM reasoning-effort settings (`low | normal | high`),
+bundling the scattered budgets (`gate.max_blocks`, `gate.timeout`,
+memo/standdown reuse caps, output verbosity). Default `normal` = today's
+numbers: opt-in, inert, single setting.
+
+Why it composes (unlike feature bundles): intensity × effort is
+coherent — `advisory` + high effort = loud detailed warnings that never
+block; `strict` + low effort = hard blocks, minimal retries, terse
+output. Features ("what counts as failure") would need an arbitrary
+profile × feature matrix instead.
+
+Binding bright line if ever designed: effort tunes bounded resources —
+retries, budgets, caps, verbosity. It never touches verdict semantics: a
+finding is a finding at any effort. An effort level that changes
+pass/fail is a second intensity axis in costume and must not ship.
+
+Config preference (not decision): separate top-level `effort:` key, not
+nested under `profile:` — the profile enum and every adapter's switch
+stay untouched, axes visibly orthogonal.
+
+Retro-note: plan-35 budgets were effort policy all along, set in three
+places with three mechanisms. Consolidation alone does not justify the
+feature — revive only if a design proves it needs the knob, and that
+design carries the bright line above.
+
 ## Phase 2 (parked)
 
 semguard composition: rules as gate commands (config recipe, zero code),
