@@ -135,6 +135,10 @@ OpenCode loads the plugin via Bun at runtime, but all development and CI on this
 - Don't change default behavior: every addition is opt-in and inert
   unless configured. Standalone use with default config behaves exactly
   as today — adoption is a single setting, never new required setup.
+- Don't let budgets manufacture passes: correctness prevails over effort
+  limits. A check that cannot complete in budget (timeout, exhausted
+  retries, killed command) fails closed — block or stand down loudly,
+  never silent green. Budgets bound effort; they never decide verdicts.
 - Don't claim the completion gate can hard-block OpenCode from finishing.
   The gate continues the turn via `synthetic` at the idle boundary (same
   execution), bounded by `gate.max_blocks` (plugin-owned, no core 3-cap) —
