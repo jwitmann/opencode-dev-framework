@@ -33,8 +33,8 @@ Three doors, pick yours:
 - `user/configuration.md`, `user/commands.md`, `user/enforcement.md`,
   `user/lifecycle.md`, `user/troubleshooting.md` — shared user contracts;
   adapter-specific behavior belongs in the manuals above.
-- `user/hardening.md`, `user/team-setup.md`, `user/verified-goals.md` — focused
-  shared workflows and worked examples.
+- `user/hardening.md`, `user/team-setup.md`, `user/verified-goals.md`,
+  `user/custom-checks.md` — focused shared workflows and worked examples.
 - `dev/` — contributor docs (architecture overview, contributing, releasing).
 - `plans/` — process history. Frozen except for new dated entries; the
   authoritative references inside it are
