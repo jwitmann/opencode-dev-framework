@@ -6,6 +6,26 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [v1.18.0] - 2026-12-10
+
+### Features
+
+- one-call template apply with inline diffs, FYI-only drift nudge, docs-only dispatch skip ([`1b64583`](https://github.com/jwitmann/opencode-dev-framework/commit/1b645830f73d1fcd2edcac0c0a5f5d77f734f062))
+- trigger-is-consent template update with single backup and update.exclude ([`d9f4537`](https://github.com/jwitmann/opencode-dev-framework/commit/d9f4537ed0053eac6d7f6eeccbde3a33401e6cb7))
+- foreign-dirty notice and gate efficiency (plans 34-35) ([`0d98dcd`](https://github.com/jwitmann/opencode-dev-framework/commit/0d98dcd59440d287e89e1df070bb05518ef73bd5))
+
+### Fixes
+
+- emit lint-clean review skeletons (blank lines around headings) ([`cc59c9d`](https://github.com/jwitmann/opencode-dev-framework/commit/cc59c9d5fd8260b4fba918d36f28a5a457437597))
+- standdown memory reunites snapshot files for tracker-only trees ([`0e87f2e`](https://github.com/jwitmann/opencode-dev-framework/commit/0e87f2ebc2924be7b7acfaa629e70e27b3158844))
+
+### Documentation
+
+- document dev_framework_update inline diffs and one-call apply ([`813ae63`](https://github.com/jwitmann/opencode-dev-framework/commit/813ae632087f6f5017f5f89201a67b2a21b746a5))
+- record session-forms API as future UX option ([`2f617af`](https://github.com/jwitmann/opencode-dev-framework/commit/2f617af791735091d9791e54a9a8aa0c1c17e1a0))
+- post-B measurement round confirms C decline (Plan 31 item 2) ([`0e5bca9`](https://github.com/jwitmann/opencode-dev-framework/commit/0e5bca90ffbac23bb38626d838319307d3cc961c))
+- record tracker-only standdown follow-up as Phase 50.5 ([`e08cae4`](https://github.com/jwitmann/opencode-dev-framework/commit/e08cae470e9c313598defbb4cb1be3cf2609ace4))
+
 ## [v1.17.0] - 2026-12-03
 
 ### Features
