@@ -75,6 +75,12 @@ commands:
   test: "go test ./... && semgrep scan --error --config auto"
 ```
 
+`--error` is load-bearing, not stylistic: without it semgrep exits 0
+even with findings on screen, and the gate passes silently (verified
+2026-12-10 with semgrep 1.189.0: finding present, exit 0, gate green;
+with `--error` the same run exits 1 and blocks with a `Rerun:` line
+naming the exact scan command).
+
 Start registry-only, then add project rules (`semgrep scan --error
 --config auto --config .semgrep/`). Keep the AppSec token in the
 environment, never in the repo. The official MCP server

@@ -507,3 +507,12 @@ irrelevant to the direct-`check` path (our settlement replaces their
 delta). Never bundle — recipe docs only. User-facing recipe lives at
 `docs/user/custom-checks.md` (covers semguard alongside ast-grep and
 Semgrep, plus the monorepo cold-check caveat).
+
+Loop↔scanner proof (2026-12-10, local-only, no commit): the gate was
+driven headlessly against semgrep 1.189.0 as a `test` command (local
+rule, `eval(...)` fixture). Findings + `--error` → exit 1 → block with
+`- [gate] test failed (exit 1)` and a `Rerun:` naming the exact scan
+argv; fixture fixed → pass. Same run without `--error` → exit 0 despite
+reported findings → gate passes silently (the documented `--error`
+requirement, now observed rather than asserted). Scratch fixture and
+driver live in `/tmp` only; nothing committed.
