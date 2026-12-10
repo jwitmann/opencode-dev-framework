@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { clearConfigCache, loadConfig } from "../src/core/config";
 import type { CommandResult, RunCommand, RunCommandOptions } from "../src/core/host";
+import type { TrialRunResult } from "../src/core/installer";
 import {
   BASELINE_GITIGNORE,
   buildWizardBrief,
@@ -23,6 +24,7 @@ import {
   writeBaseline,
   writeDetectedConfig,
 } from "../src/core/installer";
+import { expectGolden } from "./snapshot";
 
 let dir: string;
 
@@ -388,6 +390,56 @@ describe("wizard brief (Phase 32)", () => {
     expect(brief.questions).toHaveLength(3);
     expect(brief.questions[0]).toContain("Makefile targets detected");
     expect(brief.questions[1]).toContain("Trial-run flagged test");
+  });
+
+  it("matches the golden trial pass row", () => {
+    const results: TrialRunResult[] = [
+      {
+        name: "test",
+        command: "npm test",
+        ok: true,
+        exitCode: 0,
+        timedOut: false,
+        durationMs: 120,
+      },
+    ];
+    expectGolden(formatTrialRun(results).join("\n"), "installer/trial-pass.txt");
+  });
+
+  it("matches the golden trial fail row", () => {
+    const results: TrialRunResult[] = [
+      {
+        name: "test",
+        command: "npm test",
+        ok: false,
+        exitCode: 1,
+        timedOut: false,
+        durationMs: 340,
+      },
+    ];
+    expectGolden(formatTrialRun(results).join("\n"), "installer/trial-fail.txt");
+  });
+
+  it("matches the golden trial empty set", () => {
+    expectGolden(formatTrialRun([]).join("\n"), "installer/trial-empty.txt");
+  });
+
+  it("matches the golden unenforceable brief", () => {
+    const lines = formatWizardBrief({
+      language: "none",
+      commands: {},
+      trial: [],
+      makeTargets: [],
+      enforceability: { ok: false, error: "profile is off" },
+      questions: ["Draft is not enforceable: profile is off"],
+    });
+    expectGolden(lines.join("\n"), "installer/brief-unenforceable.txt");
+  });
+
+  it("matches the golden live brief", async () => {
+    await writeMakefile("check: lint test\n\ntest:\n\tgo test ./...\n");
+    const brief = await buildWizardBrief(dir, stubRun(ok));
+    expectGolden(formatWizardBrief(brief).join("\n"), "installer/brief-live.txt");
   });
 });
 

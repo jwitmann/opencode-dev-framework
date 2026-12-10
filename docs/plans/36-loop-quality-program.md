@@ -221,27 +221,67 @@ name the failing check + file.
 
 ## Feature C — Fixture-blessed golden tests
 
-**Problem.** Hand-asserted output strings across many tests: intentional
-shape changes break a dozen literals, and reviewers can't tell intended
-drift from accidental in a wall of updated strings.
+**Problem (refined 2026-12-10).** The sketch said hand-asserted
+literals break on intentional changes; the suite as it stands is the
+inverse problem — rendering assertions are `toContain` fragments
+(skeleton names, continuation lines, brief rows), so accidental
+reshaping passes silently and nothing pins the full user-facing shape.
+What reviewers need is not fewer breaking literals but a visible diff
+when shape changes, intended or not.
 
-**Proposal.** `expected.txt` fixtures for rendering-shaped output
-(status rendering, review skeletons, counter lines, correction rows);
-a `BLESS=1` run regenerates them and the *diff* is the review.
+**Proposal.** Golden fixtures for rendering-shaped output: the test
+renders the full text, the runner compares against a committed `.txt`
+fixture, and a bless run regenerates it — the *diff* is the review.
 
-**Concrete shape.** One test helper (`tests/` — bless-write vs
-compare-read by env flag) + fixture files beside the tests that use
-them. Applies where *shape* matters, not logic; no change to
-assertion style for behavioral tests.
+**Resolved design (sign-off-ready, 2026-12-10).**
+
+*Mechanism `[SIGN-OFF]`: runner-native, not a custom helper.* Vitest's
+`toMatchFileSnapshot(path)` plus the stock `-u` flag, behind one thin
+local wrapper (`tests/snapshot.ts`, `expectGolden(actual, fixture)`).
+The wrapper owns two conventions and nothing else: fixture paths
+relative to `tests/__snapshots__/`, and normalization (tmpdir →
+`<tmp>`, exactly one trailing newline) so fixtures stay deterministic.
+Rationale over the sketch's `BLESS=1` env helper: zero new mechanism,
+CI is compare-only by default (CI never passes `-u`), `-u` is
+contributor-known, and the repo has zero inline snapshots so a stray
+`-u` blesses nothing unintended. The env-flag contract would be a
+second way to do what the runner already does.
+
+*Layout `[SIGN-OFF]`:* central `tests/__snapshots__/<suite>/<case>.txt`
+(`suite` mirrors the test-file base name: `review/`, `harness/`,
+`installer/`). Not beside-test dirs (that churns the flat `tests/`
+layout); review ergonomics are identical either way since the review
+unit is the git diff, and one root keeps ownership obvious per suite.
+
+*Initial coverage `[SIGN-OFF]`:* full text of `reviewSkeletonPrefill`
+(its shape IS the copied contract), `continuationMessage` per reason
+(the exact user-facing block text), `formatTrialRun` +
+`formatWizardBrief` outputs (CLI/agent-facing rows). Behavioral guards
+stay as-is (tripwire words, lint-clean-markdown test, semantic
+`toContain`s, counters as objects, all logic tests). Explicitly out:
+`reviewerGateBrief` transform (input embeds the skeleton — golden
+would duplicate it), `statusTemplates`/`formatList` (no behavioral
+gap), TUI rendering (Solid, different test story), bench (already
+golden via `--rebase` — C unifies unit tests with that precedent, it
+does not touch it). B's future correction rows are the first consumer,
+not in scope.
+
+*Bless flow.* Local: `npx vitest run -u <file>` regenerates; author
+reviews the fixture diff; review artifact names every fixture diff;
+full suite green after. CI: `npm test` unchanged (compare-only —
+never add `-u` to CI). New-output rule: no fixture is committed
+without its first green compare run and a reviewed diff.
 
 **Philosophy check.** Process only. Passes by default.
 
-**Open questions.** Fixture directory layout; whether bless mode runs in
-CI (no — compare-only in CI, bless is local).
+**Verification sketch.** Existing suite green with fixtures in place of
+the covered fragments (fragments with semantic meaning may stay as
+doubled guards); a deliberate wording change demonstrates the
+bless-then-review-diff flow; intentional vs accidental drift reads in
+the diff, not in a wall of updated inline strings.
 
-**Verification sketch.** Existing suite green with fixtures replacing
-literals for the covered outputs; a deliberate rendering change
-demonstrates the bless-then-review-diff flow.
+**Open questions.** None remaining — layout, mechanism, coverage, and
+CI posture are decided above pending sign-off.
 
 ## Feature D — Live-agent release gate
 
@@ -321,6 +361,31 @@ Retro-note: plan-35 budgets were effort policy all along, set in three
 places with three mechanisms. Consolidation alone does not justify the
 feature — revive only if a design proves it needs the knob, and that
 design carries the bright line above.
+
+### Mutation testing (Stryker) — CANDIDATE 2026-12-10
+
+**Idea.** Mutation testing is the automated version of the entailment
+judgment: it proves which assertions add detection power instead of
+arguing it. Stryker supports Vitest. Natural home: validating the
+golden-fixture suite (Feature C) and, later, the gate core.
+
+**Why not now.** Three costs need bounding first: (1) runtime —
+mutants × suite runs is 10–100× test time, a CI-budget and dev-loop
+question; (2) noise — heavy stubbing breeds survived-but-harmless
+mutants (equivalent mutants, defensive code), and drowning in false
+alarms kills the practice; (3) our fail-before discipline already
+covers the coarse end (every red→green run proves the test kills the
+deleted-implementation mutant) — full mutation adds the subtle mutants
+(boundary flips, operator swaps) plus automation, a narrower margin
+than it first appears.
+
+**Design questions when scheduled.** Scope (which files — start with
+a tiny pure module like `baseline.ts` as a calibration spike,
+local-only, before any CI commitment); threshold (what mutation score
+gates, and whether it fails or reports); CI placement (separate slow
+job or scheduled run — never the per-PR validate path); budget cap
+(tie to the effort-knob discussion: measurement budgets stay alarms).
+Not a replacement for the human entailment rule at review time.
 
 ## Phase 2 (parked)
 

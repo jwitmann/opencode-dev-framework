@@ -1,0 +1,19 @@
+## Suggested review skeleton (copy, confirm Scope, and replace every checkbox and angle-bracket with real findings — a verbatim copy does not satisfy review). Write the final artifact with the table ledger from the delegation rule, not this checklist.
+
+# Review artifact — <task> (<date>)
+
+## Scope (this session) — candidates, not ground truth: confirm, add, or remove
+
+- `src/a.ts` — <what changed, one line>
+- `preflight.md` — <what changed, one line>
+
+## Review battery
+
+- [ ] pattern-guardian — <status / outcome>
+- [ ] code-reviewer — <status / outcome>
+- [ ] style-enforcer — <status / outcome>
+- [ ] test-grounder — <evidence or N/A with reason>
+
+## Verification
+
+- `<command>` → <observed result>

@@ -22,6 +22,7 @@ import {
   thinReviewMessage,
 } from "../src/core/review";
 import type { Config } from "../src/core/types";
+import { expectGolden } from "./snapshot";
 
 function resolve(raw: Config) {
   return resolveConfig(raw, "/project/.opencode-dev-framework.yml");
@@ -138,6 +139,18 @@ describe("reviewSkeletonPrefill", () => {
     const prefill = reviewSkeletonPrefill(files);
     for (const file of files) expect(prefill).toContain(`\`${file}\``);
     expect(assessReviewContent(prefill)).toBe("template");
+  });
+
+  it("matches the golden two-file skeleton", () => {
+    expectGolden(
+      reviewSkeletonPrefill(["src/a.ts", "preflight.md"]),
+      "review/skeleton-two-files.txt",
+    );
+  });
+
+  it("matches the golden thirty-file skeleton", () => {
+    const files = Array.from({ length: 30 }, (_, i) => `src/file-${i}.ts`);
+    expectGolden(reviewSkeletonPrefill(files), "review/skeleton-thirty-files.txt");
   });
 
   it("keeps instructional prose free of accidental tripwires", () => {

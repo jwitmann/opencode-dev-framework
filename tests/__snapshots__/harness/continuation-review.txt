@@ -1,0 +1,7 @@
+opencode-dev-framework completion gate blocked you from finishing because the peer-review requirement is unmet (block 1/3).
+
+detail
+
+Fix the underlying cause and continue. Do NOT disable, skip, or weaken these checks to get past the gate. If a failure is pre-existing and unrelated to your work, prove it (show it fails on a clean tree) and report it to the user.
+
+You can inspect live gate state with dev_framework_runtime; if the setup looks stale, check drift with dev_framework_update.

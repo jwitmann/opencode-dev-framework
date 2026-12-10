@@ -1,0 +1,10 @@
+Wizard brief (machine-generated hints — verify by running, see the project-config skill):
+Detected language: none
+Guessed commands: test=(none), typecheck=(none)
+Trial-run: no runnable commands detected — verify manually.
+Makefile targets: (none — no Makefile)
+Enforceability: FAIL — profile is off
+Open questions (at most 3):
+  1. Draft is not enforceable: profile is off
+
+Handoff: follow the project-config skill (templates/.opencode/skills/project-config/SKILL.md) to resolve the questions above, run the real commands, and present .dev-framework.yml + .dev-framework/hardening.md for review. Do not write without review.

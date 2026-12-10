@@ -1,0 +1,47 @@
+## Suggested review skeleton (copy, confirm Scope, and replace every checkbox and angle-bracket with real findings — a verbatim copy does not satisfy review). Write the final artifact with the table ledger from the delegation rule, not this checklist.
+
+# Review artifact — <task> (<date>)
+
+## Scope (this session) — candidates, not ground truth: confirm, add, or remove
+
+- `src/file-0.ts` — <what changed, one line>
+- `src/file-1.ts` — <what changed, one line>
+- `src/file-2.ts` — <what changed, one line>
+- `src/file-3.ts` — <what changed, one line>
+- `src/file-4.ts` — <what changed, one line>
+- `src/file-5.ts` — <what changed, one line>
+- `src/file-6.ts` — <what changed, one line>
+- `src/file-7.ts` — <what changed, one line>
+- `src/file-8.ts` — <what changed, one line>
+- `src/file-9.ts` — <what changed, one line>
+- `src/file-10.ts` — <what changed, one line>
+- `src/file-11.ts` — <what changed, one line>
+- `src/file-12.ts` — <what changed, one line>
+- `src/file-13.ts` — <what changed, one line>
+- `src/file-14.ts` — <what changed, one line>
+- `src/file-15.ts` — <what changed, one line>
+- `src/file-16.ts` — <what changed, one line>
+- `src/file-17.ts` — <what changed, one line>
+- `src/file-18.ts` — <what changed, one line>
+- `src/file-19.ts` — <what changed, one line>
+- `src/file-20.ts` — <what changed, one line>
+- `src/file-21.ts` — <what changed, one line>
+- `src/file-22.ts` — <what changed, one line>
+- `src/file-23.ts` — <what changed, one line>
+- `src/file-24.ts` — <what changed, one line>
+- `src/file-25.ts` — <what changed, one line>
+- `src/file-26.ts` — <what changed, one line>
+- `src/file-27.ts` — <what changed, one line>
+- `src/file-28.ts` — <what changed, one line>
+- `src/file-29.ts` — <what changed, one line>
+
+## Review battery
+
+- [ ] pattern-guardian — <status / outcome>
+- [ ] code-reviewer — <status / outcome>
+- [ ] style-enforcer — <status / outcome>
+- [ ] test-grounder — <evidence or N/A with reason>
+
+## Verification
+
+- `<command>` → <observed result>

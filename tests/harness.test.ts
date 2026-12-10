@@ -31,6 +31,7 @@ import type { LogFn, LogLevel } from "../src/core/logger";
 import { continuationMessage } from "../src/core/run-hooks";
 import type { Config } from "../src/core/types";
 import type { EnforceableSnapshot } from "../src/core/weakening.js";
+import { expectGolden } from "./snapshot";
 
 function resolve(raw: Config) {
   return resolveConfig(raw, "/project/.opencode-dev-framework.yml");
@@ -3155,5 +3156,11 @@ describe("continuationMessage reason lines", () => {
     expect(blocked("review")).toContain("peer-review requirement is unmet");
     expect(blocked("weakened")).toContain("weakened mid-session");
     expect(blocked("gate")).toContain("checks are failing");
+  });
+
+  it("matches the golden continuation for each reason", () => {
+    for (const reason of ["gate", "review", "preflight", "weakened"] as const) {
+      expectGolden(blocked(reason), `harness/continuation-${reason}.txt`);
+    }
   });
 });

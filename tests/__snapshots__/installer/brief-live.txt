@@ -1,0 +1,10 @@
+Wizard brief (machine-generated hints — verify by running, see the project-config skill):
+Detected language: (unknown)
+Guessed commands: test=(none), typecheck=(none)
+Trial-run: no runnable commands detected — verify manually.
+Makefile targets: check, test
+Enforceability: draft passes the shared bar (blocking profile + real checks).
+Open questions (at most 3):
+  1. Makefile targets detected (check, test) — do canonical wrappers (e.g. make check/test/lint) replace the guessed bare commands?
+
+Handoff: follow the project-config skill (templates/.opencode/skills/project-config/SKILL.md) to resolve the questions above, run the real commands, and present .dev-framework.yml + .dev-framework/hardening.md for review. Do not write without review.

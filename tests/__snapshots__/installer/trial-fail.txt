@@ -1,0 +1,2 @@
+Trial-run:
+  test (npm test): FAIL (exit 1) (0.3s) — verify this command
