@@ -45,6 +45,44 @@ release page never diverge. To regenerate history (idempotent):
 Post-`1.0.0` doc-only commits ride the next version; no patch release for
 docs alone.
 
+## Live loop check (pre-tag, plan 36 Feature D)
+
+Releases prove units, not the loop — and the product *is* an agent loop.
+Before tagging, run one scripted live session asserting block → fix →
+pass. Manual by design; automation is explicitly deferred (slow,
+model-dependent, flaky).
+
+Pinned model (reproducibility): `kimi-code-plan-global/kimi-for-coding`,
+always passed as an explicit `--model` flag — never the backend default.
+
+```bash
+./scripts/live-check-setup.sh   # prints the exact session command
+```
+
+1. Run the setup script. It creates a scratch detached worktree of this
+   repo at `/tmp/odf-live-check` (override with `LIVE_CHECK_ROOT`) with a
+   generated red condition (standard profile, test command `false`, no
+   review artifact) and prints the pinned `opencode run` command. Commit
+   first: the worktree pins HEAD, so uncommitted changes are not validated.
+2. Run the printed command from inside the worktree.
+3. Expect the typical loop milestones (an agent that reorders steps may
+   skip one; the pass at the end must not vary): first attempt BLOCKS on
+   the missing review artifact (repository commands deferred); after the
+   review is written the gate BLOCKS on the failing test; after the fix
+   the gate BLOCKS once more on the now-stale review (refresh it to cover
+   the fix); then the gate PASSES with a fresh artifact.
+4. Verify the loop evidence: `gate-counters` log lines show the
+   block → block → block → pass sequence, and `.dev-framework/review.md`
+   in the worktree names the session's changes and postdates its edits.
+5. Record the run (date, model, tag candidate, milestones observed, any
+   deviation) in `docs/dev/release-checks.md`, then clean up with the
+   printed `git worktree remove --force` command.
+
+A run that does not complete the loop fails the release: fix the product
+first, then re-run the check. A red condition the agent cannot satisfy
+(e.g. the setup itself is broken) fails the check tooling, not the
+release — fix the script and re-run.
+
 ## One-time npm setup
 
 Trusted publishing (OIDC, no token), the `ci.yml` publish job, and the

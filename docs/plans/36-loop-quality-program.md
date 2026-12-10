@@ -385,8 +385,14 @@ model-dependent, flaky.
 
 **Philosophy check.** Process only. Passes by default.
 
-**Open questions.** Pinned model for reproducibility; sandbox repo
-fixture (extend `examples/`?); who runs it (maintainer pre-tag).
+**Decided 2026-12-10.** Manual checklist now (automation stays deferred);
+pinned model `kimi-code-plan-global/kimi-for-coding` (explicit `--model`,
+never backend default); sandbox is both: `scripts/live-check-setup.sh`
+generates the red condition (standard profile, test `false`, no artifact)
+in a scratch detached worktree of this repo — dogfood realism with no
+committed fixture to rot. Receipts log: `docs/dev/release-checks.md`.
+Run by the maintainer pre-tag; a loop that does not complete fails the
+release, a broken setup fails the tooling (never the release).
 
 **Verification sketch.** The checklist itself, executed once against the
 next release; record observations.
