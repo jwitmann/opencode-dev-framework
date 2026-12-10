@@ -474,13 +474,28 @@ deleted-implementation mutant) — full mutation adds the subtle mutants
 (boundary flips, operator swaps) plus automation, a narrower margin
 than it first appears.
 
-**Design questions when scheduled.** Scope (which files — start with
-a tiny pure module like `baseline.ts` as a calibration spike,
-local-only, before any CI commitment); threshold (what mutation score
-gates, and whether it fails or reports); CI placement (separate slow
-job or scheduled run — never the per-PR validate path); budget cap
-(tie to the effort-knob discussion: measurement budgets stay alarms).
-Not a replacement for the human entailment rule at review time.
+**Calibration result (2026-12-10, local-only, no commit).** Stryker
+10.1.1 + vitest-runner against `src/core/baseline.ts` (172 lines):
+153 mutants, score **71.24%** (109 killed, 42 survived, 2 no-coverage),
+**94 s** wall on 36 cores (~12 tests/mutant — default impact analysis
+worked without a coverage provider). Survivor mix: ~15
+conditional/branch gaps (defensive guards and tie-breaks the tests never
+exercise — real signal), ~10 message-text mutants (noise — message text
+rightly unasserted), ~10 likely-equivalent (spreads/slices), a few
+block removals. Environment notes: v10 takes the config file
+positionally (`stryker run <file>`, not `--configFile`); the npx prefix
+drops extra `-p` packages — use a `/tmp` sandbox install instead
+(core + runner + `typescript@5` for Stryker's own preprocessor; the
+repo's TS 7 and `node_modules` stay untouched).
+
+**Remaining questions for the decision.** Threshold (what score gates,
+and fail vs report — 71% on a well-tested module suggests per-file
+baselines, not a global bar); placement (per-push CI is out — extrapolates
+to 30–90 min full-repo; nightly/scheduled or changed-files-scoped, or a
+manual pre-release run like the live check with zero repo footprint);
+triage ownership (survivor mix is ~half signal — who separates equivalent
+mutants from real gaps). Not a replacement for the human entailment rule
+at review time.
 
 ## Phase 2 (parked)
 
