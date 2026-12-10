@@ -222,6 +222,13 @@ git commit -m "feat: add config loader with .dev-framework.yml fallback"
 
 The authoritative plan lives in `docs/plans/`. Start any new session with `docs/plans/00-restart-brief.md`, then read the relevant detailed doc for the area you are changing.
 
+Plans come in two kinds — mark the kind and status (`PROPOSAL`,
+`APPROVED`, `SUPERSEDED`) at the top of the doc. A thinking/direction
+plan explores options, open questions, and parked candidates; it evolves
+freely. A detailed implementation plan, once approved, is gospel: follow
+it exactly, justify any deviation in the review artifact, and confirm
+material deviations with the user before proceeding.
+
 ## Restart brief
 
 If you are resuming work:

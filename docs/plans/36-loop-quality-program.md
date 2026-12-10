@@ -1,5 +1,10 @@
 # Plan 36 — Loop quality program (ours to own)
 
+Kind: thinking/direction plan (`PROPOSAL`). Explores options, open
+questions, and parked candidates; evolves freely. Nothing here binds
+implementation — a detailed implementation plan, once requested and
+approved, becomes gospel instead.
+
 Mined from the semguard adjacent review (`.vcc-brain/guides/semguard.md`),
 2026-12-10. Program rule, stated by user: **Phase 1 is ours to own;
 composition with semguard is Phase 2, parked until their #8 (monorepo
