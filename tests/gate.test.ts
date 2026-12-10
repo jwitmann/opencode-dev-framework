@@ -6,6 +6,7 @@ import { resolveConfig } from "../src/core/config";
 import {
   createChangedFileTracker,
   DEFAULT_GATE_TIMEOUT_SECONDS,
+  describeStepOutcome,
   runGate,
   substituteFiles,
   summarizeGate,
@@ -751,5 +752,36 @@ describe("runGate substitution ghost races (file vanishes mid-run)", () => {
 
     expect(report.ok).toBe(false);
     expect(report.failedSteps.map((s) => s.name)).toEqual(["acceptance:contract"]);
+  });
+});
+
+describe("describeStepOutcome", () => {
+  it("phrases every step outcome exactly", () => {
+    expect(describeStepOutcome({ name: "t", skipped: true, reason: "ghost" })).toBe(
+      "skipped (ghost)",
+    );
+    expect(describeStepOutcome({ name: "t", skipped: true })).toBe("skipped (unknown reason)");
+    expect(describeStepOutcome({ name: "t", skipped: false })).toBe("no result");
+    expect(
+      describeStepOutcome({
+        name: "t",
+        skipped: false,
+        result: { stdout: "", stderr: "", exitCode: 1, timedOut: true },
+      }),
+    ).toBe("timed out");
+    expect(
+      describeStepOutcome({
+        name: "t",
+        skipped: false,
+        result: { stdout: "", stderr: "", exitCode: 0, timedOut: false },
+      }),
+    ).toBe("passed");
+    expect(
+      describeStepOutcome({
+        name: "t",
+        skipped: false,
+        result: { stdout: "", stderr: "", exitCode: 2, timedOut: false },
+      }),
+    ).toBe("failed (exit 2)");
   });
 });

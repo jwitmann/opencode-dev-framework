@@ -96,6 +96,8 @@ export interface GateConfig {
   timeout?: number;
   /** Maximum number of times a failing gate may re-block before standing down. */
   max_blocks: number;
+  /** Findings rows before the overflow line. */
+  findings_budget: number;
   /**
    * Ignore hotlist: project-relative globs the completion gate treats as
    * not-the-work (scratch, generated output). Applies to gate steps and

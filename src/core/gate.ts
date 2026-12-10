@@ -435,26 +435,28 @@ export async function runGate(
   };
 }
 
+/** One-line outcome phrase for a gate step, shared by `summarizeGate` and
+ * the findings-block renderer (plan 40) so the two wordings cannot diverge. */
+export function describeStepOutcome(step: GateStep): string {
+  if (step.skipped) {
+    return `skipped (${step.reason ?? "unknown reason"})`;
+  }
+  const result = step.result;
+  if (result === undefined) {
+    return "no result";
+  }
+  if (result.timedOut) {
+    return "timed out";
+  }
+  return result.exitCode === 0 ? "passed" : `failed (exit ${result.exitCode})`;
+}
+
 /** One-line-per-step summary of a gate report for logging. */
 export function summarizeGate(report: GateReport): string {
   if (!report.ran) {
     return `completion gate skipped: ${report.reason ?? "unknown reason"}`;
   }
-  const lines = report.steps.map((step) => {
-    if (step.skipped) {
-      return `${step.name}: skipped (${step.reason ?? "unknown reason"})`;
-    }
-    const result = step.result;
-    if (result === undefined) {
-      return `${step.name}: no result`;
-    }
-    if (result.timedOut) {
-      return `${step.name}: timed out`;
-    }
-    return result.exitCode === 0
-      ? `${step.name}: passed`
-      : `${step.name}: failed (exit ${result.exitCode})`;
-  });
+  const lines = report.steps.map((step) => `${step.name}: ${describeStepOutcome(step)}`);
   const verdict = report.ok ? "passed" : "FAILED";
   return `completion gate ${verdict}\n${lines.join("\n")}`;
 }

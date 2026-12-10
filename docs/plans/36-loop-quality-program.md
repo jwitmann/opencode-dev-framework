@@ -196,28 +196,113 @@ it can act.
 message as capped, scannable rows (their `SHOWN` + "see full output"
 pattern) instead of a wall of text.
 
-**Concrete shape.**
+**Resolved design (sign-off-ready, 2026-12-10).** The sketch's
+`{check, file, line, col}` schema is narrowed on purpose: line/col
+are NOT in any held data structure (steps carry names, argv, results;
+uncovered lists carry files) — extracting them would be per-tool
+output parsing, the exact treadmill the sketch itself excludes. Rows
+render held fields only, in a stable line grammar (not JSON: a second
+wire plus a TUI parser is new machinery the exclusions forbid):
 
-- Structure what we *know* (which check failed, which changed files,
-  review/preflight state) in `CompletionInspection` / failed steps;
-  pass tool output through annotated, not parsed. Full diagnostic
-  parsing per tool is explicitly out of scope (treadmill risk — the
-  same fact-gap treadmill semguard lives on).
-- rows capped (e.g. 20) with a pointer to the full report; the review
-  artifact carries the full list.
-- Bridge (Phase 2): if the gate command is `semguard check --format
-  json`, findings arrive structured with spans for free — design the
-  schema so that path slots in without reshaping.
+```text
+Findings (2 blocking):
+- [gate] lint:src/a.ts failed (exit 1)
+- [review] artifact stale — uncovered: src/b.ts
+```
+
+(no `Rerun` — the review reason makes it non-gate-only; corrected
+2026-12-10, see plan 40 §6: the original illustration predated the narrowing
+and violated the decided grammar). Tags are the four blocking layers (`gate`, `review`, `preflight`,
+`weakened`). Gate outcome phrases mirror `summarizeGate` exactly —
+`failed (exit N)`, `timed out`, `no result` (the stability step carries
+no result) — via a shared `describeStepOutcome(step)` helper used by
+both `summarizeGate` and the findings renderer, so the two wordings
+cannot diverge. Skipped steps never render. Review rows name the
+artifact state plus uncovered files when present (truncated at 5 with
+`(+n more)` — fixed, not tuned). Preflight renders one row per
+configured task (`<task> not recorded`; all are open whenever the
+record is absent). Weakened renders one row per weakening string.
+Header count is total findings; the overflow line (`- +M more (see
+full text above)`) points upward because the full text is always above
+the block.
+
+*Single renderer.* One `renderFindings` at the inspection summary
+builder (next to `summarizeGate`), appended as the trailer of every
+non-pass inspection summary (after the weakening lead when present).
+Policy, `/df-verify`, and the TUI inherit it with zero changes:
+policy appends prefill/appendix after it, `verifyGate` returns
+`inspection.summary` verbatim, the TUI toasts the summary text as-is.
+This answers the sketch's open questions: the cap lives in the one
+renderer (not config — a budget knob is user-facing complexity for no
+behavioral need), and there is no TUI rendering work.
+
+*Budget: 10 rows + overflow `[DECIDED 2026-12-10 — approved on the stated rationale (realistic blocks are 1–5 rows; overflow covers the rest)]. 10 is a starting value, not an anchored constant: tuning from observed overflow frequency is a future manual exercise (revisit the number if the overflow line fires routinely or never), never plugin telemetry.* Changed from the sketch's
+20: realistic blocks are 1–5 rows and 20 grep-able lines is already a
+wall; the overflow line covers the rest. Notices (standdown,
+baselined, stale, foreign-dirty) never render rows — findings cover
+blocking reasons only. The standdown verdict inherits rows
+automatically through its embedded summary.
+
+*Rerun rule `[DECIDED 2026-12-10 — approved; verified industry standard: pytest --lf/--ff (rerun exactly the failures from cache), GitHub Actions "Re-run failed jobs" (partial re-runs first-class, e.g. via gh run rerun --failed), Surefire rerunFailingTestsCount, make-with-target — addressable units rerun by name at every layer; single-failure-only mirrors the "you pick when several fail" humility, concrete-command-only mirrors rerunning recorded invocations].* A trailing rerun line (`Rerun:` plus the command argv) renders iff
+the reason is gate-only, exactly one step failed, and that step
+carries its (already-substituted, concrete) `command` argv. No
+inference: file lists are never parsed out of argv. Multi-failure
+blocks get no rerun line (ambiguous). Position is rows-then-rerun:
+narrative → extraction → action.
+
+*Semguard bridge (Phase 2, parked).* The sketch asks the schema to
+leave room for structured spans. Three layers here, only the third
+bites. (1) Timing and partner: the sketch names semguard, but that
+integration is contingent on upstream fixing structural bugs (OOM by
+design, count-based baseline) — and the better partner is Semgrep,
+usable now: versioned published JSON schema (`semgrep_output_v1`)
+with exactly the sketch's fields (`check_id`, `path`,
+`start: {line, col}`, `extra: {message, severity}`), plus
+`--baseline-commit` (new-findings-only, the grandfathering philosophy
+built in) and team-owned rules (user's `.semgrep.yml` — no plugin
+domain opinions). Semguard drops to watch-item for this role. Bridge
+target is the SARIF interchange, not semgrep-JSON (interchange over
+implementation; `semgrep --sarif` is the reference producer) — full
+options survey in `.vcc-brain/guides/findings-landscape.md`.
+Sequencing is unchanged: B ships tool-agnostic first; the bridge is
+a recipe (documented, never bundled — the plugin stays lightweight),
+not a B dependency. Recipe shape when written: semgrep as a gate
+check with `--baseline-commit` + severity gating from day one (a raw
+ruleset on a legacy repo drowns in findings); rows stay per-STEP
+(count + top rule), spans live in the full text above per the wire
+order — per-finding rows would blow the 10-row budget instantly.
+(2) Producer vs consumer: the sketch's "slots in without reshaping"
+can only ever hold at the consumer level (rows stay rows; a span
+would arrive as detail payload in the existing trailing segment). It
+never holds at the producer level — any new data source needs a
+boundary translator, irreducibly. For a *structured* source that
+translator is bounded adapter work, not the treadmill. (3) The real
+point, now stated as an explicit exception: the "no full parser"
+exclusion bans scraping *unstructured prose*. Consuming a cooperating
+tool's structured output (`--format json`) is a different category
+and is permitted — Phase 2 would define a span detail-suffix
+convention and a translator, adding to the grammar without reshaping
+it. No design is spent on either now.
+
+**Exclusions.** No scraping of unstructured prose (rows render held
+fields only — step names, argv, results, uncovered lists, task names,
+weakening strings; a cooperating tool's structured output is explicitly
+not prose and may be translated at the boundary); no per-line lint
+findings (steps are per-file, not per-line); review rows stay
+one-per-state; TUI does not reflow.
+
+**Verification sketch.** Same verdict printed with and without rows
+(only the block appended — the wire order stays full-text-first);
+overflow asserted with a stubbed >10-failure report; no-rerun on
+multi-failure; rerun absent when the command is unsubstituted.
+Feature C's fixtures pin the exact row text (golden the block, per
+the entailment rule where fragments become redundant).
 
 **Philosophy check.** Pure revealing (better audit) — no new duties, no
-judgment about code. Passes by default.
+judgment about code. First-class gate output under `/df-verify`:
+verify prints the same summary, rows included. Passes by default.
 
-**Open questions.** Exact schema + row budget; where the cap lives
-(config?); TUI rendering of rows.
-
-**Verification sketch.** Golden tests on rendered correction messages
-(Feature C's fixtures apply here); a red-tree live check that the rows
-name the failing check + file.
+**Open questions.** None — budget and rerun rule both decided 2026-12-10.
 
 ## Feature C — Fixture-blessed golden tests
 
@@ -360,7 +445,10 @@ stay untouched, axes visibly orthogonal.
 Retro-note: plan-35 budgets were effort policy all along, set in three
 places with three mechanisms. Consolidation alone does not justify the
 feature — revive only if a design proves it needs the knob, and that
-design carries the bright line above.
+design carries the bright line above. Confirmed future member (2026-12-10):
+`gate.findings_budget` (Feature B manual knob, plan 40 §2.4) — display
+budget, bright-line-clean; folds into verbosity if effort ever ships
+rather than living beside it.
 
 ### Mutation testing (Stryker) — CANDIDATE 2026-12-10
 

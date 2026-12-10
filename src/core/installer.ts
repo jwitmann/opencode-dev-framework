@@ -447,6 +447,8 @@ function buildDefaultConfigYaml(
   lines.push("  require_review: true");
   lines.push("  timeout: 300");
   lines.push("  max_blocks: 3");
+  lines.push("  # Optional: finding rows before the overflow line (default 10).");
+  lines.push("  # findings_budget: 10");
   lines.push("");
   lines.push("# Optional: pre-flight task list. When set, edit tools are denied");
   lines.push("# (standard/strict) until the agent writes its findings to");

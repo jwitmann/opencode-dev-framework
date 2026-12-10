@@ -630,3 +630,30 @@ describe("checkConfigEnforceable (Phase 15 shared validator)", () => {
     expect(result.error).toContain("no meaningful completion check");
   });
 });
+
+describe("gate.findings_budget (plan 40)", () => {
+  it("defaults to 10", () => {
+    expect(resolveConfig({ profile: "standard" }).gate.findings_budget).toBe(10);
+  });
+
+  it("honors a custom value", () => {
+    const config = resolveConfig({ profile: "standard", gate: { findings_budget: 3 } });
+    expect(config.gate.findings_budget).toBe(3);
+  });
+
+  it("rejects non-positive and non-integer values at load", () => {
+    for (const value of ["0", "-2", "1.5", "many"]) {
+      write(
+        ".dev-framework.yml",
+        ["profile: standard", "gate:", `  findings_budget: ${value}`, ""].join("\n"),
+      );
+      clearConfigCache();
+      expect(() => loadConfig(dir)).toThrowError(/Invalid configuration in .*findings_budget/s);
+    }
+  });
+
+  it("maps the flat gate_findings_budget key", () => {
+    write(".dev-framework.yml", ["profile: standard", "gate_findings_budget: 4", ""].join("\n"));
+    expect(loadConfig(dir).gate.findings_budget).toBe(4);
+  });
+});

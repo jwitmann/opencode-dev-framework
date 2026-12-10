@@ -139,6 +139,26 @@ describe("verifyGate helper", () => {
     expect(summary).toContain("typecheck: failed");
   });
 
+  it("embeds the findings block verbatim in a FAIL summary (plan 40)", async () => {
+    await mkdir(join(dir, ".opencode", "opencode-dev-framework"), { recursive: true });
+    await writeFile(join(dir, ".opencode", "opencode-dev-framework", "review.md"), REVIEW_BODY);
+    const config = resolveConfig(
+      { profile: "standard", commands: { typecheck: "exit 1" }, gate: { run_tests: false } },
+      join(dir, ".opencode-dev-framework.yml"),
+    );
+    const run: RunCommand = async () => ({
+      stdout: "",
+      stderr: "boom",
+      exitCode: 1,
+      timedOut: false,
+    });
+    const { verdict, summary } = await verifyGate(run, dir, config, ["src/a.ts"]);
+    expect(verdict).toBe("FAIL");
+    expect(summary).toContain(
+      "Findings (1 blocking):\n- [gate] typecheck failed (exit 1)\nRerun: exit 1",
+    );
+  });
+
   it("reports raw FAIL in advisory (no blocking language, no PASS conversion)", async () => {
     const config = resolveConfig(
       { profile: "advisory", commands: { typecheck: "exit 1" }, gate: { run_tests: false } },

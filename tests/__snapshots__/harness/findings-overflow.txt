@@ -1,0 +1,12 @@
+Findings (12 blocking):
+- [gate] check-0 failed (exit 1)
+- [gate] check-1 failed (exit 1)
+- [gate] check-2 failed (exit 1)
+- [gate] check-3 failed (exit 1)
+- [gate] check-4 failed (exit 1)
+- [gate] check-5 failed (exit 1)
+- [gate] check-6 failed (exit 1)
+- [gate] check-7 failed (exit 1)
+- [gate] check-8 failed (exit 1)
+- [gate] check-9 failed (exit 1)
+- +2 more (see full text above)

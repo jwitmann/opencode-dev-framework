@@ -889,6 +889,46 @@ describe("evaluateCompletion", () => {
       }
     });
 
+    it("orders a weakened block as lead, base, findings trailer (plan 40)", async () => {
+      await writeArtifact(REVIEW_ARTIFACT_REL);
+      const { deps } = makeDeps(
+        {
+          profile: "standard",
+          commands: { test: "false" },
+          gate: { require_review: false },
+        },
+        {
+          trackerFiles: ["src/a.ts"],
+          resultFor: (cmd) => (cmd[0] === "git" ? NO_GIT() : { exitCode: 1 }),
+        },
+      );
+      const before = resolve({
+        profile: "standard",
+        commands: { typecheck: "true", test: "true" },
+      });
+      const { snapshotEnforceable } = await import("../src/core/weakening.js");
+      const verdict = await evaluateCompletion({
+        ...deps,
+        baseline: snapshotEnforceable(before),
+      });
+      expect(verdict.decision).toBe("blocked");
+      if (verdict.decision === "blocked") {
+        expect(verdict.reason).toBe("weakened");
+        const lead = verdict.summary.indexOf("weakened mid-session");
+        const base = verdict.summary.indexOf("completion gate FAILED");
+        const findings = verdict.summary.indexOf("Findings (");
+        expect(lead).toBeGreaterThanOrEqual(0);
+        expect(base).toBeGreaterThanOrEqual(0);
+        expect(findings).toBeGreaterThanOrEqual(0);
+        expect(lead).toBeLessThan(base);
+        expect(base).toBeLessThan(findings);
+        expect(verdict.summary).toContain("- [gate] test failed (exit 1)");
+        expect(verdict.summary).toContain("- [weakened]");
+        // Weakened is a second reason: no Rerun line.
+        expect(verdict.summary).not.toContain("Rerun:");
+      }
+    });
+
     it("documents the gateless boundary: no settle backstop without a gate section", async () => {
       const { deps } = makeDeps(
         {
@@ -972,6 +1012,19 @@ describe("evaluateCompletion", () => {
         expect(verdict.summary).toContain("unknown");
         // Proposal A prefill still rides the deferred block.
         expect(verdict.summary).toContain("Suggested review skeleton");
+      }
+      expect(gateCalls(calls)).toEqual([]);
+    });
+
+    it("deferred review block carries the review row and no Rerun (plan 40)", async () => {
+      const { deps, calls } = makeReviewFirstDeps(BLOCKING, { trackerFiles: ["src/a.ts"] });
+      const verdict = await evaluateCompletion(deps);
+      expect(verdict.decision).toBe("blocked");
+      if (verdict.decision === "blocked") {
+        expect(verdict.reason).toBe("review");
+        expect(verdict.summary).toContain("Findings (1 blocking):\n- [review] artifact missing");
+        // Deferred runs nothing: the gate never ran, so no rerun target exists.
+        expect(verdict.summary).not.toContain("Rerun:");
       }
       expect(gateCalls(calls)).toEqual([]);
     });
@@ -2506,6 +2559,32 @@ describe("passCache", () => {
     expect(inspection.report.failedSteps.map((step) => step.name)).toContain("stability");
     expect(passCache.key).toBeNull();
     expect(tracker.getChangedFiles()).toEqual(["a.ts", "b.ts"]);
+  });
+
+  it("stale tree carries the stability finding and no Rerun (plan 40)", async () => {
+    const tracker = createChangedFileTracker();
+    tracker.add("a.ts", dir);
+    const { run } = stubRun((cmd) => {
+      if (cmd[0] === "git") return NO_GIT();
+      writeFileSync(join(dir, "a.ts"), "const x = 22; // edited mid-gate\n");
+      writeFileSync(join(dir, "b.ts"), "export const b = true;\n");
+      tracker.add("b.ts", dir);
+      return {};
+    });
+    const passCache = createPassCache();
+    const inspection = await inspectCompletion({
+      run,
+      config: cacheableConfig(),
+      directory: dir,
+      trackerFiles: tracker.getChangedFiles(),
+      getTrackerFiles: () => tracker.getChangedFiles(),
+      passCache,
+    });
+    expect(inspection.ok).toBe(false);
+    expect(inspection.summary).toContain("working tree changed");
+    expect(inspection.summary).toContain("Findings (1 blocking):\n- [gate] stability no result");
+    // The evidence is stale: retry-the-gate is the call, not a rerun.
+    expect(inspection.summary).not.toContain("Rerun:");
   });
 
   it("revalidates a cache hit before clearing the live tracker", async () => {

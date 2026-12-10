@@ -96,6 +96,7 @@ const configSchema = z.object({
       require_review: z.boolean().optional(),
       timeout: z.number().positive().optional(),
       max_blocks: z.number().int().positive().optional(),
+      findings_budget: z.number().int().positive().optional(),
       ignore: z.array(z.string()).optional(),
       acceptance: acceptanceListSchema,
       baseline: z
@@ -303,6 +304,9 @@ export function mapFlatConfig(flat: Record<string, unknown>): Config {
       case "gate_max_blocks":
         gate.max_blocks = toNumber(value);
         break;
+      case "gate_findings_budget":
+        gate.findings_budget = toNumber(value);
+        break;
       case "gate_ignore":
         gate.ignore = splitGlobs(value);
         break;
@@ -406,6 +410,7 @@ export function resolveConfig(raw: Config, configPath?: string): ResolvedConfig 
       require_review: raw.gate?.require_review ?? profile !== "off",
       timeout: raw.gate?.timeout,
       max_blocks: raw.gate?.max_blocks ?? 3,
+      findings_budget: raw.gate?.findings_budget ?? 10,
       ignore: raw.gate?.ignore ?? [],
       acceptance: raw.gate?.acceptance ?? [],
       baseline:
@@ -574,6 +579,7 @@ const FLAT_ONLY_KEYS: ReadonlySet<string> = new Set([
   "gate_require_review",
   "gate_timeout",
   "gate_max_blocks",
+  "gate_findings_budget",
   "gate_ignore",
   "update_exclude",
 ]);

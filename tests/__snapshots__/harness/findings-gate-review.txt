@@ -1,0 +1,3 @@
+Findings (2 blocking):
+- [gate] lint:src/a.ts failed (exit 1)
+- [review] artifact stale — uncovered: src/b.ts

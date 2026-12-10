@@ -80,6 +80,12 @@ gate:
   #   file: .dev-framework/baseline.json
   #   checks: [lint]
 
+  # Optional: finding rows before the overflow line on a blocked summary
+  # (default 10). The full text is always above the block, so the budget
+  # only changes how many rows render, never what is visible.
+  # Flat-key equivalent: gate_findings_budget: 10.
+  # findings_budget: 10
+
 # Optional: template-update policy. Globs match deployment-relative paths;
 # listed files are left alone entirely — never reported as drift, never
 # written. Convenient for trees you maintain yourself. Empty (default)

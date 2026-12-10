@@ -35,7 +35,13 @@ import {
 } from "./baseline.js";
 import type { BlockStore, StuckSnapshot, StuckSnapshotStore } from "./block-store.js";
 import { compileGlobMatchers } from "./command-utils.js";
-import { type ChangedFileTracker, type GateReport, runGate, summarizeGate } from "./gate.js";
+import {
+  type ChangedFileTracker,
+  describeStepOutcome,
+  type GateReport,
+  runGate,
+  summarizeGate,
+} from "./gate.js";
 import type { RunCommand } from "./host.js";
 import { isAbortedSignal } from "./host.js";
 import { type LintLimiter, mapBounded } from "./lint.js";
@@ -1042,7 +1048,25 @@ async function tryReviewFirstDeferral(args: {
     args.passCache.key = null;
     args.passCache.summary = null;
   }
-  const summary = `${reviewBlockMessage(assessment.state, assessment, currentFiles)}\n\n${DEFERRED_COMMANDS_NOTE}`;
+  const summary = appendFindingsBlock(
+    `${reviewBlockMessage(assessment.state, assessment, currentFiles)}\n\n${DEFERRED_COMMANDS_NOTE}`,
+    renderFindings({
+      report: {
+        ran: false,
+        reason: "deferred: review unmet",
+        steps: [],
+        ok: false,
+        failedSteps: [],
+      },
+      reviewState: assessment.state,
+      reviewMissing: true,
+      uncovered: assessment.uncovered,
+      preflightOpen: false,
+      preflightTasks: [],
+      weakenings,
+      budget: config.gate.findings_budget,
+    }),
+  );
   return {
     changedFiles: currentFiles,
     report: { ran: false, reason: "deferred: review unmet", steps: [], ok: false, failedSteps: [] },
@@ -1125,6 +1149,119 @@ export function weakeningSection(weakenings: string[]): string {
     `opencode-dev-framework completion contract was weakened mid-session ` +
     `(duties were reduced after the session started):\n${lines.join("\n")}`
   );
+}
+
+export interface FindingsInput {
+  /** Effective gate report (stability step included when unstable). */
+  report: GateReport;
+  /** Artifact substance/freshness grade; named in the review row. */
+  reviewState: ReviewState;
+  /** Whether the review duty is unmet (gates the single review row). */
+  reviewMissing: boolean;
+  /** Files the artifact does not cover; suffix of the review row. */
+  uncovered: string[];
+  /** Whether the pre-flight record is open (gates one row per task). */
+  preflightOpen: boolean;
+  /** Configured pre-flight tasks, in config order. */
+  preflightTasks: string[];
+  /** Weakening descriptions, in detection order. */
+  weakenings: string[];
+  /** Rows before the overflow line; from config.gate.findings_budget (plan 40 §2.4). */
+  budget: number;
+}
+
+/** Maximum uncovered files named in one review row (mirrors MAX_LINT_BLOCK_LINES). */
+export const MAX_UNCOVERED_PER_ROW = 5;
+
+/** True when a step's command is concrete (already substituted): none of
+ * the substitution tokens the codebase defines survives in it. */
+function isConcreteCommand(command: string[] | undefined): command is string[] {
+  if (command === undefined) return false;
+  return command.every(
+    (token) => !token.includes("{files}") && !token.includes("{file}") && !token.includes("{dir}"),
+  );
+}
+
+/** `Rerun:` line under the single-failure rule: the gate is the sole
+ * reason, exactly one step failed, and that step carries a concrete
+ * (already-substituted) command. Anything else yields no rerun line. */
+function renderRerun(input: FindingsInput): string | undefined {
+  const { report, reviewMissing, preflightOpen, weakenings } = input;
+  if (!(report.ran && !report.ok)) return undefined;
+  if (reviewMissing || preflightOpen || weakenings.length > 0) return undefined;
+  if (report.failedSteps.length !== 1) return undefined;
+  const [step] = report.failedSteps;
+  if (step.skipped || !isConcreteCommand(step.command)) return undefined;
+  return `Rerun: ${step.command.join(" ")}`;
+}
+
+/**
+ * Machine-readable findings trailer for a non-pass inspection summary
+ * (plan 40): one row per blocking reason from held fields only — step
+ * names, argv, results, uncovered lists, task names, weakening strings —
+ * never per-tool output parsing. Assumes non-cancelled input: a cancelled
+ * report carries no verdict, so no call site invokes this on one.
+ */
+export function renderFindings(input: FindingsInput): string {
+  const {
+    report,
+    reviewState,
+    reviewMissing,
+    uncovered,
+    preflightOpen,
+    preflightTasks,
+    weakenings,
+    budget,
+  } = input;
+  // Hardening (review): the config schema guarantees a positive int, but
+  // the input is constructible directly — clamp so shown rows + overflow
+  // always sum to the headline. Budget 0 renders the count with no rows.
+  const cap = Number.isFinite(budget) ? Math.max(0, Math.floor(budget)) : 0;
+  const rows: string[] = [];
+  for (const step of report.failedSteps) {
+    // Defensive: a non-failure never renders as blocking, regardless of
+    // what the caller placed in failedSteps.
+    if (step.skipped) continue;
+    const result = step.result;
+    if (result !== undefined && !result.timedOut && result.exitCode === 0) continue;
+    rows.push(`- [gate] ${step.name} ${describeStepOutcome(step)}`);
+  }
+  if (preflightOpen) {
+    for (const task of preflightTasks) {
+      rows.push(`- [preflight] ${task} not recorded`);
+    }
+  }
+  if (reviewMissing) {
+    const shown = uncovered.slice(0, MAX_UNCOVERED_PER_ROW);
+    const overflow =
+      uncovered.length > shown.length ? ` (+${uncovered.length - shown.length} more)` : "";
+    rows.push(
+      `- [review] artifact ${reviewState}` +
+        (uncovered.length > 0 ? ` — uncovered: ${shown.join(", ")}${overflow}` : ""),
+    );
+  }
+  for (const weakening of weakenings) {
+    rows.push(`- [weakened] ${weakening}`);
+  }
+  if (rows.length === 0) return "";
+  const lines = [`Findings (${rows.length} blocking):`, ...rows.slice(0, cap)];
+  if (rows.length > cap) {
+    lines.push(`- +${rows.length - cap} more (see full text above)`);
+  }
+  // The single failure's row must be visible: behind the overflow line
+  // there is no row to act on (only reachable with a degenerate budget —
+  // a sole reason implies rows are all its own).
+  const rerun = rows.length > cap ? undefined : renderRerun(input);
+  if (rerun !== undefined) lines.push(rerun);
+  return lines.join("\n");
+}
+
+/**
+ * Mechanical trailer join (not a second renderer — rows come only from
+ * `renderFindings`): empty findings return the summary untouched.
+ */
+export function appendFindingsBlock(summary: string, findings: string): string {
+  return findings === "" ? summary : `${summary}\n\n${findings}`;
 }
 
 /**
@@ -1390,7 +1527,24 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
         skipped: false,
         weakenings,
         ok: false,
-        summary: staleSummary,
+        summary: appendFindingsBlock(
+          staleSummary,
+          renderFindings({
+            report: {
+              ran: true,
+              steps: [stabilityStep],
+              ok: false,
+              failedSteps: [stabilityStep],
+            },
+            reviewState: "present",
+            reviewMissing: false,
+            uncovered: [],
+            preflightOpen: false,
+            preflightTasks: [],
+            weakenings,
+            budget: config.gate.findings_budget,
+          }),
+        ),
         cache: "cleared",
       };
     }
@@ -1504,7 +1658,20 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
           : effectiveReport.ran
             ? `completion gate passed\n${summarizeGate(effectiveReport)}`
             : `completion gate passed (${effectiveReport.reason ?? "nothing to run"})`;
-  const summary = weakened ? `${weakeningSection(weakenings)}\n\n${baseSummary}` : baseSummary;
+  const findings = renderFindings({
+    report: effectiveReport,
+    reviewState,
+    reviewMissing,
+    uncovered: reviewAssessment.uncovered,
+    preflightOpen,
+    preflightTasks: config.preflight,
+    weakenings,
+    budget: config.gate.findings_budget,
+  });
+  const summary = appendFindingsBlock(
+    `${weakened ? `${weakeningSection(weakenings)}\n\n` : ""}${baseSummary}`,
+    findings,
+  );
   if (deps.passCache !== undefined) {
     // A cancelled evaluation stores nothing: an unreadable-at-abort tree
     // can never prove a pass (plan 33 WP-13).

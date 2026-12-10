@@ -105,6 +105,7 @@ describe("writeDetectedConfig", () => {
     const content = await readFile(join(dir, ".dev-framework.yml"), "utf8");
     expect(content).toContain("profile: standard");
     expect(content).toContain("protect:");
+    expect(content).toContain("# findings_budget: 10");
   });
 
   it("detects Go tooling when go.mod is present", async () => {
