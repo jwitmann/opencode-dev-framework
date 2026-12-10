@@ -32,6 +32,26 @@ These principles guide every mechanism in this plugin:
 - **Evidence over heuristics.** The gate reads tool exit codes and reviewer judgment — it never scans agent prose for forbidden phrases. A duty stated positively ("run the suite, write the review") has no wording to false-positive on.
 - **One job.** This plugin enforces dev discipline: verification, review, guardrails. It runs your tools instead of replacing them, and leaves unrelated concerns (like secret handling) to dedicated plugins. Every control family bundled into one engine is a new family of false positives.
 
+## What you can use it for
+
+- **Stop agents declaring victory early.** The completion gate runs your
+  real typecheck/tests/lint when the session goes idle and blocks
+  finishing until they pass — no more "done" with a red tree.
+  See [Enforcement](docs/user/enforcement.md).
+- **Make review actually happen.** A review duty with read-only reviewers,
+  plus verified goals that need a tool-result PASS on the final tree.
+  See [Verified goals](docs/user/verified-goals.md).
+- **Fence off the dangerous parts.** Protected paths and
+  dangerous-command guardrails stop bad edits before they land.
+  See [Enforcement](docs/user/enforcement.md).
+- **Adopt a legacy-red repo.** Accepted-failure baselines let today's
+  failures pass by name while anything new blocks; narrow the list as
+  you fix things.
+  See [Accepted failures](docs/user/enforcement.md#accepted-failures-failure-baseline).
+- **Roll out to a team.** Profiles (`advisory` → `strict`), shared
+  config, per-project state, one setup flow.
+  See [Team setup](docs/user/team-setup.md).
+
 ## Install
 
 **On OpenCode:**
