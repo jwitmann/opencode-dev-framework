@@ -1012,8 +1012,16 @@ export async function pruneBaseline(directory: string, run: RunCommand): Promise
   };
 }
 
-export const BASELINE_GITIGNORE = "*\n!baseline.json\n";
-
+/**
+ * Dir-local ignore for `.dev-framework/`: everything local by default,
+ * with explicit carve-outs for the files teams commit. `hardening.md`
+ * is agent-drafted but team-reviewed (see team-setup); `baseline.json`
+ * is the committed failure baseline; the gitignore itself must stay
+ * visible so fresh checkouts can commit it (a self-ignored scaffold
+ * would silently never arrive). Verified: git honors the negations and
+ * would otherwise ignore the gitignore file itself.
+ */
+export const BASELINE_GITIGNORE = "*\n!baseline.json\n!hardening.md\n!.gitignore\n";
 /**
  * Ensure the dir-local baseline gitignore (plan 38 §6, DECIDED option
  * (a)): committed baseline carved out of local-only framework state.
@@ -1021,13 +1029,17 @@ export const BASELINE_GITIGNORE = "*\n!baseline.json\n";
  */
 export async function ensureBaselineGitignore(directory: string): Promise<"created" | "kept"> {
   const absPath = join(directory, ".dev-framework", ".gitignore");
-  try {
-    await fs.readFile(absPath, "utf8");
-    return "kept";
-  } catch (error) {
-    if ((error as { code?: unknown })?.code !== "ENOENT") throw error;
-  }
+  if (await fileExists(absPath)) return "kept";
   await fs.mkdir(dirname(absPath), { recursive: true });
   await fs.writeFile(absPath, BASELINE_GITIGNORE, "utf8");
   return "created";
+}
+
+/**
+ * Report-only framework-dir hygiene for `df status`: whether the
+ * dir-local gitignore exists. Never writes — healing is `df init`
+ * (re-runs are safe), `df-update`, or `df baseline --write`.
+ */
+export async function frameworkHygieneStatus(directory: string): Promise<{ gitignore: boolean }> {
+  return { gitignore: await fileExists(join(directory, ".dev-framework", ".gitignore")) };
 }

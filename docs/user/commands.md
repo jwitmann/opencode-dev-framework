@@ -43,7 +43,10 @@ non-interactive runs. It uses the same scaffold, detection, and trial-run, with
 scaffolding is documented in the relevant adapter manual.
 
 `df-update` applies installed-template drift in one call: the invocation
-is the consent, so there is no per-file approval. Overwritten files are
+is the consent, so there is no per-file approval. It also ensures the
+framework `.dev-framework/.gitignore` on every run, drift or not, so
+session state stays ignored on long-lived checkouts (committed baseline
+and hardening stay visible). Overwritten files are
 backed up first to `.dev-framework/backup/` (a single backup, replaced on
 each run — history would be clutter for an explicitly triggered
 operation). Deployment-relative globs in `update.exclude` are left alone

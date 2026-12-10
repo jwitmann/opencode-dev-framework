@@ -59,6 +59,32 @@ The snapshot is never re-baselined, including across profile switches, so a
 downgrade reads as the weakening it is. Command-text edits are deliberately
 excluded from the diff.
 
+## Accepted failures (failure baseline)
+
+A legacy-red repo can adopt the gate without fixing everything first:
+`df baseline --write` records the current (check × file) failure pairs in
+the committed `.dev-framework/baseline.json`, and the gate passes with a
+note naming the accepted pair on every run — while blocking on anything
+new (a new failing file or check). New errors inside an already-failing
+file are not "new" at this granularity; line-level findings would require
+per-tool output parsing.
+
+Rules that keep the acceptance honest:
+
+- **Print-first consent.** `df baseline` prints; only `--write` writes,
+  and `df baseline --prune` removes stale entries but never adds. The
+  file is reviewed like code — including the `reason` on each entry.
+- **Lint-only in v1.** Any other check name fails closed at config load;
+  accepting failing tests needs a separate, explicit decision.
+- **Staleness is loud.** A fixed entry is reported every run until
+  pruned. `stale: "fail"` turns the report into a block naming the prune
+  command; `prune: "auto"` removes fixed entries (removal only, logged).
+  Under `advisory` a fail degrades to a notice — advisory never blocks.
+- **Red trees keep verifying live.** A baselined pass never populates
+  the pass cache: every idle re-runs the gate, at full gate cost, so
+  continuous proof replaces one-time acceptance. `advisory`/`off` never
+  consult the baseline at all.
+
 ## Secrets
 
 Guardrails block secret *writes* — `.env`, key files, and your own globs via

@@ -13,6 +13,7 @@ import { dirname, join } from "node:path";
 import { compileGlobMatchers } from "./command-utils.js";
 import {
   DSH_SKILL_ROOTS,
+  ensureBaselineGitignore,
   readFileSafe,
   statusMirror,
   statusTemplates,
@@ -389,6 +390,11 @@ export interface UpdateCommandDeps {
 export async function runUpdateCommand(deps: UpdateCommandDeps): Promise<boolean> {
   const drift = await checkTemplateUpdates(deps.directory, deps.skillMirrorRoot, deps.exclude);
   deps.checkAlive();
+  // Framework-dir hygiene rides every update run (drift or not): the
+  // invocation already consents to framework-dir management (backup/),
+  // and the file is behaviorless ignore scaffolding. Silent when
+  // current — the drift report below covers template changes only.
+  await ensureBaselineGitignore(deps.directory);
   if (drift.refresh.length === 0 && drift.add.length === 0) {
     return false;
   }

@@ -13,6 +13,7 @@ import {
   formatBriefSkipped,
   formatTrialRun,
   formatWizardBrief,
+  frameworkHygieneStatus,
   installTemplates,
   mirrorSkillsToDsh,
   printBaseline,
@@ -232,6 +233,10 @@ async function main() {
       ...formatList("Different", status.different),
     ]) {
       console.log(line);
+    }
+    const hygiene = await frameworkHygieneStatus(targetDir);
+    if (!hygiene.gitignore) {
+      console.log("Framework dir: .dev-framework/.gitignore missing — run `df init` to heal");
     }
     return;
   }

@@ -5,10 +5,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { clearConfigCache, loadConfig } from "../src/core/config";
 import type { CommandResult, RunCommand, RunCommandOptions } from "../src/core/host";
 import {
+  BASELINE_GITIGNORE,
   buildWizardBrief,
   ensureBaselineGitignore,
   formatTrialRun,
   formatWizardBrief,
+  frameworkHygieneStatus,
   installTemplates,
   listMakefileTargets,
   listTemplateFiles,
@@ -580,9 +582,7 @@ describe("df baseline (plan 38)", () => {
     expect(first.kept).toBe(0);
     const stored = JSON.parse(await readFile(join(dir, ".dev-framework/baseline.json"), "utf8"));
     expect(stored.entries).toHaveLength(1);
-    expect(await readFile(join(dir, ".dev-framework/.gitignore"), "utf8")).toBe(
-      "*\n!baseline.json\n",
-    );
+    expect(await readFile(join(dir, ".dev-framework/.gitignore"), "utf8")).toBe(BASELINE_GITIGNORE);
     // Second write keeps the curated reason instead of the TODO placeholder.
     const second = await writeBaseline(dir, run);
     expect(second).toEqual({ path: join(dir, ".dev-framework/baseline.json"), added: 0, kept: 1 });
@@ -623,12 +623,20 @@ describe("df baseline (plan 38)", () => {
 
   it("ensureBaselineGitignore creates once and never overwrites", async () => {
     expect(await ensureBaselineGitignore(dir)).toBe("created");
-    expect(await readFile(join(dir, ".dev-framework/.gitignore"), "utf8")).toBe(
-      "*\n!baseline.json\n",
-    );
+    expect(await readFile(join(dir, ".dev-framework/.gitignore"), "utf8")).toBe(BASELINE_GITIGNORE);
     expect(await ensureBaselineGitignore(dir)).toBe("kept");
     await writeFile(join(dir, ".dev-framework/.gitignore"), "custom\n", "utf8");
     expect(await ensureBaselineGitignore(dir)).toBe("kept");
     expect(await readFile(join(dir, ".dev-framework/.gitignore"), "utf8")).toBe("custom\n");
+  });
+
+  it("keeps the committed files visible to git", () => {
+    expect(BASELINE_GITIGNORE).toBe("*\n!baseline.json\n!hardening.md\n!.gitignore\n");
+  });
+
+  it("frameworkHygieneStatus reports presence without writing", async () => {
+    expect(await frameworkHygieneStatus(dir)).toEqual({ gitignore: false });
+    await ensureBaselineGitignore(dir);
+    expect(await frameworkHygieneStatus(dir)).toEqual({ gitignore: true });
   });
 });

@@ -20,12 +20,15 @@ blocking on anything new. Opt-in and inert by default: no
 - No `test`/`typecheck` baselining in v1 (fail-closed validation).
 - No line-level findings (Feature B treadmill explicitly deferred).
 - `df init` scaffolds the behaviorless `.dev-framework/.gitignore`
-  (`*` + `!baseline.json`) skip-if-exists, never overwrite — per the
-  DECIDED option (a) in plan 36. Ignore files change no gate behavior,
-  so this is not new setup under the ground rule; as a side effect it
-  silences `review.md` / `runtime-status.json` untracked noise for all
-  scaffolded repos. `df baseline --write` ensures the same file for
-  repos scaffolded before this change.
+  (`*` + negations for the committed files, see §6) skip-if-exists,
+  never overwrite — per the DECIDED option (a) in plan 36. Ignore files
+  change no gate behavior, so this is not new setup under the ground
+  rule. `df-update` ensures the same file on every run (drift or not —
+  the invocation already consents to framework-dir management), and
+  `df status` reports when it is missing (heal via `df init`) — so
+  long-lived checkouts that predate the scaffold heal without a
+  re-init. `df baseline --write` ensures it too, for repos that adopt
+  the baseline before any init/update run.
 - No pass-cache population for baselined passes (red tree re-verifies
   live every idle; the spawn cost is the design, plan 36 §State).
 
@@ -245,11 +248,16 @@ Steps:
 - `df baseline --write [dir]` — same evaluation; merge proposed into
   the existing file (or create; existing keys win per
   `mergeBaselineEntries` — print "N new, M kept"); ensure
-  `.dev-framework/` + `.dev-framework/.gitignore`
-  (`*\n!baseline.json\n`) when absent
-  (`df init` scaffolds it for new repos; `--write` covers older ones);
+  `.dev-framework/` + the dir-local gitignore (content:
+  `BASELINE_GITIGNORE`) when absent (`df init` scaffolds it for new
+  repos, `df-update` for existing ones; `--write` covers the rest);
   refuse to merge into a corrupt file (explicit error, no clobber);
-  print written path + entry count.
+  print written path + entry count. `BASELINE_GITIGNORE` =
+  `*\n!baseline.json\n!hardening.md\n!.gitignore\n` — `hardening.md`
+  is agent-drafted but team-reviewed (team-setup commits it), so the
+  bare `*` must not hide it; the self-negation keeps the scaffold
+  committable (verified: git would otherwise ignore the gitignore file
+  itself, and honors all three negations).
 - `df baseline --prune [dir]` — same evaluation; compute
   `fullyStaleEntries`; remove (never add); log each removal; print
   remaining count. Exit 0 even when nothing is stale ("nothing to
@@ -326,7 +334,13 @@ evidence. Fresh artifact naming every changed file.
   sorted for stable diffs).
 - `df init` scaffolding the dir-local gitignore is behaviorless
   ignore hygiene (no gate behavior changes), not new setup — conforms
-  to DECIDED option (a); no parked item remains.
+  to DECIDED option (a). Amendment (user-requested gap fix): `df-update`
+  ensures the same file on every run and `df status` reports when it is
+  missing, so pre-scaffold checkouts heal without a re-init; no parked
+  item remains.
+- Legacy-home repos (`.opencode/opencode-dev-framework/` state dir)
+  are out of scope: the neutral `.dev-framework/` home is canonical;
+  migration carries the scaffold.
 - Tracker-only pairs: the CLI captures the git-visible tree, so a
   policy pair containing tracker-only files (live-session edits to
   gate-ignored paths) can never match a CLI-generated entry. Escape

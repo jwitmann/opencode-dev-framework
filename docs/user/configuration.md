@@ -68,6 +68,18 @@ gate:
   #     command: "./scripts/check-migrations.sh"
   #     timeout: 120
 
+  # Optional: accepted pre-existing failures (legacy-red adoption).
+  # `df baseline --write` records the current (check × file) pairs into
+  # .dev-framework/baseline.json; the gate passes with a naming note on
+  # accepted pairs and blocks on anything new. v1 honors `lint` only —
+  # any other check name fails closed at load. stale: notify (default)
+  # reports fixed entries, "fail" blocks on them; prune: manual (default)
+  # keeps entries until `df baseline --prune`, "auto" removes them when
+  # fixed. Commit the file; review each reason like code.
+  # baseline:
+  #   file: .dev-framework/baseline.json
+  #   checks: [lint]
+
 # Optional: template-update policy. Globs match deployment-relative paths;
 # listed files are left alone entirely — never reported as drift, never
 # written. Convenient for trees you maintain yourself. Empty (default)

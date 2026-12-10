@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  BASELINE_GITIGNORE,
   installTemplates,
   invalidatePackageCaches,
   listTemplateFiles,
@@ -323,6 +324,15 @@ describe("runUpdateCommand", () => {
     const d = deps();
     await expect(runUpdateCommand(d.base)).resolves.toBe(false);
     expect(d.delivered).toHaveLength(0);
+  });
+
+  it("ensures the framework gitignore even with no drift", async () => {
+    await installAll();
+    const d = deps();
+    await expect(runUpdateCommand(d.base)).resolves.toBe(false);
+    expect(await readFile(join(dir, ".dev-framework", ".gitignore"), "utf8")).toBe(
+      BASELINE_GITIGNORE,
+    );
   });
 
   it("installs templates on an empty tree (the call is the consent)", async () => {

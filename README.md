@@ -192,7 +192,7 @@ agent-tool contracts. Details:
 - **Pre-flight gate (optional).** Denies edits until the agent records
   required upfront research.
 - **Custom tools + CLI.** `dev_framework_*` tools for in-agent use;
-  `df init [--dsh] / profile / status / version / install-dsh --profile <name>`
+  `df init [--dsh] / profile / status / version / install-dsh --profile <name> / baseline [--write|--prune]`
   from the shell (children may not invoke gate tools — deny + redirect).
 
 ## Minimal configuration
