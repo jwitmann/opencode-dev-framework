@@ -187,6 +187,12 @@ agent-tool contracts. Details:
   zero progress). On DSH the same verdict runs pre-terminal in the same
   turn — no re-prompt round-trip. Scratch and generated files can skip
   evaluation via `gate.ignore` or `/df-ignore`.
+- **Blocked-output findings.** Every non-pass summary ends with a
+  `Findings` trailer — one row per blocking reason, capped with an
+  overflow pointer, plus a `Rerun:` line for the single-failure case.
+- **Accepted failures (optional).** Legacy-red repos adopt via
+  `df baseline --write`: accepted (check × file) pairs pass with a
+  naming note while anything new still blocks.
 - **Verified goals (`/df-goal`).** Wraps a task in native `/goal` with a
   verification contract the reviewer weighs as evidence.
 - **Pre-flight gate (optional).** Denies edits until the agent records
