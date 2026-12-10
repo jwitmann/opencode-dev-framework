@@ -78,9 +78,9 @@ always passed as an explicit `--model` flag — never the backend default.
 4. Verify the loop evidence: `gate-counters` log lines show the
    block → block → block → pass sequence, and `.dev-framework/review.md`
    in the worktree names the session's changes and postdates its edits.
-5. Record the run (date, model, tag candidate, milestones observed, any
-   deviation) in `docs/dev/release-checks.md`, then clean up with the
-   printed `git worktree remove --force` command.
+5. Clean up with the printed `git worktree remove --force` command. The
+   tag is the record: a pushed tag means the loop passed — there is no
+   receipts file to maintain.
 
 A run that does not complete the loop fails the release: fix the product
 first, then re-run the check. A red condition the agent cannot satisfy

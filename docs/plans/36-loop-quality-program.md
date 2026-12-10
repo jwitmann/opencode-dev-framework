@@ -390,7 +390,8 @@ pinned model `kimi-code-plan-global/kimi-for-coding` (explicit `--model`,
 never backend default); sandbox is both: `scripts/live-check-setup.sh`
 generates the red condition (standard profile, test `false`, no artifact)
 in a scratch detached worktree of this repo — dogfood realism with no
-committed fixture to rot. Receipts log: `docs/dev/release-checks.md`.
+committed fixture to rot. No receipts file: a pushed tag means the
+loop passed — per-release receipt commits are process theater.
 Run by the maintainer pre-tag; a loop that does not complete fails the
 release, a broken setup fails the tooling (never the release).
 
