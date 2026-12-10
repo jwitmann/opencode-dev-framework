@@ -10,9 +10,9 @@
  * breaking the gate.
  *
  * Stored values are only block counts (`number`) and stuck-detection
- * snapshots (`{ signature, files, repeats }` — step names and relative
- * paths, no file contents). Never store secrets, prompts, or file contents
- * here.
+ * snapshots (`{ signature, files, repeats }`, plus optional `stoodDownKey`
+ * `/reuses` standdown-memory fields — step names and relative paths, no
+ * file contents). Never store secrets, prompts, or file contents here.
  *
  * Key namespacing: counts are keyed `df:blocks:<sessionID>`, snapshots
  * `df:stuck:<sessionID>` (OpenCode session IDs are globally unique, so
@@ -141,6 +141,11 @@ export interface StuckSnapshot {
    * standdown, as 64 lowercase hex. While set, an evaluation finding the
    * identical fingerprint stays silent instead of re-blocking. Absent on old
    * persisted entries, which behave exactly as before (no memory).
+   *
+   * `files` doubles as the memory's file list: the key is always computed
+   * over it, and the check reunites it with the rediscovery (tracker-only
+   * files are undiscoverable after the standdown clears the tracker). No
+   * second persisted list — the two can never diverge.
    */
   stoodDownKey?: string;
   /** Consecutive silent reuses served from `stoodDownKey` so far. */

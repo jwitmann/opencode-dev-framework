@@ -1506,11 +1506,14 @@ describe("evaluateCompletion", () => {
   /**
    * Shared failing-gate deps (plan 35): git keeps reporting the dirt so a
    * post-standdown tracker clear still rediscovers the same tree; results
-   * are mutable for flake tests; `memo` wires a failure memo.
+   * are mutable for flake tests; `memo` wires a failure memo. `gitFiles`
+   * overrides what git reports (default: `files`) — pass `[]` to simulate
+   * git-silent (gitignored) dirt the tracker alone can see.
    */
   async function failDeps(
     opts: {
       files?: string[];
+      gitFiles?: string[];
       results?: Map<string, number>;
       advisory?: boolean;
       memo?: boolean;
@@ -1520,7 +1523,7 @@ describe("evaluateCompletion", () => {
     await writeArtifact(REVIEW_ARTIFACT_REL);
     const { calls, run } = stubRun((cmd) =>
       cmd[0] === "git"
-        ? { stdout: files.map((f) => ` M ${f}\n`).join("") }
+        ? { stdout: (opts.gitFiles ?? files).map((f) => ` M ${f}\n`).join("") }
         : cmd[0] === "false"
           ? { exitCode: opts.results?.get("false") ?? 1 }
           : {},
@@ -1592,6 +1595,79 @@ describe("evaluateCompletion", () => {
       expect(built.gateRuns()).toBeGreaterThan(runsBefore);
       expect(sixth.decision).toBe("standdown");
       if (sixth.decision === "standdown") expect(sixth.reason).toBe("gate");
+    });
+
+    it("stays silent on an identical tracker-only tree after standdown", async () => {
+      const ignored = "scratch/notes.md";
+      await mkdir(join(dir, "scratch"), { recursive: true });
+      await writeFile(join(dir, ignored), "session scratch\n");
+      const built = await failDeps({ files: [ignored], gitFiles: [] });
+      expect((await evaluateCompletion(built.deps)).decision).toBe("blocked");
+      expect((await evaluateCompletion(built.deps)).decision).toBe("blocked");
+      expect((await evaluateCompletion(built.deps)).decision).toBe("standdown");
+      // The memory's file list is the snapshot's files: the key is computed
+      // over it, so the check can reunite it with the rediscovery.
+      const snapshot = await built.deps.stuckSnapshots.get("s1");
+      expect(snapshot?.stoodDownKey).toMatch(/^[0-9a-f]{64}$/);
+      expect(snapshot?.files).toEqual([ignored]);
+      // Tracker cleared at standdown and git is silent: the tree is identical,
+      // so the memory must settle before the empty-tree skip can pass it.
+      expect(built.tracker.getChangedFiles()).toEqual([]);
+      const runsBefore = built.gateRuns();
+      const countersBefore = built.entries.filter((e) => e.message === "gate-counters").length;
+      const fourth = await evaluateCompletion(built.deps);
+      expect(fourth.decision).toBe("standdown");
+      expect(built.gateRuns()).toBe(runsBefore);
+      expect(built.entries.filter((e) => e.message === "gate-counters")).toHaveLength(
+        countersBefore,
+      );
+      if (fourth.decision === "standdown") {
+        expect(fourth.reason).toBe("gate");
+        expect(fourth.summary).toContain("STILL unmet");
+      }
+      // The memory survives the silent reuse instead of being cleared.
+      expect((await built.deps.stuckSnapshots.get("s1"))?.stoodDownKey).toBe(
+        snapshot?.stoodDownKey,
+      );
+    });
+
+    it("re-evaluates after the ignored file changes", async () => {
+      const ignored = "scratch/notes.md";
+      await mkdir(join(dir, "scratch"), { recursive: true });
+      await writeFile(join(dir, ignored), "session scratch\n");
+      const built = await failDeps({ files: [ignored], gitFiles: [] });
+      expect((await evaluateCompletion(built.deps)).decision).toBe("blocked");
+      expect((await evaluateCompletion(built.deps)).decision).toBe("blocked");
+      expect((await evaluateCompletion(built.deps)).decision).toBe("standdown");
+      const runsBefore = built.gateRuns();
+      await writeFile(join(dir, ignored), "changed\n");
+      // A session edit reaches the tracker through the tool hooks; the disk
+      // write above bypasses them, so re-add the file like a hook would.
+      built.tracker.add(ignored);
+      const next = await evaluateCompletion(built.deps);
+      expect(built.gateRuns()).toBeGreaterThan(runsBefore);
+      // Same failure, no progress: live commands re-run, then stand down again.
+      expect(next.decision).toBe("standdown");
+    });
+
+    it("re-evaluates after the ignored file is deleted", async () => {
+      const ignored = "scratch/notes.md";
+      await mkdir(join(dir, "scratch"), { recursive: true });
+      await writeFile(join(dir, ignored), "session scratch\n");
+      const built = await failDeps({ files: [ignored], gitFiles: [] });
+      expect((await evaluateCompletion(built.deps)).decision).toBe("blocked");
+      expect((await evaluateCompletion(built.deps)).decision).toBe("blocked");
+      expect((await evaluateCompletion(built.deps)).decision).toBe("standdown");
+      const runsBefore = built.gateRuns();
+      await rm(join(dir, ignored));
+      // Same hook simulation as above: the tracker reports the deletion even
+      // though git cannot see it.
+      built.tracker.add(ignored);
+      const next = await evaluateCompletion(built.deps);
+      // A deletion fingerprints differently from the recorded content, so the
+      // memory misses and the tree re-evaluates instead of staying silent.
+      expect(built.gateRuns()).toBeGreaterThan(runsBefore);
+      expect(next.decision).toBe("standdown");
     });
   });
 

@@ -1588,15 +1588,17 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
   // them (a profile switch still re-evaluates). Any fingerprint mismatch
   // (edits, config change, review rewrite) falls through to the normal path.
   //
-  // Tracker-only (gitignored) files are invisible to the rediscovery below:
-  // with the tracker cleared at standdown and nothing in Git, the memory
-  // never matches and the gate keeps its pre-35 behavior for those trees.
+  // The snapshot's file list reunites with the rediscovery below: the key
+  // is always computed over snapshot.files, and tracker-only (gitignored)
+  // files are invisible to git while the tracker was cleared at standdown —
+  // without them an identical tree would key differently, miss, and fall
+  // into the empty-tree skip, passing on a still-unmet requirement.
   if (config.gate.block_on_failure && policySnapshotBefore?.stoodDownKey !== undefined) {
     const memoryFiles = filterGateIgnored(
       config,
       deps.sessionIgnores ?? [],
       mergeChangedFiles(
-        tracker.getChangedFiles(),
+        [...tracker.getChangedFiles(), ...policySnapshotBefore.files],
         await gitChangedFiles(run, directory, deps.signal),
       ),
       directory,
@@ -1872,7 +1874,9 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
     }
     // Standdown memory (plan 35): remember the exact tree so identical
     // follow-up idles stay silent instead of re-blocking. Null (unreadable
-    // input) keeps today's clear — an unprovable tree must re-evaluate.
+    // input) keeps today's clear — an unprovable tree must re-evaluate. The
+    // key is computed over `files`, which the check reunites with the
+    // rediscovery (tracker-only files are undiscoverable once cleared).
     const standdownKey = await stoodDownKeyFor(config, directory, files, inspection.reviewRequired);
     if (standdownKey === null) {
       await stuckSnapshots.clear(sessionID);

@@ -108,9 +108,15 @@ safe to a live re-run.
   DSH/Pi inherit it through the same path with identical semantics.
 - Known residuals (fail-closed, self-healing, documented, not fixed): manual
   `/df-verify` passes do not clear the session memo (the memo is unreachable
-  from that path; the reuse budget bounds the stale window to two idles);
-  tracker-only (gitignored) trees never match the standdown memory, so they
-  keep pre-35 behavior.
+  from that path; the reuse budget bounds the stale window to two idles).
+- Follow-up (fixed 2026-12-10): tracker-only (gitignored) trees never matched
+  the standdown memory — the tracker was cleared at standdown and git cannot
+  rediscover them, so the check key missed and the empty-tree skip passed a
+  still-unmet requirement while clearing the memory. The check now reunites
+  the snapshot's file list (which the key is always computed over) with the
+  rediscovery before re-fingerprinting — no second persisted list. Any change
+  (edit/delete/new file/config/review) still misses into a full evaluation;
+  corrupt entries fail closed to missing as before.
 
 ## 6. Fail-before tests
 
@@ -132,6 +138,12 @@ safe to a live re-run.
 7. Test run leaves the production log file untouched (verified by
    observation: prod log mtime/size unchanged across a run; not suite-pinned
    since it asserts on ambient environment state).
+8. Standdown on a tracker-only (git-silent) tree, then an identical idle →
+   silent standdown with zero gate commands (no false pass, memory survives).
+9. Same setup, then edit the ignored file through the tracker → memory
+   misses, live commands re-run.
+10. Same setup, then delete the ignored file through the tracker → deletion
+    markers differ from recorded content, memory misses, live re-evaluation.
 
 ## 7. Delivery
 
