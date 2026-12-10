@@ -6,6 +6,33 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [v1.19.0] - 2026-12-10
+
+### Features
+
+- add efficiency benchmark harness (plan 37) ([`9103d5e`](https://github.com/jwitmann/opencode-dev-framework/commit/9103d5e54d2bddac72ce8e841d0b1ef6837c40c1))
+- df baseline acceptance for legacy-red repos (plan 38) ([`06f974d`](https://github.com/jwitmann/opencode-dev-framework/commit/06f974d6f9a90564db64cb92b50c185f35123a6d))
+- fixture-blessed golden tests for rendering-shaped output (plan 39) ([`55ada4d`](https://github.com/jwitmann/opencode-dev-framework/commit/55ada4d1ca10528c1885283f433d51130166f212))
+- gate findings block with rerun line and findings_budget knob ([`efa17b7`](https://github.com/jwitmann/opencode-dev-framework/commit/efa17b73b245f4b9dee91fdfe87c199c94dd4d83))
+- live-loop release check setup and pre-tag checklist ([`efe34e6`](https://github.com/jwitmann/opencode-dev-framework/commit/efe34e688eede55be4dd911470458e5b4be09e43))
+
+### Fixes
+
+- live-check wires built plugin, pins build agent ([`726e095`](https://github.com/jwitmann/opencode-dev-framework/commit/726e09507c914afdad8c3cc3d4fc19ada7482572))
+
+### Documentation
+
+- lock in loop-integrity standing rule, no domain rules ([`5453e68`](https://github.com/jwitmann/opencode-dev-framework/commit/5453e68889946e38c3d9eb56ae3d5b4b5fb5baf9))
+- third-party checkers as gate steps (custom-checks) ([`35e5890`](https://github.com/jwitmann/opencode-dev-framework/commit/35e58905e1d7aa8213418a90aebca4d8af46937a))
+- opt-in ground rule, standalone behavior unchanged ([`67c6181`](https://github.com/jwitmann/opencode-dev-framework/commit/67c618161f39dad8b688cf2a846a255f5c9c8754))
+- park effort sub-profile candidate in plan 36 ([`c72b871`](https://github.com/jwitmann/opencode-dev-framework/commit/c72b8717543be45e25030e3a885f6fd5ed417279))
+- two plan kinds, gospel discipline for implementation plans ([`5111d81`](https://github.com/jwitmann/opencode-dev-framework/commit/5111d81c4c7430e1b7f7382bcdd3760c11692476))
+- correctness prevails over effort limits, budgets never decide verdicts ([`bae25eb`](https://github.com/jwitmann/opencode-dev-framework/commit/bae25ebaf0f404dea2e1a05af8fbf00fee484c17))
+- user guide for df baseline; close framework-dir ignore gap ([`961176e`](https://github.com/jwitmann/opencode-dev-framework/commit/961176ecf4228d39282d765307511a2ded59f3db))
+- findings block, baseline command, golden/bench contributor workflow ([`ddd036f`](https://github.com/jwitmann/opencode-dev-framework/commit/ddd036f94897c5837154fd38237207fd65eca0d1))
+- front-door bullets for findings trailer and accepted failures ([`e70b6ad`](https://github.com/jwitmann/opencode-dev-framework/commit/e70b6ad46f5aa0b96161635576bfb520d85d4b58))
+- drop release receipts log, tag is the record ([`e73f3ef`](https://github.com/jwitmann/opencode-dev-framework/commit/e73f3ef5865b04262237cb5aa91eca0d222919b4))
+
 ## [v1.18.0] - 2026-12-10
 
 ### Features
