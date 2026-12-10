@@ -457,7 +457,7 @@ design carries the bright line above. Confirmed future member (2026-12-10):
 budget, bright-line-clean; folds into verbosity if effort ever ships
 rather than living beside it.
 
-### Mutation testing (Stryker) — CANDIDATE 2026-12-10
+### Mutation testing (Stryker) — ADOPTED MANUAL 2026-12-10
 
 **Idea.** Mutation testing is the automated version of the entailment
 judgment: it proves which assertions add detection power instead of
@@ -488,13 +488,15 @@ drops extra `-p` packages — use a `/tmp` sandbox install instead
 (core + runner + `typescript@5` for Stryker's own preprocessor; the
 repo's TS 7 and `node_modules` stay untouched).
 
-**Remaining questions for the decision.** Threshold (what score gates,
-and fail vs report — 71% on a well-tested module suggests per-file
-baselines, not a global bar); placement (per-push CI is out — extrapolates
-to 30–90 min full-repo; nightly/scheduled or changed-files-scoped, or a
-manual pre-release run like the live check with zero repo footprint);
-triage ownership (survivor mix is ~half signal — who separates equivalent
-mutants from real gaps). Not a replacement for the human entailment rule
+**Decision (2026-12-10): manual pre-release, report-only.** Per-push CI
+is out (extrapolates to 30–90 min full-repo); nightly adds machinery for
+a human judgment. Instead: `scripts/mutation-check.sh` (default base:
+latest tag) mutates changed `src` files from a `/tmp` sandbox — zero repo
+footprint, nothing in `package.json` — and the maintainer triages
+survivors by hand before tagging. No gate threshold: per-file baselines,
+not a global bar, and the survivor mix (~half noise) needs a human, not
+a verdict. Documented in "Scoped mutation check (pre-tag)" in
+`docs/dev/releasing.md`. Not a replacement for the human entailment rule
 at review time.
 
 ## Phase 2 (parked)

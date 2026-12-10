@@ -87,6 +87,20 @@ first, then re-run the check. A red condition the agent cannot satisfy
 (e.g. the setup itself is broken) fails the check tooling, not the
 release — fix the script and re-run.
 
+## Scoped mutation check (pre-tag, plan 36)
+
+The unit suite proves the tests pass, not that they would fail. Before
+tagging, run Stryker scoped to what changed: `./scripts/mutation-check.sh`
+(default base: latest tag) mutates `src` files changed since the base ref
+and runs the suite per mutant from a `/tmp` sandbox — zero repo footprint,
+nothing added to `package.json`.
+
+Triage the survivors by hand: branch/condition gaps are tests to write
+(the calibration spike on `baseline.ts` found 15 in a well-tested
+module); message-text and equivalent mutants (spreads, sorts of unique
+keys) are noise. There is no gate threshold — report-only, human decides.
+A run with no changed `src` files since the base exits clean immediately.
+
 ## One-time npm setup
 
 Trusted publishing (OIDC, no token), the `ci.yml` publish job, and the

@@ -5,6 +5,7 @@ import {
   type BaselineIO,
   baselineEntrySchema,
   baselineFileSchema,
+  baselinePairKey,
   checkIdentity,
   entryChecks,
   formatAcceptanceNote,
@@ -190,5 +191,119 @@ describe("load/write round-trip", () => {
     await expect(loadBaselineFile("/repo/bad.json", io)).rejects.toThrow("/repo/bad.json");
     files.set("/repo/bad.json", JSON.stringify({ version: 2, entries: [] }));
     await expect(loadBaselineFile("/repo/bad.json", io)).rejects.toThrow("/repo/bad.json");
+  });
+
+  it("distinguishes unreadable JSON from schema-invalid content", async () => {
+    const files = new Map<string, string>([
+      ["/repo/bad.json", "{ not json"],
+      ["/repo/wrong.json", JSON.stringify({ version: 9, entries: [] })],
+    ]);
+    const io = memoryIO(files);
+    await expect(loadBaselineFile("/repo/bad.json", io)).rejects.toThrow("(not JSON)");
+    await expect(loadBaselineFile("/repo/wrong.json", io)).rejects.toThrow("(schema)");
+  });
+
+  it("rethrows anything that is not an ENOENT-shaped read error", async () => {
+    for (const error of ["boom", null, undefined, {}, { code: "EACCES" }, { code: 2 }]) {
+      const io: BaselineIO = {
+        readFile: async () => {
+          throw error;
+        },
+        writeFile: async () => {},
+      };
+      await expect(loadBaselineFile("/repo/x.json", io)).rejects.toBe(error);
+    }
+    const enoent: BaselineIO = {
+      readFile: async () => {
+        throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+      },
+      writeFile: async () => {},
+    };
+    await expect(loadBaselineFile("/repo/x.json", enoent)).resolves.toBeNull();
+  });
+});
+
+describe("sameFiles order and mismatch (mutation-hardened)", () => {
+  const two: BaselineEntry[] = [
+    { ...ENTRY, signature: "gate:lint", files: ["src/b.ts", "src/a.ts"] },
+  ];
+
+  it("matches the same set regardless of order on either side", () => {
+    expect(matchBaselinePair(two, "gate:lint", ["src/b.ts", "src/a.ts"])).toEqual(two[0]);
+    expect(matchBaselinePair(two, "gate:lint", ["src/a.ts", "src/b.ts"])).toEqual(two[0]);
+  });
+
+  it("rejects equal-length sets with different files", () => {
+    expect(matchBaselinePair(two, "gate:lint", ["src/a.ts", "src/c.ts"])).toBeUndefined();
+  });
+});
+
+describe("entryChecks edge (mutation-hardened)", () => {
+  it("drops empty segments from trailing commas", () => {
+    expect(entryChecks({ ...ENTRY, signature: "gate:test," })).toEqual(["test"]);
+  });
+});
+
+describe("fullyStaleEntries ran-set (mutation-hardened)", () => {
+  it("counts only unskipped steps that produced a result as ran", () => {
+    const skippedWithResult = report([step("lint:src/a.ts", 1, true), step("test", 0)]);
+    expect(fullyStaleEntries([ENTRY], skippedWithResult)).toEqual([]);
+    const pending = report([step("lint:src/a.ts", undefined), step("test", 0)]);
+    expect(fullyStaleEntries([ENTRY], pending)).toEqual([]);
+  });
+
+  it("never reports checkless entries as stale", () => {
+    const checkless: BaselineEntry = { ...ENTRY, signature: "review:missing" };
+    const r = report([step("test", 0)]);
+    expect(fullyStaleEntries([checkless], r)).toEqual([]);
+  });
+});
+
+describe("multi-file notices (mutation-hardened)", () => {
+  const two: BaselineEntry = { ...ENTRY, signature: "gate:lint", files: ["src/b.ts", "src/a.ts"] };
+
+  it("sorts files and separates with comma-space", () => {
+    expect(formatAcceptanceNote(two)).toBe(
+      "Known failures accepted in baseline (gate:lint on src/a.ts, src/b.ts — accepted 2026-12-10 by X: legacy lint debt). 0 new failures.",
+    );
+  });
+
+  it("falls back to unknown attribution", () => {
+    const noBy: BaselineEntry = {
+      signature: ENTRY.signature,
+      files: ENTRY.files,
+      acceptedAt: ENTRY.acceptedAt,
+      reason: ENTRY.reason,
+    };
+    expect(formatAcceptanceNote(noBy)).toContain("by unknown:");
+  });
+
+  it("renders one prune line per entry joined by newlines", () => {
+    expect(formatStaleNotice([ENTRY, two])).toBe(
+      "Baseline entry gate:lint:src/a.ts on src/a.ts no longer fails — run `df baseline --prune`.\n" +
+        "Baseline entry gate:lint on src/a.ts, src/b.ts no longer fails — run `df baseline --prune`.",
+    );
+  });
+});
+
+describe("baselinePairKey (mutation-hardened)", () => {
+  it("keys a pair independent of file order with a collision-proof separator", () => {
+    const left = { signature: "gate:test", files: ["src/b.ts", "src/a.ts"] };
+    const right = { signature: "gate:test", files: ["src/a.ts", "src/b.ts"] };
+    expect(baselinePairKey(left)).toBe("gate:test\nsrc/a.ts\nsrc/b.ts");
+    expect(baselinePairKey(right)).toBe("gate:test\nsrc/a.ts\nsrc/b.ts");
+    expect(baselinePairKey({ signature: "gate:test", files: ["ab", "c"] })).not.toBe(
+      baselinePairKey({ signature: "gate:test", files: ["a", "bc"] }),
+    );
+  });
+});
+
+describe("mergeBaselineEntries ordering (mutation-hardened)", () => {
+  it("sorts scrambled inserts by pair key", () => {
+    const a: BaselineEntry = { ...ENTRY, signature: "gate:c", files: ["c"] };
+    const b: BaselineEntry = { ...ENTRY, signature: "gate:a", files: ["a"] };
+    const c: BaselineEntry = { ...ENTRY, signature: "gate:b", files: ["b"] };
+    const merged = mergeBaselineEntries([c, a, b], []);
+    expect(merged.map((entry) => entry.signature)).toEqual(["gate:a", "gate:b", "gate:c"]);
   });
 });
