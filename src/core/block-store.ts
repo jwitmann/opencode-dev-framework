@@ -136,6 +136,15 @@ export interface StuckSnapshot {
   signature: string;
   files: string[];
   repeats: number;
+  /**
+   * Standdown memory (plan 35): content fingerprint of the tree at the last
+   * standdown, as 64 lowercase hex. While set, an evaluation finding the
+   * identical fingerprint stays silent instead of re-blocking. Absent on old
+   * persisted entries, which behave exactly as before (no memory).
+   */
+  stoodDownKey?: string;
+  /** Consecutive silent reuses served from `stoodDownKey` so far. */
+  reuses?: number;
 }
 
 /** Accept only sane snapshots; anything else is treated as missing. */
@@ -147,11 +156,24 @@ function asSnapshot(value: unknown): StuckSnapshot | undefined {
   if (!Array.isArray(v.files) || !v.files.every((f) => typeof f === "string")) return undefined;
   if (typeof v.repeats !== "number" || !Number.isFinite(v.repeats) || v.repeats < 0)
     return undefined;
-  return {
+  const snapshot: StuckSnapshot = {
     signature: v.signature,
     files: [...(v.files as string[])].sort(),
     repeats: Math.floor(v.repeats),
   };
+  if (v.stoodDownKey !== undefined) {
+    if (typeof v.stoodDownKey !== "string" || !/^[0-9a-f]{64}$/.test(v.stoodDownKey)) {
+      return undefined;
+    }
+    snapshot.stoodDownKey = v.stoodDownKey;
+  }
+  if (v.reuses !== undefined) {
+    if (typeof v.reuses !== "number" || !Number.isFinite(v.reuses) || v.reuses < 0) {
+      return undefined;
+    }
+    snapshot.reuses = Math.floor(v.reuses);
+  }
+  return snapshot;
 }
 
 export interface StuckSnapshotStore {
@@ -189,11 +211,14 @@ export function createStuckSnapshotStore(
     if (storage == null) return;
     try {
       // Plain literal (not the interface): satisfies the Json param type.
-      await storage.set(stuckKey(sessionID), {
+      const stored: Record<string, unknown> = {
         signature: snapshot.signature,
         files: [...snapshot.files],
         repeats: snapshot.repeats,
-      });
+      };
+      if (snapshot.stoodDownKey !== undefined) stored.stoodDownKey = snapshot.stoodDownKey;
+      if (snapshot.reuses !== undefined) stored.reuses = snapshot.reuses;
+      await storage.set(stuckKey(sessionID), stored);
     } catch {
       degraded = true;
     }
@@ -208,6 +233,10 @@ export function createStuckSnapshotStore(
         signature: snapshot.signature,
         files: [...snapshot.files].sort(),
         repeats: Math.max(0, Math.floor(snapshot.repeats)),
+        ...(snapshot.stoodDownKey !== undefined ? { stoodDownKey: snapshot.stoodDownKey } : {}),
+        ...(snapshot.reuses !== undefined
+          ? { reuses: Math.max(0, Math.floor(snapshot.reuses)) }
+          : {}),
       });
     },
     async clear(sessionID: string): Promise<void> {

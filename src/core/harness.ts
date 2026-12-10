@@ -50,6 +50,7 @@ import {
   templateReviewMessage,
   thinReviewMessage,
 } from "./review.js";
+import type { SessionAttribution } from "./session-activity.js";
 import type { ResolvedConfig } from "./types.js";
 import { diffWeakening, type EnforceableSnapshot } from "./weakening.js";
 
@@ -102,6 +103,16 @@ export function childArtifactDenial(): string {
  * key: the profile stays the single enforcement axis.
  */
 export const NO_PROGRESS_REPEATS = 2;
+
+/**
+ * Standdown memory budget (plan 35): consecutive silent reuses served from
+ * a recorded standdown fingerprint before a forced full re-run. Bounds the
+ * flaky-command risk (a failure that would pass on re-run is delayed at most
+ * this many idles); review-stale suppressions share the cap so a rewritten
+ * review always forces re-evaluation. Hardcoded like `NO_PROGRESS_REPEATS`:
+ * the profile stays the single enforcement axis.
+ */
+export const MAX_STANDDOWN_REUSES = 2;
 
 export type ArtifactState = "missing" | "empty" | "present";
 
@@ -461,6 +472,14 @@ export function preflightBlockReason(
 export type CompletionVerdict =
   | { decision: "pass"; changedFiles: string[]; note?: string }
   | {
+      /** Dirty files are not attributed to this session; only the user can resolve them. */
+      decision: "notice";
+      changedFiles: string[];
+      summary: string;
+      /** False when this normalized path set already produced a notice. */
+      emit: boolean;
+    }
+  | {
       decision: "blocked";
       reason: "gate" | "review" | "preflight" | "weakened";
       summary: string;
@@ -516,6 +535,16 @@ export interface CompletionDeps {
    * `/df-verify`), the live contract evaluates as-is.
    */
   baseline?: EnforceableSnapshot;
+  /** Live session attribution; absent or uncertain retains the existing gate. */
+  sessionAttribution?: () => SessionAttribution;
+  /** Last delivered foreign-dirt path-set key per session (delivery dedupe only). */
+  noticeKeys?: Map<string, string>;
+  /**
+   * Failure memo owned by the session state (plan 35). `evaluateCompletion`
+   * forwards it to the inspection only on the blocking path, so advisory
+   * and manual evaluations always run live commands.
+   */
+  failureMemo?: FailureMemo;
 }
 
 function preflightOpenMessage(changedFiles: string[], tasks: string[]): string {
@@ -523,10 +552,21 @@ function preflightOpenMessage(changedFiles: string[], tasks: string[]): string {
   const listed = tasks.map((t, i) => `${i + 1}. ${t}`).join("\n");
   return (
     `opencode-dev-framework pre-flight tasks are not complete. ` +
-    `This session changed files:\n${files}\n\n` +
+    `Working-tree changed files:\n${files}\n\n` +
     `Before finishing, complete the following pre-flight tasks and write your findings to ${PREFLIGHT_ARTIFACT_REL}:\n\n` +
     `${listed}\n\n` +
     `This block lifts automatically once the artifact exists; the gate will re-run.`
+  );
+}
+
+function foreignDirtyTreeMessage(changedFiles: string[]): string {
+  const files = changedFiles.map((file) => `  - ${file}`).join("\n");
+  return (
+    "opencode-dev-framework — uncommitted working-tree changes are not attributed to this session:\n" +
+    `${files}\n\n` +
+    "No completion verification or peer review was run. These changes require a user decision: " +
+    "commit or stash changes you own, or explicitly configure gate.ignore / df-ignore for scratch output. " +
+    "The agent must not resolve another session's uncommitted work itself."
   );
 }
 
@@ -534,7 +574,7 @@ function reviewMissingMessage(changedFiles: string[]): string {
   const files = changedFiles.map((f) => `  - ${f}`).join("\n");
   return (
     `opencode-dev-framework completion gate — the peer-review loop has not run. ` +
-    `This session changed files:\n${files}\n\n` +
+    `Working-tree changed files:\n${files}\n\n` +
     `Per the delegation rule (40-delegation), before declaring done you must run the review ` +
     `cadence: style-enforcer on the changed files, then test-grounder (evidence: tests that ` +
     `fail without the change, commands that actually pass), and code-reviewer / pattern-guardian ` +
@@ -648,6 +688,24 @@ export interface InspectionDeps {
    * (`verifyGate`) never set this — they always run the commands.
    */
   reviewFirst?: boolean;
+  /** Live session attribution, consulted again after review-first awaits. */
+  sessionAttribution?: () => SessionAttribution;
+  /**
+   * Failure memo owned by the session state (plan 35). When set and the
+   * working tree still matches the last command failure (same content
+   * fingerprint the memo was recorded with), inspection replays the recorded
+   * failure without spawning gate commands — same verdict, summary, and
+   * reason as a live run. Any content/config/review change misses, and a
+   * bounded number of consecutive replays forces a live re-run, so flaky
+   * commands can still flip to pass. Absent (e.g. manual `/df-verify`), the
+   * commands always run.
+   *
+   * Production callers wire this together with `passCache`; memo-only
+   * inspections are test-only and skip revalidation (the pass-cache branch
+   * owns the stability re-check), so a memo-only caller settles on the
+   * pre-await file list.
+   */
+  failureMemo?: FailureMemo;
 }
 
 /**
@@ -665,6 +723,33 @@ export function createPassCache(): PassCache {
 }
 
 /**
+ * Last command failure, for redundant-suite suppression (plan 35). The key
+ * is the content fingerprint the failure was recorded with; a non-null key
+ * with its report replays the failure verbatim. Single slot per session
+ * state (pass-cache precedent): alternating failures on different trees
+ * thrash, which only costs the live runs that would have happened anyway.
+ */
+export interface FailureMemo {
+  fingerprint: string | null;
+  report: GateReport | null;
+  /** Consecutive replays served from the current fingerprint so far. */
+  reuses: number;
+}
+
+/**
+ * Consecutive failure replays before a forced live re-run (plan 35). Bounds
+ * the flaky-command risk: a failure that would pass on re-run is delayed at
+ * most this many idles. Hardcoded like `NO_PROGRESS_REPEATS`: the profile
+ * stays the single enforcement axis.
+ */
+export const MAX_FAILURE_REUSES = 2;
+
+/** Create an empty failure memo (one per session state). */
+export function createFailureMemo(): FailureMemo {
+  return { fingerprint: null, report: null, reuses: 0 };
+}
+
+/**
  * Plan 31 §10 observability: what the pass cache decided during one
  * inspection. Content-free by construction — categories only, never file
  * names, contents, or summaries — so the counters are safe to log and
@@ -673,7 +758,7 @@ export function createPassCache(): PassCache {
  * cleared (e.g. a vacuous pass, or an unreadable input that forced a
  * live run without touching the key).
  */
-export type CacheDecision = "hit" | "stored" | "cleared" | "miss" | "unused";
+export type CacheDecision = "hit" | "stored" | "cleared" | "miss" | "unused" | "bypassed";
 
 /**
  * Bound for parallel fingerprint/stat reads (plan 33 WP-11): four,
@@ -774,6 +859,30 @@ async function passCacheKey(
 }
 
 /**
+ * Standdown memory key (plan 35): fixed-size hash of the content fingerprint.
+ * Null when the tree cannot be proven unchanged (unreadable input) — the
+ * safe direction, matching `passCacheKey` semantics.
+ */
+async function stoodDownKeyFor(
+  config: ResolvedConfig,
+  directory: string,
+  changedFiles: string[],
+  reviewRequired: boolean,
+): Promise<string | null> {
+  const key = await passCacheKey(config, directory, changedFiles, reviewRequired);
+  if (key === null) return null;
+  return createHash("sha256").update(key).digest("hex");
+}
+
+/** Recover the verdict reason from a recorded stuck signature (1:1 mapping). */
+function reasonFromSignature(signature: string): "weakened" | "gate" | "preflight" | "review" {
+  if (signature.startsWith("weakened:")) return "weakened";
+  if (signature.startsWith("gate:")) return "gate";
+  if (signature === "preflight:open") return "preflight";
+  return "review";
+}
+
+/**
  * Fingerprint artifact candidate locations, including absence. Files hash
  * by content (see `fingerprintPath`); directories keep mtime/size so a
  * shadowing directory never silently disables caching. Content selection
@@ -807,16 +916,19 @@ async function fingerprintArtifactRels(
  * Plan 31 Proposal B — review-first deferral for automatic idle
  * evaluations in a blocking profile. Reads the cheap duties (weakening is
  * computed by the caller — pure, no awaits — then pre-flight, then review)
- * before any repository command spawns. Returns the deferred inspection
- * when review alone blocks, or null when the full path must run: weakened
- * contract, open pre-flight record, satisfied review, or any source/duty
- * mutation observed around the cheap reads.
+ * before any repository command spawns. Returns one of three outcomes:
+ * a foreign-dirty-tree notice when complete live session attribution is clean
+ * and review is unmet; a deferred review inspection when review alone blocks;
+ * or null when the full path must run. Weakening and open pre-flight records
+ * stay ahead of both early outcomes, and any source/duty/attribution mutation
+ * observed around the cheap reads falls through to the full path.
  *
- * Only the review-versus-command ordering changes. Pre-flight stays ahead
- * of review (an open record still runs commands, preserving the weakening
- * → gate-failure → pre-flight → review precedence), and the deferred path
- * clears the pass cache exactly like the full failure path: a review
- * rewrite after an earlier clean PASS cannot replay the old summary.
+ * The notice deliberately preserves the pass cache and all block/review state:
+ * it runs no configured verification commands and is not a PASS. The ordinary
+ * deferred path clears the pass cache exactly like the full failure path: a
+ * review rewrite after an earlier clean PASS cannot replay the old summary.
+ * Pre-flight also stays ahead of review, preserving the weakening →
+ * gate-failure → pre-flight → review precedence.
  */
 async function tryReviewFirstDeferral(args: {
   run: RunCommand;
@@ -830,10 +942,12 @@ async function tryReviewFirstDeferral(args: {
   getTrackerFiles?: () => string[];
   getTrackerGeneration?: () => number;
   trackerGeneration?: number;
+  sessionAttribution?: () => SessionAttribution;
   signal?: AbortSignal;
 }): Promise<CompletionInspection | null> {
   const { run, config, directory, changedFiles, reviewRequired, weakenings } = args;
   if (!reviewRequired || weakenings.length > 0) return null;
+  const foreignDirtyNotice = args.sessionAttribution?.() === "clean";
   if (
     config.preflight.length > 0 &&
     changedFiles.length > 0 &&
@@ -855,8 +969,9 @@ async function tryReviewFirstDeferral(args: {
   // or multi-file sessions in unlucky edit order would never defer.
   const sortedLatestTrackerFiles = [...latestTrackerFiles].sort();
   const trackerStable =
-    sortedLatestTrackerFiles.length === changedFiles.length &&
-    sortedLatestTrackerFiles.every((file, index) => file === changedFiles[index]);
+    foreignDirtyNotice ||
+    (sortedLatestTrackerFiles.length === changedFiles.length &&
+      sortedLatestTrackerFiles.every((file, index) => file === changedFiles[index]));
   if (!generationStable || !trackerStable) return null;
   const latestGitFiles = await gitChangedFiles(run, directory, args.signal);
   if (isAbortedSignal(args.signal)) return null;
@@ -884,6 +999,32 @@ async function tryReviewFirstDeferral(args: {
   // re-read synchronously and fall through rather than settling stale.
   if (args.getTrackerGeneration?.() !== args.trackerGeneration) return null;
   if (isAbortedSignal(args.signal)) return null;
+
+  if (foreignDirtyNotice) {
+    // Tool activity may have landed during discovery/review awaits. It owns
+    // the normal gate now; a notice must never launder it as foreign dirt.
+    if (args.sessionAttribution?.() !== "clean") return null;
+    return {
+      changedFiles: currentFiles,
+      report: {
+        ran: false,
+        reason: "dirty tree outside session",
+        steps: [],
+        ok: false,
+        failedSteps: [],
+      },
+      reviewRequired: true,
+      reviewState: assessment.state,
+      reviewMissing: true,
+      preflightOpen: false,
+      weakenings,
+      skipped: false,
+      ok: false,
+      summary: foreignDirtyTreeMessage(currentFiles),
+      cache: "bypassed",
+      notice: true,
+    };
+  }
 
   if (args.passCache !== undefined) {
     args.passCache.key = null;
@@ -936,6 +1077,12 @@ export interface CompletionInspection {
   /** What the pass cache decided this inspection (plan 31 §10 counters). */
   cache: CacheDecision;
   /**
+   * True when the gate commands were replayed from the failure memo instead
+   * of spawned (plan 35). Surfaced in `gate-counters` as `replayed: true`
+   * so saved suites stay measurable; the verdict itself is identical.
+   */
+  replayed?: boolean;
+  /**
    * True when the inspection was cancelled via `signal` (plan 33 WP-13).
    * Cancellation is not a verdict: `ok` is false, but no failure was
    * proven either. `evaluateCompletion` maps this to the `cancelled`
@@ -943,6 +1090,8 @@ export interface CompletionInspection {
    * every continuation surface.
    */
   cancelled?: boolean;
+  /** Foreign-dirt notice: automatic review-first only; never a manual inspection. */
+  notice?: boolean;
 }
 
 /** Lead section for a weakened-contract summary; the live gate detail follows. */
@@ -956,8 +1105,9 @@ export function weakeningSection(weakenings: string[]): string {
 
 /**
  * Inspect the current completion state without mutating anything except the
- * opted-in session pass-cache write-through: no tracker clearing, no
- * block-count changes, no logging, no input admitted. Both the idle policy
+ * two opted-in session write-throughs (`passCache` store/clear,
+ * `failureMemo` record/reuse-count): no tracker clearing, no block-count
+ * changes, no logging, no input admitted. Both the idle policy
  * (`evaluateCompletion`) and manual verification (`verifyGate`) read from
  * here so they evaluate the same full contract.
  */
@@ -1096,6 +1246,7 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
       getTrackerFiles: deps.getTrackerFiles,
       getTrackerGeneration: deps.getTrackerGeneration,
       trackerGeneration,
+      sessionAttribution: deps.sessionAttribution,
       signal: deps.signal,
     });
     if (isAbortedSignal(deps.signal)) return cancelledInspection(changedFiles);
@@ -1109,6 +1260,16 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
     deps.passCache !== undefined
       ? await passCacheKey(config, directory, changedFiles, reviewRequired)
       : null;
+  if (isAbortedSignal(deps.signal)) return cancelledInspection(changedFiles);
+
+  // Failure-memo key (plan 35): reuse the pass fingerprint when computed so
+  // an identical tree is hashed once, not twice. Computed independently when
+  // no pass cache is wired (e.g. direct inspections with only a memo).
+  const memoKey =
+    fingerprint ??
+    (deps.failureMemo !== undefined
+      ? await passCacheKey(config, directory, changedFiles, reviewRequired)
+      : null);
   if (isAbortedSignal(deps.signal)) return cancelledInspection(changedFiles);
 
   const stabilityStep = {
@@ -1211,16 +1372,55 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
     }
   }
 
-  const report: GateReport = await runGate(run, config, changedFiles, {
-    cwd: directory,
-    lintLimiter: deps.lintLimiter,
-    signal: deps.signal,
-  });
+  // Failure memo (plan 35): an identical tree replays the recorded failure
+  // without spawning commands. The replayed report is a copy — downstream
+  // branches spread steps into new arrays, but the copy keeps the memo
+  // insulated regardless. Verdict, summary, and reason are byte-identical to
+  // a live run; only the process spawns disappear.
+  const memo = deps.failureMemo;
+  let replayedReport: GateReport | null = null;
+  if (
+    memo !== undefined &&
+    memoKey !== null &&
+    memo.fingerprint === memoKey &&
+    memo.report !== null &&
+    memo.reuses < MAX_FAILURE_REUSES
+  ) {
+    memo.reuses += 1;
+    replayedReport = {
+      ...memo.report,
+      steps: [...memo.report.steps],
+      failedSteps: [...(memo.report.failedSteps ?? [])],
+    };
+  }
+  const report: GateReport =
+    replayedReport ??
+    (await runGate(run, config, changedFiles, {
+      cwd: directory,
+      lintLimiter: deps.lintLimiter,
+      signal: deps.signal,
+    }));
+  const replayed = replayedReport !== null;
   // Cancellation outranks every downstream duty: a cancelled report never
   // feeds review assessment, pre-flight checks, revalidation, or the pass
   // cache (plan 33 WP-13).
   if (report.cancelled === true || isAbortedSignal(deps.signal)) {
     return cancelledInspection(changedFiles);
+  }
+  // Record failures, clear on passes: a memoized failure must never survive
+  // the live run that disproves it. Untouched when commands did not run, the
+  // tree cannot be proven identical — or this evaluation itself replayed
+  // (re-recording would reset the reuse budget and the cap would never trip).
+  if (replayedReport === null && memo !== undefined && memoKey !== null) {
+    if (report.ran && !report.ok) {
+      memo.fingerprint = memoKey;
+      memo.report = report;
+      memo.reuses = 0;
+    } else if (report.ran && report.ok) {
+      memo.fingerprint = null;
+      memo.report = null;
+      memo.reuses = 0;
+    }
   }
 
   const reviewAssessment: ReviewArtifactAssessment = reviewRequired
@@ -1316,6 +1516,7 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
     ok,
     summary,
     cache,
+    ...(replayed ? { replayed: true as const } : {}),
   };
 }
 
@@ -1331,6 +1532,17 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
     deps.passCache === undefined
       ? undefined
       : { key: deps.passCache.key, summary: deps.passCache.summary };
+  // Failure-memo rollback (plan 35): same contract as the pass cache —
+  // cancellation stores nothing and advances nothing, including replay
+  // budgets consumed or recordings banked before the abort landed.
+  const failureMemoBefore =
+    deps.failureMemo === undefined
+      ? undefined
+      : {
+          fingerprint: deps.failureMemo.fingerprint,
+          report: deps.failureMemo.report,
+          reuses: deps.failureMemo.reuses,
+        };
   const cancelled = (changedFiles: string[]): CompletionVerdict => {
     // Inspection normally avoids cache writes on abort. Restoring the exact
     // incoming values also covers an abort racing a cache decision that had
@@ -1338,6 +1550,11 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
     if (deps.passCache !== undefined && passCacheBefore !== undefined) {
       deps.passCache.key = passCacheBefore.key;
       deps.passCache.summary = passCacheBefore.summary;
+    }
+    if (deps.failureMemo !== undefined && failureMemoBefore !== undefined) {
+      deps.failureMemo.fingerprint = failureMemoBefore.fingerprint;
+      deps.failureMemo.report = failureMemoBefore.report;
+      deps.failureMemo.reuses = failureMemoBefore.reuses;
     }
     return {
       decision: "cancelled",
@@ -1365,6 +1582,72 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
   const policyBlockCountBefore = await blockCounts.get(sessionID);
   if (isAbortedSignal(deps.signal)) return cancelled(tracker.getChangedFiles());
 
+  // Standdown memory (plan 35): a session that stood down on this identical
+  // tree stays silent instead of re-blocking from 1. Blocking-path only —
+  // advisory/manual evaluations never record memories, so they never consult
+  // them (a profile switch still re-evaluates). Any fingerprint mismatch
+  // (edits, config change, review rewrite) falls through to the normal path.
+  //
+  // Tracker-only (gitignored) files are invisible to the rediscovery below:
+  // with the tracker cleared at standdown and nothing in Git, the memory
+  // never matches and the gate keeps its pre-35 behavior for those trees.
+  if (config.gate.block_on_failure && policySnapshotBefore?.stoodDownKey !== undefined) {
+    const memoryFiles = filterGateIgnored(
+      config,
+      deps.sessionIgnores ?? [],
+      mergeChangedFiles(
+        tracker.getChangedFiles(),
+        await gitChangedFiles(run, directory, deps.signal),
+      ),
+      directory,
+    );
+    if (isAbortedSignal(deps.signal)) return cancelled(tracker.getChangedFiles());
+    const memoryKey = await stoodDownKeyFor(
+      config,
+      directory,
+      memoryFiles,
+      config.gate.require_review && memoryFiles.length > 0,
+    );
+    if (isAbortedSignal(deps.signal)) return cancelled(tracker.getChangedFiles());
+    const reuses = policySnapshotBefore.reuses ?? 0;
+    if (memoryKey !== null && memoryKey === policySnapshotBefore.stoodDownKey) {
+      if (reuses < MAX_STANDDOWN_REUSES) {
+        await stuckSnapshots.record(sessionID, {
+          ...policySnapshotBefore,
+          reuses: reuses + 1,
+        });
+        if (isAbortedSignal(deps.signal)) {
+          // Same restore as cancelPolicyMutation below (declared later, so
+          // inlined here): this check removes no tracker files, so only
+          // block counts and the snapshot need restoring.
+          if (policyBlockCountBefore === 0) await blockCounts.clear(sessionID);
+          else await blockCounts.set(sessionID, policyBlockCountBefore);
+          if (policySnapshotBefore === undefined) await stuckSnapshots.clear(sessionID);
+          else await stuckSnapshots.record(sessionID, policySnapshotBefore);
+          return cancelled(tracker.getChangedFiles());
+        }
+        const memoryReason = reasonFromSignature(policySnapshotBefore.signature);
+        await deps.log("debug", "standdown memory: identical tree, staying silent", {
+          reason: memoryReason,
+          sessionID,
+          reuses: reuses + 1,
+        });
+        return {
+          decision: "standdown",
+          reason: memoryReason,
+          summary:
+            `opencode-dev-framework completion gate stood down earlier on this identical tree ` +
+            `and is staying silent: the requirement (${policySnapshotBefore.signature}) is STILL ` +
+            `unmet. Do not claim the work is complete.`,
+          changedFiles: memoryFiles,
+        };
+      }
+      // Budget exhausted: fall through to a full re-run. The normal path
+      // below overwrites the memory (fresh record without the key), so a
+      // confirmed failure starts a new suppression cycle.
+    }
+  }
+
   const inspection = await inspectCompletion({
     run,
     config,
@@ -1382,6 +1665,10 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
     // calls `inspectCompletion` directly without this option, so its
     // commands always run.
     reviewFirst: config.gate.block_on_failure,
+    sessionAttribution: deps.sessionAttribution,
+    // Failure memo (plan 35): blocking path only. Advisory and manual
+    // evaluations always run live commands, so their reports stay loud.
+    failureMemo: config.gate.block_on_failure ? deps.failureMemo : undefined,
   });
   // Cancellation bypasses verdict policy, block/no-progress accounting,
   // PASS-cache storage, specialist continuation, and runtime status
@@ -1413,16 +1700,43 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
   // instead of inferring them from absent block messages. Categories and
   // counts only: never file names, contents, or summaries.
   const emitCounters = (
-    decision: "pass" | "blocked" | "standdown",
+    decision: "pass" | "blocked" | "standdown" | "notice",
     counterReason: string,
   ): Promise<void> =>
     deps.log("info", "gate-counters", {
       outcome: decision,
       reason: counterReason,
+      sessionID,
       commandsExecuted: report.steps.filter((step) => step.result !== undefined).length,
       cache: inspection.cache,
       review: inspection.reviewRequired ? inspection.reviewState : "not-required",
+      ...(inspection.replayed === true ? { replayed: true as const } : {}),
     });
+
+  if (inspection.notice === true) {
+    const noticeKey = [...changedFiles].sort().join("\n");
+    const previousNoticeKey = deps.noticeKeys?.get(sessionID);
+    const emit = previousNoticeKey !== noticeKey;
+    if (emit) deps.noticeKeys?.set(sessionID, noticeKey);
+    const restoreNoticeKey = (): void => {
+      if (!emit || deps.noticeKeys === undefined) return;
+      if (previousNoticeKey === undefined) deps.noticeKeys.delete(sessionID);
+      else deps.noticeKeys.set(sessionID, previousNoticeKey);
+    };
+    await emitCounters("notice", "foreign-dirty-tree");
+    if (isAbortedSignal(deps.signal)) {
+      restoreNoticeKey();
+      return cancelled(changedFiles);
+    }
+    // Attribution is monotonic within a session. If a tool starts during the
+    // counter await, this inspection is stale: restore dedupe and evaluate the
+    // ordinary gate instead of delivering a notice for session-owned changes.
+    if (deps.sessionAttribution?.() !== "clean") {
+      restoreNoticeKey();
+      return evaluateCompletion(deps);
+    }
+    return { decision: "notice", changedFiles, summary: inspection.summary, emit };
+  }
 
   const restoreAccounting = async (
     count: number,
@@ -1468,6 +1782,17 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
     await stuckSnapshots.clear(sessionID);
     if (isAbortedSignal(deps.signal)) {
       return cancelPolicyMutation(policyBlockCountBefore, policySnapshotBefore, trackedBefore);
+    }
+    // A live pass disproves any recorded failure — including one observed on
+    // a path that never consults the memo (e.g. an advisory pass after a
+    // blocking failure). Blocking passes already cleared it inside the
+    // inspection; this is a no-op for them. Manual `/df-verify` never sees
+    // the session memo, so its passes cannot clear it (documented in plan 35
+    // §5; the reuse budget still bounds the stale window to two idles).
+    if (deps.failureMemo !== undefined) {
+      deps.failureMemo.fingerprint = null;
+      deps.failureMemo.report = null;
+      deps.failureMemo.reuses = 0;
     }
     // Skipped evaluations stay silent: they ran no commands and consulted
     // no cache, so there is nothing to count (and the skip path asserts
@@ -1545,7 +1870,21 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
     if (isAbortedSignal(deps.signal)) {
       return cancelPolicyMutation(policyBlockCountBefore, policySnapshotBefore, trackedBefore);
     }
-    await stuckSnapshots.clear(sessionID);
+    // Standdown memory (plan 35): remember the exact tree so identical
+    // follow-up idles stay silent instead of re-blocking. Null (unreadable
+    // input) keeps today's clear — an unprovable tree must re-evaluate.
+    const standdownKey = await stoodDownKeyFor(config, directory, files, inspection.reviewRequired);
+    if (standdownKey === null) {
+      await stuckSnapshots.clear(sessionID);
+    } else {
+      await stuckSnapshots.record(sessionID, {
+        signature,
+        files,
+        repeats,
+        stoodDownKey: standdownKey,
+        reuses: 0,
+      });
+    }
     if (isAbortedSignal(deps.signal)) {
       return cancelPolicyMutation(policyBlockCountBefore, policySnapshotBefore, trackedBefore);
     }
@@ -1584,7 +1923,19 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
     if (isAbortedSignal(deps.signal)) {
       return cancelPolicyMutation(policyBlockCountBefore, policySnapshotBefore, trackedBefore);
     }
-    await stuckSnapshots.clear(sessionID);
+    // Standdown memory (plan 35): same treatment as the no-progress path.
+    const maxBlocksKey = await stoodDownKeyFor(config, directory, files, inspection.reviewRequired);
+    if (maxBlocksKey === null) {
+      await stuckSnapshots.clear(sessionID);
+    } else {
+      await stuckSnapshots.record(sessionID, {
+        signature,
+        files,
+        repeats,
+        stoodDownKey: maxBlocksKey,
+        reuses: 0,
+      });
+    }
     if (isAbortedSignal(deps.signal)) {
       return cancelPolicyMutation(policyBlockCountBefore, policySnapshotBefore, trackedBefore);
     }

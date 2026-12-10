@@ -14,7 +14,12 @@
 import type { BlockStore, StuckSnapshotStore } from "./block-store.js";
 import { clearConfigCache, configMtimeMs, loadConfig } from "./config.js";
 import type { ChangedFileTracker } from "./gate.js";
-import { type CompletionVerdict, evaluateCompletion, type PassCache } from "./harness.js";
+import {
+  type CompletionVerdict,
+  evaluateCompletion,
+  type FailureMemo,
+  type PassCache,
+} from "./harness.js";
 import type { RunCommand } from "./host.js";
 import {
   detectPreCommitAvailability,
@@ -32,6 +37,7 @@ import {
   type TemplateState,
   writeRuntimeStatus,
 } from "./runtime-status.js";
+import { attributionForSession, type SessionActivityMap } from "./session-activity.js";
 import type { HostSeams, ResolvedConfig } from "./types.js";
 import { checkTemplateUpdates, summarizeDrift } from "./update.js";
 import type { EnforceableSnapshot } from "./weakening.js";
@@ -56,6 +62,12 @@ export interface HookState {
   log: LogFn;
   run: RunCommand;
   tracker: ChangedFileTracker;
+  /** Minimal session-start/tool-effect coverage for foreign-dirt attribution. */
+  sessionActivity: SessionActivityMap;
+  /** Last delivered foreign-dirt path-set key per session; delivery dedupe only. */
+  noticeKeys: Map<string, string>;
+  /** Latest foreign-dirt notice retained for the status surface. */
+  lastNotice?: { sessionID: string; summary: string; changedFiles: string[] };
   constitution: string | null;
   /** Per-session count of completion-gate blocks (keyed by sessionID). */
   blockCounts: Map<string, number>;
@@ -95,6 +107,15 @@ export interface HookState {
   lintLimiter: LintLimiter;
   /** Fingerprint of the last clean gate pass; skips redundant suites. */
   passCache: PassCache;
+  /**
+   * Last command failure; replays identical failures without spawning
+   * suites (plan 35). Single slot per HookState (per-directory on
+   * OpenCode/DSH, per-session on Pi — passCache shares the same lifecycle).
+   * Sharing is safe only because the key covers every `runGate` input; any
+   * session-dependent gate input must enter `passCacheKey`. Memory-only;
+   * lost on reload, which fails safe to a live re-run.
+   */
+  failureMemo: FailureMemo;
   /**
    * This session's gate-ignore hotlist (`/df-ignore` additions, bare form).
    * Session-scoped by design: permanence is an explicit act (`-s|--store`
@@ -258,6 +279,12 @@ export async function actOnVerdict(
   if (verdict.decision === "cancelled") {
     return null;
   }
+  if (verdict.decision === "notice") {
+    if (verdict.emit) {
+      await safeLog(state, "warn", verdict.summary, { outcome: "foreign-dirty-tree" });
+    }
+    return null;
+  }
   if (verdict.decision === "pass") {
     if (verdict.note) {
       await safeLog(state, "info", verdict.note, { changedFiles: verdict.changedFiles });
@@ -350,12 +377,12 @@ export async function runPerEditLint(state: HookState, filePath: string): Promis
 }
 
 /** Assemble the completion verdict with the state's live dependencies. */
-export function runCompletion(
+export async function runCompletion(
   state: HookState,
   sessionID: string,
   signal?: AbortSignal,
 ): Promise<CompletionVerdict> {
-  return evaluateCompletion({
+  const verdict = await evaluateCompletion({
     run: state.run,
     config: state.config,
     directory: state.directory,
@@ -367,9 +394,20 @@ export function runCompletion(
     lintLimiter: state.lintLimiter,
     passCache: state.passCache,
     baseline: state.initialEnforceable,
+    sessionAttribution: () => attributionForSession(state.sessionActivity, sessionID),
+    noticeKeys: state.noticeKeys,
+    failureMemo: state.failureMemo,
     signal,
     log: (level, message, extra) => safeLog(state, level, message, extra),
   });
+  if (verdict.decision === "notice") {
+    state.lastNotice = {
+      sessionID,
+      summary: verdict.summary,
+      changedFiles: [...verdict.changedFiles],
+    };
+  }
+  return verdict;
 }
 
 /**

@@ -114,7 +114,7 @@ export function thinReviewMessage(changedFiles: string[]): string {
   return (
     `opencode-dev-framework completion gate — the peer-review artifact exists but has no ` +
     `substance (under ${REVIEW_MIN_CHARS} characters / ${REVIEW_MIN_WORDS} words). ` +
-    `A checkbox note is not a review. This session changed files:\n${files}\n\n` +
+    `A checkbox note is not a review. Working-tree changed files:\n${files}\n\n` +
     `Rewrite ${REVIEW_REL} fresh for THIS session's changes — scope, findings, ` +
     `and resolutions, in your own words.\n\n` +
     reviewCadenceReminder()
@@ -143,10 +143,10 @@ export function templateReviewMessage(
   const problems = issues === undefined ? [] : freshnessProblems(issues);
   const beforeFiles =
     problems.length === 0
-      ? " This session changed files:\n"
+      ? " Working-tree changed files:\n"
       : `\n\nAdditional artifact problems:\n${problems
           .map((problem) => `- ${problem}`)
-          .join("\n")}\n\nThis session changed files:\n`;
+          .join("\n")}\n\nWorking-tree changed files:\n`;
   return (
     `opencode-dev-framework completion gate — the peer-review artifact still contains ` +
     `template placeholders or an unfilled checklist. Finish the review before declaring ` +
@@ -216,7 +216,7 @@ export function staleReviewMessage(
   return (
     `opencode-dev-framework completion gate — the peer-review artifact is substantive ` +
     `but stale: ${reason}` +
-    `This session changed files:\n${files}\n\n` +
+    `Working-tree changed files:\n${files}\n\n` +
     `Rewrite ${REVIEW_REL} fresh for THIS session's changes — scope, findings, ` +
     `and resolutions, naming every file above.\n\n` +
     reviewCadenceReminder()

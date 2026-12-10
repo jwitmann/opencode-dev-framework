@@ -150,6 +150,14 @@ than displaying a modal:
   every build: it denies edit tools before the edit lands. As a backstop,
   the completion gate blocks finishing with changed files until the
   artifact exists.
+- **Foreign dirty-tree notices do not continue the agent.** When complete
+  session observation affirms that the idling session made no edits, foreign
+  uncommitted files produce a warn-log plus `/df-status` notice and stop the
+  review-first chain without commands, blocks, or a synthetic message. The tree
+  is explicitly unverified; only the user should commit, stash, or ignore it.
+  Uncertain activity (including shell) and incomplete session coverage retain
+  the normal gate. See
+  [Foreign uncommitted changes](enforcement.md#foreign-uncommitted-changes-opencode).
 - **Guardrails run inside OpenCode.** `tool.execute.before` runs after
   OpenCode's own permission system; it adds project rules on top, it does not
   replace OpenCode permissions.

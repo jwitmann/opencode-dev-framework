@@ -1219,3 +1219,24 @@ the safety net; `update.exclude` keeps self-maintained trees out.
 - [x] 49.5 Docs: apply-all wording + `update.exclude` reference (user docs, README).
 - [x] 49.6 Peer-review battery (pattern/correctness/style/evidence) and final
   commit. Local commits only; no push or release without the user.
+
+## Phase 50 — Gate trigger/verification efficiency (IN PROGRESS 2026-12-10)
+
+Week-49 production-log review (189 real sessions): standdown-refire loops and
+repeated identical command suites. Plan: `docs/plans/35-gate-efficiency.md`.
+
+- [x] 50.1 Hygiene (log-only, zero behavior change): `sessionID` in
+  `gate-counters` extras (notice path shares the emitter); `test` script sets
+  `OPENCODE_DEV_FRAMEWORK_LOG_FILE=""` so vitest no longer appends to the
+  production user log (proven: prod log untouched across runs); dropped the
+  permission-allow no-op debug line (deny/warn logs untouched).
+- [x] 50.2 Finding 1 — standdown memory: content fingerprint recorded at both
+  standdown paths; identical follow-up idles stay silent (max 2 consecutive
+  suppressions, then forced full re-run). Old snapshots validate as
+  memory-less; null fingerprints keep today's clear.
+- [x] 50.3 Finding 2 — fail-cache: single shared memo slot (pass-cache
+  precedent) replays identical command failures without spawning suites
+  (max 2 consecutive replays; passes clear the memo); blocking path only,
+  advisory/manual always run live; `replayed: true` counter marker.
+- [x] 50.4 Peer-review battery (pattern/correctness/style/evidence), findings
+  applied, full gate green, final commit. Local commits only.

@@ -70,18 +70,20 @@ is `~/.local/share/opencode-dev-framework/opencode-dev-framework.log`
 Windows). Grep it for verdicts:
 
 ```bash
-grep -o '"reason":"[a-z]*"' ~/.local/share/opencode-dev-framework/opencode-dev-framework.log \
+grep -o '"reason":"[a-z-]*"' ~/.local/share/opencode-dev-framework/opencode-dev-framework.log \
   | sort | uniq -c
 ```
 
 Per-evaluation command/cache counters ride `info` lines with
 `"message":"gate-counters"` (`outcome`, `reason`, `commandsExecuted`, `cache`
-as `hit`/`stored`/`cleared`/`miss`/`unused`, and the review state — categories
-and counts only), one per evaluated verdict; skipped and disabled evaluations
-stay silent:
+as `hit`/`stored`/`cleared`/`miss`/`unused`/`bypassed`, and the review state —
+categories and counts only), one per evaluated verdict; skipped and disabled
+evaluations stay silent. Foreign-dirt notices use `outcome:"notice"`,
+`reason:"foreign-dirty-tree"`, `cache:"bypassed"`, and
+`review:"not-evaluated"`:
 
 ```bash
-grep -o '"outcome":"[a-z]*","reason":"[a-z]*","commandsExecuted":[0-9]*,"cache":"[a-z]*"' \
+grep -o '"outcome":"[a-z]*","reason":"[a-z-]*","commandsExecuted":[0-9]*,"cache":"[a-z]*"' \
   ~/.local/share/opencode-dev-framework/opencode-dev-framework.log | sort | uniq -c
 ```
 

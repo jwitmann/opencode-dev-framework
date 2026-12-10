@@ -41,7 +41,7 @@
     "pretypecheck": "npm run build",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.tui.json",
     "typecheck:tui": "tsc --noEmit -p tsconfig.tui.json",
-    "test": "vitest run",
+    "test": "OPENCODE_DEV_FRAMEWORK_LOG_FILE=\"\" vitest run",
     "pretest": "npm run build",
     "lint": "biome lint .",
     "lint:fix": "biome lint --write .",

@@ -22,6 +22,8 @@ export interface HookState {
   log: LogFn;
   run: RunCommand;
   tracker: ChangedFileTracker;
+  /** Latest foreign-dirt notice retained by the live completion flow. */
+  lastNotice?: { sessionID: string; summary: string; changedFiles: string[] };
   constitution: string | null;
   /** Per-session count of completion-gate blocks (keyed by sessionID). */
   blockCounts: Map<string, number>;

@@ -539,7 +539,7 @@ describe("review substance at the gate", () => {
 describe("reviewerGateBrief (plan 33 WP-12)", () => {
   it("strips the skeleton prefill but keeps the gate diagnostics", () => {
     const brief = reviewerGateBrief(
-      `opencode-dev-framework completion gate — the peer-review artifact is missing.\n\nThis session changed files:\n  - src/a.ts\n\n${reviewSkeletonPrefill(["src/a.ts"])}`,
+      `opencode-dev-framework completion gate — the peer-review artifact is missing.\n\nWorking-tree changed files:\n  - src/a.ts\n\n${reviewSkeletonPrefill(["src/a.ts"])}`,
     );
     expect(brief).toContain("peer-review artifact is missing");
     expect(brief).toContain("src/a.ts");

@@ -38,6 +38,7 @@ import {
   artifactStateFirst,
   type CompletionVerdict,
   childArtifactDenial,
+  createFailureMemo,
   createPassCache,
   isReviewArtifact,
   preflightBlockReason,
@@ -80,6 +81,12 @@ import {
   wasIdleHandledRecently,
 } from "../../core/run-hooks.js";
 import type { IdleHookVia } from "../../core/runtime-status.js";
+import {
+  clearSessionActivity,
+  markSessionCreated,
+  markSessionToolStarted,
+  type SessionToolEffect,
+} from "../../core/session-activity.js";
 import type { ResolvedConfig } from "../../core/types.js";
 import { checkTemplateUpdates, driftMentionLine } from "../../core/update.js";
 import { snapshotEnforceable } from "../../core/weakening.js";
@@ -111,6 +118,10 @@ function getEventSessionID(event: unknown): string | undefined {
   const data = (e.data ?? e.properties ?? e.payload) as Record<string, unknown> | undefined;
   if (data && typeof data.sessionID === "string") return data.sessionID;
   if (data && typeof data.session_id === "string") return data.session_id as string;
+  const info = data?.info ?? data?.session;
+  if (info && typeof (info as Record<string, unknown>).id === "string") {
+    return (info as Record<string, unknown>).id as string;
+  }
   // session.status carries sessionID at data.sessionID
   if (e.properties && typeof (e.properties as Record<string, unknown>).sessionID === "string") {
     return (e.properties as Record<string, unknown>).sessionID as string;
@@ -152,6 +163,37 @@ function isFilesystemChangedEvent(type: string): boolean {
 
 function isSessionDeletedEvent(type: string): boolean {
   return type === "session.deleted";
+}
+
+function isSessionCreatedEvent(type: string): boolean {
+  return type === "session.created";
+}
+
+const NEUTRAL_SESSION_TOOLS = new Set([
+  "read",
+  "grep",
+  "glob",
+  "list",
+  "ls",
+  "webfetch",
+  "websearch",
+  "todoread",
+  "todowrite",
+  "question",
+  "skill",
+  "dev_framework_status",
+  "dev_framework_runtime",
+  "dev_framework_verify",
+  "dev_framework_init",
+  "dev_framework_set_profile",
+  "dev_framework_update",
+  "dev_framework_ignore",
+]);
+
+/** Shell, delegation, and unknown tools remain uncertain; no command-string guesses. */
+function sessionToolEffect(toolName: string): SessionToolEffect {
+  if (FILE_TOOLS.has(toolName)) return "mutating";
+  return NEUTRAL_SESSION_TOOLS.has(toolName) ? "neutral" : "unknown";
 }
 
 // ---------------------------------------------------------------------------
@@ -203,6 +245,8 @@ const plugin = Plugin.define({
       log,
       run: runCommand,
       tracker,
+      sessionActivity: new Map(),
+      noticeKeys: new Map<string, string>(),
       constitution,
       blockCounts,
       blocks,
@@ -210,6 +254,7 @@ const plugin = Plugin.define({
       configMtime,
       lintLimiter: createLintLimiter(),
       passCache: createPassCache(),
+      failureMemo: createFailureMemo(),
       sessionIgnores: [],
       lastConfigCheck: 0,
       lastIdleHandled: new Map<string, number>(),
@@ -420,6 +465,13 @@ const plugin = Plugin.define({
             return;
           }
           const message = await actOnVerdict(state, verdict);
+          if (verdict.decision === "notice") {
+            // Foreign dirt is a user decision, not an agent continuation.
+            // Mark this boundary handled so the fallback net cannot repeat it.
+            stampIdleHandled(state, sessionID);
+            state.continuationLevel = "idle";
+            return;
+          }
           if (message === null || verdict.decision !== "blocked") {
             // Pass/stand-down: completed evaluation, nothing to admit.
             stampIdleHandled(state, sessionID);
@@ -636,13 +688,10 @@ const plugin = Plugin.define({
               command: shellCommand,
               redirectTargets,
             });
+            // Null verdict: the engine default wins and the host already logs
+            // the call, so there is nothing to record — logging every allow
+            // here produced hundreds of noise lines per session.
             if (verdict === null) {
-              await safeLog(
-                state,
-                "debug",
-                `permission.evaluate action=${action} effect=${event.effect} (no guardrail verdict; engine default wins)`,
-                { ...baseExtra, effect: event.effect },
-              );
               return;
             }
             const message = verdict.reason ?? "blocked by guardrails";
@@ -709,6 +758,13 @@ const plugin = Plugin.define({
             );
           }
           return;
+        }
+        if (typeof event.sessionID === "string") {
+          markSessionToolStarted(
+            state.sessionActivity,
+            event.sessionID,
+            sessionToolEffect(event.tool),
+          );
         }
         await reloadConfigIfChanged(state);
         if (state.config.profile === "off") return;
@@ -1384,6 +1440,12 @@ const plugin = Plugin.define({
           >;
           const type = event.type;
 
+          if (isSessionCreatedEvent(type)) {
+            const sid = getEventSessionID(event);
+            if (sid) markSessionCreated(state.sessionActivity, sid);
+            continue;
+          }
+
           if (isSessionDeletedEvent(type)) {
             // session.deleted: cleanup block counts + stuck snapshots
             // (memory + storage), the idle dedup stamp, and the startup
@@ -1393,6 +1455,9 @@ const plugin = Plugin.define({
               await state.blocks.clear(sid);
               await state.stuckSnapshots.clear(sid);
               state.lastIdleHandled.delete(sid);
+              state.noticeKeys.delete(sid);
+              clearSessionActivity(state.sessionActivity, sid);
+              if (state.lastNotice?.sessionID === sid) state.lastNotice = undefined;
               clearSessionDirectory(sid);
             }
             continue;
@@ -1467,6 +1532,10 @@ const plugin = Plugin.define({
               // Cancelled evaluations abstain like hook throws (plan 33
               // WP-13.3): unstamped, so a later boundary retries.
               if (verdict.decision === "cancelled") {
+                continue;
+              }
+              if (verdict.decision === "notice") {
+                await actOnVerdict(state, verdict);
                 continue;
               }
               if (state.continuationLevel === undefined) {

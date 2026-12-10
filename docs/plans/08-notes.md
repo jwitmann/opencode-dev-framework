@@ -2,6 +2,24 @@
 
 Use this file to capture anything that comes up during implementation that future sessions need to know.
 
+## Foreign dirty-tree attribution limits (2026-12-10)
+
+- The non-blocking notice is OpenCode-only in this slice. DSH/Pi retain the
+  existing gate until their logical-session identity can provide affirmative
+  start-to-idle tool coverage.
+- Coverage starts only at a live `session.created` observed after hook
+  registration. Existing sessions at setup, reload/move/resume, and first
+  context sightings remain uncertain. This is deliberately not reconstructed
+  from context history or persisted as a proof system.
+- Shell, delegation, and unknown tools make attribution uncertain even when no
+  `filesystem.changed` event arrives. Read-only shell inspection therefore does
+  not qualify for the notice; it keeps today's gate rather than risking a false
+  foreign-dirt classification.
+- OpenCode has no inspected non-generating server-chat notification seam. The
+  notice is a warn log plus `/df-status` state, never a synthetic/prompt turn.
+- Framework lifecycle operations are neutral for application-code authorship;
+  their writes remain ordinary working-tree state for the user to resolve.
+
 ## Pi live-matrix tripwires (2026-11-29)
 
 - **Live agents roam: scope every live run to the disposable project.**

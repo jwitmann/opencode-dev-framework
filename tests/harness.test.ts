@@ -1,5 +1,5 @@
 import { mkdirSync, writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +9,7 @@ import { createChangedFileTracker } from "../src/core/gate";
 import {
   artifactState,
   artifactStateFirst,
+  createFailureMemo,
   createPassCache,
   evaluateCompletion,
   filterGateIgnored,
@@ -1392,10 +1393,13 @@ describe("evaluateCompletion", () => {
         expect(third.summary).toContain("identical failure");
         expect(third.summary).toContain("STILL unmet");
       }
-      // Early stand-down clears state like the budget path.
+      // Early stand-down clears working state but records the standdown
+      // memory (plan 35): identical follow-up idles stay silent.
       expect(tracker.getChangedFiles()).toEqual([]);
       expect(await blockCounts.get("s1")).toBe(0);
-      expect(await stuckSnapshots.get("s1")).toBeUndefined();
+      const memory = await stuckSnapshots.get("s1");
+      expect(memory?.stoodDownKey).toMatch(/^[0-9a-f]{64}$/);
+      expect(memory?.reuses).toBe(0);
     });
 
     it("a second identical evaluation still blocks (one investigate cycle tolerated)", async () => {
@@ -1490,6 +1494,241 @@ describe("evaluateCompletion", () => {
       const third = await evaluateCompletion(deps);
       expect(third.decision).toBe("standdown");
       if (third.decision === "standdown") expect(third.reason).toBe("review");
+    });
+  });
+
+  const RED35 = {
+    profile: "standard",
+    commands: { typecheck: "false", test: "true" },
+    gate: { require_review: false, max_blocks: 10 },
+  } as const;
+
+  /**
+   * Shared failing-gate deps (plan 35): git keeps reporting the dirt so a
+   * post-standdown tracker clear still rediscovers the same tree; results
+   * are mutable for flake tests; `memo` wires a failure memo.
+   */
+  async function failDeps(
+    opts: {
+      files?: string[];
+      results?: Map<string, number>;
+      advisory?: boolean;
+      memo?: boolean;
+    } = {},
+  ) {
+    const files = opts.files ?? ["src/a.ts"];
+    await writeArtifact(REVIEW_ARTIFACT_REL);
+    const { calls, run } = stubRun((cmd) =>
+      cmd[0] === "git"
+        ? { stdout: files.map((f) => ` M ${f}\n`).join("") }
+        : cmd[0] === "false"
+          ? { exitCode: opts.results?.get("false") ?? 1 }
+          : {},
+    );
+    const { entries, log } = stubLog();
+    const tracker = createChangedFileTracker();
+    for (const f of files) tracker.add(f);
+    const raw = opts.advisory ? { ...RED35, profile: "advisory" as const } : { ...RED35 };
+    return {
+      deps: {
+        run,
+        config: resolve(raw),
+        directory: dir,
+        sessionID: "s1",
+        tracker,
+        blockCounts: createBlockStore(undefined),
+        stuckSnapshots: createStuckSnapshotStore(undefined),
+        log,
+        failureMemo: opts.memo === true ? createFailureMemo() : undefined,
+      },
+      entries,
+      gateRuns: () => calls.filter((c) => c.command[0] !== "git").length,
+      tracker,
+    };
+  }
+
+  describe("standdown memory (plan 35)", () => {
+    async function standDown() {
+      const built = await failDeps({ files: ["src/a.ts"] });
+      expect((await evaluateCompletion(built.deps)).decision).toBe("blocked");
+      expect((await evaluateCompletion(built.deps)).decision).toBe("blocked");
+      const third = await evaluateCompletion(built.deps);
+      expect(third.decision).toBe("standdown");
+      return built;
+    }
+
+    it("stays silent on the identical tree after standdown", async () => {
+      const built = await standDown();
+      const runsBefore = built.gateRuns();
+      const countersBefore = built.entries.filter((e) => e.message === "gate-counters").length;
+      const fourth = await evaluateCompletion(built.deps);
+      expect(fourth.decision).toBe("standdown");
+      expect(built.gateRuns()).toBe(runsBefore);
+      expect(built.entries.filter((e) => e.message === "gate-counters")).toHaveLength(
+        countersBefore,
+      );
+      if (fourth.decision === "standdown") {
+        expect(fourth.reason).toBe("gate");
+        expect(fourth.summary).toContain("STILL unmet");
+      }
+    });
+
+    it("re-evaluates after an edit", async () => {
+      const built = await standDown();
+      const runsBefore = built.gateRuns();
+      built.tracker.add("src/b.ts");
+      const next = await evaluateCompletion(built.deps);
+      expect(next.decision).toBe("blocked");
+      expect(built.gateRuns()).toBeGreaterThan(runsBefore);
+    });
+
+    it("forces a full re-run after two suppressions", async () => {
+      const built = await standDown();
+      expect((await evaluateCompletion(built.deps)).decision).toBe("standdown");
+      expect((await evaluateCompletion(built.deps)).decision).toBe("standdown");
+      const runsBefore = built.gateRuns();
+      // Cap exhausted: commands run again to confirm the failure is real.
+      const sixth = await evaluateCompletion(built.deps);
+      expect(built.gateRuns()).toBeGreaterThan(runsBefore);
+      expect(sixth.decision).toBe("standdown");
+      if (sixth.decision === "standdown") expect(sixth.reason).toBe("gate");
+    });
+  });
+
+  describe("failure memo (plan 35)", () => {
+    it("replays identical failures without re-running commands", async () => {
+      const built = await failDeps({ results: new Map([["false", 1]]), memo: true });
+      const first = await evaluateCompletion(built.deps);
+      expect(first.decision).toBe("blocked");
+      const runsBefore = built.gateRuns();
+      expect(runsBefore).toBeGreaterThan(0);
+      const second = await evaluateCompletion(built.deps);
+      expect(second.decision).toBe("blocked");
+      expect(built.gateRuns()).toBe(runsBefore);
+      if (second.decision === "blocked" && first.decision === "blocked") {
+        expect(second.reason).toBe(first.reason);
+        // The trailing block-count line is policy state, not inspection
+        // content — strip it before comparing replay equality.
+        const stripBlocks = (summary: string) =>
+          summary.replace(/\n\(Block \d+\/\d+ this session\.\)$/, "");
+        expect(stripBlocks(second.summary)).toBe(stripBlocks(first.summary));
+      }
+    });
+
+    it("marks replayed evaluations in the counters", async () => {
+      const built = await failDeps({ results: new Map([["false", 1]]), memo: true });
+      await evaluateCompletion(built.deps);
+      await evaluateCompletion(built.deps);
+      const counters = built.entries.filter((e) => e.message === "gate-counters");
+      expect(counters).toHaveLength(2);
+      expect(counters[0]?.extra).not.toHaveProperty("replayed");
+      expect(counters[1]?.extra).toMatchObject({ replayed: true });
+    });
+
+    it("advisory evaluations always run live commands", async () => {
+      const built = await failDeps({
+        results: new Map([["false", 1]]),
+        memo: true,
+        advisory: true,
+      });
+      expect((await evaluateCompletion(built.deps)).decision).toBe("pass");
+      const runsBefore = built.gateRuns();
+      expect((await evaluateCompletion(built.deps)).decision).toBe("pass");
+      expect(built.gateRuns()).toBeGreaterThan(runsBefore);
+    });
+
+    it("re-runs after a content change (memo invalidation)", async () => {
+      const built = await failDeps({ results: new Map([["false", 1]]), memo: true });
+      expect((await evaluateCompletion(built.deps)).decision).toBe("blocked");
+      const runsBefore = built.gateRuns();
+      // Same names, new bytes: the fingerprint misses and commands re-run.
+      await mkdir(join(dir, "src"), { recursive: true });
+      await writeFile(join(dir, "src/a.ts"), "changed\n");
+      const next = await evaluateCompletion(built.deps);
+      expect(next.decision).toBe("blocked");
+      expect(built.gateRuns()).toBeGreaterThan(runsBefore);
+    });
+
+    it("manual verifyGate always runs live commands", async () => {
+      const built = await failDeps({ results: new Map([["false", 1]]), memo: true });
+      const { verifyGate } = await import("../src/core/commands.js");
+      const before = built.gateRuns();
+      const first = await verifyGate(built.deps.run, dir, built.deps.config, ["src/a.ts"]);
+      expect(first.verdict).toBe("FAIL");
+      const second = await verifyGate(built.deps.run, dir, built.deps.config, ["src/a.ts"]);
+      expect(second.verdict).toBe("FAIL");
+      // Both spawned suites; a memo hit would have held runs at before + 2.
+      expect(built.gateRuns()).toBeGreaterThan(before + 2);
+    });
+
+    it("neither replays nor records when the tree is unreadable", async () => {
+      const built = await failDeps({ results: new Map([["false", 1]]), memo: true });
+      await mkdir(join(dir, "src"), { recursive: true });
+      await writeFile(join(dir, "src/a.ts"), "x\n");
+      await chmod(join(dir, "src/a.ts"), 0o000);
+      try {
+        expect((await evaluateCompletion(built.deps)).decision).toBe("blocked");
+        expect(built.deps.failureMemo?.fingerprint).toBeNull();
+        const runsBefore = built.gateRuns();
+        expect((await evaluateCompletion(built.deps)).decision).toBe("blocked");
+        expect(built.gateRuns()).toBeGreaterThan(runsBefore);
+      } finally {
+        await chmod(join(dir, "src/a.ts"), 0o644);
+      }
+    });
+
+    it("forces a full re-run after two replays, recovering from flakes", async () => {
+      await writeArtifact(REVIEW_ARTIFACT_REL);
+      const results = new Map([["false", 1]]);
+      const { calls, run } = stubRun((cmd) =>
+        cmd[0] === "git"
+          ? { stdout: " M src/a.ts\n" }
+          : cmd[0] === "false"
+            ? { exitCode: results.get("false") ?? 1 }
+            : {},
+      );
+      const inspectionDeps = {
+        run,
+        config: resolve({ ...RED35 }),
+        directory: dir,
+        trackerFiles: ["src/a.ts"],
+        failureMemo: createFailureMemo(),
+      };
+      const gateRuns = () => calls.filter((c) => c.command[0] !== "git").length;
+      expect((await inspectCompletion(inspectionDeps)).ok).toBe(false);
+      expect((await inspectCompletion(inspectionDeps)).ok).toBe(false);
+      expect(gateRuns()).toBe(2);
+      // The flake clears while one replay remains: the replay still reports
+      // the recorded failure without spawning anything…
+      results.set("false", 0);
+      expect((await inspectCompletion(inspectionDeps)).ok).toBe(false);
+      expect(gateRuns()).toBe(2);
+      // …until the budget forces a live re-run, which passes and clears the memo.
+      const recovered = await inspectCompletion(inspectionDeps);
+      expect(recovered.ok).toBe(true);
+      expect(gateRuns()).toBeGreaterThan(2);
+      expect((await inspectCompletion(inspectionDeps)).ok).toBe(true);
+    });
+
+    it("falls back to live re-runs when the tree is unreadable", async () => {
+      const built = await failDeps({ files: ["src/a.ts"] });
+      await mkdir(join(dir, "src"), { recursive: true });
+      await writeFile(join(dir, "src/a.ts"), "x\n");
+      await chmod(join(dir, "src/a.ts"), 0o000);
+      try {
+        expect((await evaluateCompletion(built.deps)).decision).toBe("blocked");
+        expect((await evaluateCompletion(built.deps)).decision).toBe("blocked");
+        const third = await evaluateCompletion(built.deps);
+        expect(third.decision).toBe("standdown");
+        // Unprovable tree: no memory recorded, so the next idle re-runs live.
+        const snapshot = await built.deps.stuckSnapshots.get("s1");
+        expect(snapshot?.stoodDownKey).toBeUndefined();
+        const runsBefore = built.gateRuns();
+        expect((await evaluateCompletion(built.deps)).decision).toBe("blocked");
+        expect(built.gateRuns()).toBeGreaterThan(runsBefore);
+      } finally {
+        await chmod(join(dir, "src/a.ts"), 0o644);
+      }
     });
   });
 });
@@ -2486,6 +2725,7 @@ describe("gate-counters (plan 31 §10 observability)", () => {
     expect(lines[0]?.extra).toMatchObject({
       outcome: "blocked",
       reason: "review",
+      sessionID: "s1",
       commandsExecuted: 0,
       cache: "cleared",
       review: "missing",

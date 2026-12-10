@@ -227,6 +227,14 @@ export function renderStatus(
       }
     }
 
+    if (state.lastNotice !== undefined) {
+      lines.push("");
+      lines.push("Last dirty-tree notice (unverified; user action required):");
+      for (const file of state.lastNotice.changedFiles) {
+        lines.push(`  - ${file}`);
+      }
+    }
+
     if (state.blockCounts.size > 0) {
       lines.push("");
       lines.push("Completion gate blocks this session:");

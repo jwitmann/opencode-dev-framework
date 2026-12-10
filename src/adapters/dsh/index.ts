@@ -48,6 +48,7 @@ import {
   artifactStateFirst,
   type CompletionVerdict,
   childArtifactDenial,
+  createFailureMemo,
   createPassCache,
   isReviewArtifact,
   preflightBlockReason,
@@ -1127,12 +1128,15 @@ export function apply(ctx: DshContext): () => void {
     log,
     run,
     tracker: createChangedFileTracker(),
+    sessionActivity: new Map(),
+    noticeKeys: new Map<string, string>(),
     constitution: null,
     blockCounts,
     blocks: createBlockStore(undefined, blockCounts),
     stuckSnapshots: createStuckSnapshotStore(undefined),
     lintLimiter: createLintLimiter(),
     passCache: createPassCache(),
+    failureMemo: createFailureMemo(),
     sessionIgnores: [],
     configMtime: mountConfigMtime,
     lastConfigCheck: Date.now(),
@@ -2035,6 +2039,9 @@ export function apply(ctx: DshContext): () => void {
         return;
       }
       const message = await actOnVerdict(state, verdict);
+      if (verdict.decision === "notice") {
+        return;
+      }
       // Refresh the `df-runtime` snapshot: a block prevents termination and
       // continues the same turn ("idle" = gate failures continue the same
       // execution); pass and standdown leave the gate armed for the next turn.

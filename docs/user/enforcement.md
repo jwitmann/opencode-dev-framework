@@ -30,6 +30,24 @@ the [OpenCode contracts](opencode.md#contracts),
 [DSH contracts](dsh.md#contracts), and [Pi contracts](pi.md#contracts), not in
 this shared contract.
 
+## Foreign uncommitted changes (OpenCode)
+
+An automatic blocking idle evaluation does not demand a peer-review battery for
+changes it can affirm were not made by the idling session. With complete
+session-start/tool observation, no mutating or uncertain tool activity, no
+weakening, and no open pre-flight duty, a missing/stale review produces a
+**dirty-tree notice** instead: it names the uncommitted files, says verification
+and review did not run, and asks the user to commit, stash, or explicitly ignore
+the files. It emits no continuation, runs no commands, advances no block count,
+and does not clear tracker/cache/review state or claim a PASS.
+
+Direct edits keep the normal gate. Shell, delegation, unknown tools, unresolved
+ancestry, pre-existing/reloaded sessions, and missing observation are uncertain
+and also keep the normal gate. Framework lifecycle tools do not create
+application-code authorship by themselves. Manual `/df-verify`, advisory mode,
+and `block_on_failure: false` retain full inspection behavior. DSH and Pi do not
+yet supply affirmative attribution, so their behavior is unchanged.
+
 ## Mid-session weakening
 
 The gate snapshots the enforceable contract at session start (profile,

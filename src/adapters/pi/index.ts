@@ -58,6 +58,7 @@ import {
 import {
   artifactStateFirst,
   childArtifactDenial,
+  createFailureMemo,
   createPassCache,
   isReviewArtifact,
   preflightBlockReason,
@@ -885,12 +886,15 @@ export default function (pi: PiApi): void {
       log: makeLog(ctx),
       run: runOverExec(ctx, base.directory),
       tracker: createChangedFileTracker(),
+      sessionActivity: new Map(),
+      noticeKeys: new Map<string, string>(),
       constitution: base.constitution,
       blockCounts,
       blocks: createBlockStore(undefined, blockCounts),
       stuckSnapshots: createStuckSnapshotStore(undefined),
       lintLimiter: base.lintLimiter,
       passCache: createPassCache(),
+      failureMemo: createFailureMemo(),
       sessionIgnores: [],
       lastConfigCheck: 0,
       lastIdleHandled: new Map<string, number>(),
@@ -1041,12 +1045,15 @@ export default function (pi: PiApi): void {
         log,
         run: runOverExec(ctx, dir),
         tracker: createChangedFileTracker(),
+        sessionActivity: new Map(),
+        noticeKeys: new Map<string, string>(),
         constitution: null,
         blockCounts,
         blocks: createBlockStore(undefined, blockCounts),
         stuckSnapshots: createStuckSnapshotStore(undefined),
         lintLimiter: createLintLimiter(),
         passCache: createPassCache(),
+        failureMemo: createFailureMemo(),
         sessionIgnores: [],
         configMtime: startedConfigMtime,
         configReloadGeneration: 1,
@@ -1722,6 +1729,15 @@ export default function (pi: PiApi): void {
         // up-and-create a replacement scope after an await.
         if (isAborted() || !isCurrentGeneration()) {
           phase = "aborted";
+          return undefined;
+        }
+        if (verdict.decision === "notice") {
+          phase = "notice";
+          settlementPhase.set(sessionId, phase);
+          await actOnVerdict(current, verdict);
+          if (isAborted() || !isCurrentGeneration()) {
+            phase = "aborted";
+          }
           return undefined;
         }
         if (verdict.decision !== "blocked") {
