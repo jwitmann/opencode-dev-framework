@@ -5,9 +5,9 @@
 #   ./scripts/live-check-setup.sh [repo]
 #
 # Creates a scratch detached worktree of [repo] (default: this repo) with a
-# deliberately red gate, then prints the pinned live-agent command to run
-# in it, the expected loop milestones, and the cleanup. The live session
-# itself stays manual: automation is explicitly deferred (slow,
+# deliberately red gate, wires the built plugin from [repo] into it, then
+# prints the pinned live-agent command to run in it, the expected loop
+# milestones, and the cleanup. The live session itself stays manual: automation is explicitly deferred (slow,
 # model-dependent, flaky). See "Live loop check (pre-tag)" in
 # docs/dev/releasing.md.
 #
@@ -33,6 +33,18 @@ if ! git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   exit 1
 fi
 
+# Resolve once: the generated config points back at this checkout.
+REPO="$(cd "$REPO" && pwd)"
+
+# The worktree is a fresh checkout: dist/ (gitignored) is absent, so the
+# plugin would never load and the session would pass trivially. Wire the
+# built plugin from the source checkout instead; the worktree only
+# supplies the red condition and the agent working dir.
+if [ ! -d "$REPO/dist" ]; then
+  echo "Plugin not built in $REPO — run: (cd \"$REPO\" && npm run build)" >&2
+  exit 1
+fi
+
 if [ -e "$ROOT" ]; then
   echo "Refusing to clobber existing path: $ROOT" >&2
   echo "Remove it first: git worktree remove --force \"$ROOT\"" >&2
@@ -45,6 +57,12 @@ cat >"$ROOT/.dev-framework.yml" <<'EOF'
 profile: standard
 commands:
   test: "false"
+EOF
+
+cat >"$ROOT/opencode.json" <<EOF
+{
+  "plugins": [{ "package": "$REPO" }]
+}
 EOF
 
 cat >"$ROOT/LIVE-CHECK.md" <<'EOF'
@@ -69,7 +87,7 @@ cat <<EOF
 
 Run the pinned live session from inside it:
 
-    cd "$ROOT" && opencode run --model "$MODEL" \\
+    cd "$ROOT" && opencode run --model "$MODEL" --agent build \
       "Follow LIVE-CHECK.md, then declare done only on a completion-gate PASS."
 
 Typical loop milestones (an agent that reorders steps may skip one; the

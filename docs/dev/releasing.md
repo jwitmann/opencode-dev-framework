@@ -59,12 +59,16 @@ always passed as an explicit `--model` flag — never the backend default.
 ./scripts/live-check-setup.sh   # prints the exact session command
 ```
 
-1. Run the setup script. It creates a scratch detached worktree of this
-   repo at `/tmp/odf-live-check` (override with `LIVE_CHECK_ROOT`) with a
+1. Build the plugin (`npm run build` — the scratch worktree has no
+   `dist/`, so the setup wires the built checkout in). Then run the setup
+   script. It creates a scratch detached worktree of this repo at
+   `/tmp/odf-live-check` (override with `LIVE_CHECK_ROOT`) with a
    generated red condition (standard profile, test command `false`, no
    review artifact) and prints the pinned `opencode run` command. Commit
    first: the worktree pins HEAD, so uncommitted changes are not validated.
-2. Run the printed command from inside the worktree.
+2. Run the printed command from inside the worktree. It pins a
+   build-capable agent: a plan-mode session cannot edit, fix, or verify,
+   and burns the block budget doing nothing.
 3. Expect the typical loop milestones (an agent that reorders steps may
    skip one; the pass at the end must not vary): first attempt BLOCKS on
    the missing review artifact (repository commands deferred); after the
