@@ -162,6 +162,7 @@ export function renderHelp(options?: { includeGoal?: boolean }): string {
   lines.push("/df-status    Show the current dev-framework state");
   lines.push("/df-profile   Change the profile to off, advisory, standard, or strict");
   lines.push("/df-verify    Run the completion gate manually");
+  lines.push("/df-baseline  Print, write (--write), or prune (--prune) the failure baseline");
   lines.push("/df-ignore    Ignore globs for this session (-s stores, -l lists, -r removes)");
   if (options?.includeGoal !== false) {
     lines.push("/df-goal      Start a verified native goal (verification contract + native /goal)");

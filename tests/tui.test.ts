@@ -15,7 +15,7 @@ describe("TUI plugin module", () => {
     expect(readFileSync(declaration, "utf8")).toContain("Plugin.Definition");
   });
 
-  it("registers all four /df-* commands via keymap.layer with slash name", async () => {
+  it("registers all six /df-* commands via keymap.layer with slash name", async () => {
     const layers: Array<{
       commands?: Array<{ id: string; slash?: { name: string }; run: unknown }>;
     }> = [];
@@ -41,9 +41,16 @@ describe("TUI plugin module", () => {
     await mod.setup(ctx);
     expect(layers).toHaveLength(1);
     const commands = layers[0].commands ?? [];
-    expect(commands).toHaveLength(5);
+    expect(commands).toHaveLength(6);
     const ids = commands.map((c) => c.id).sort();
-    expect(ids).toEqual(["df-help", "df-profile", "df-runtime", "df-status", "df-verify"]);
+    expect(ids).toEqual([
+      "df-baseline",
+      "df-help",
+      "df-profile",
+      "df-runtime",
+      "df-status",
+      "df-verify",
+    ]);
     for (const c of commands) {
       expect(c.slash?.name).toBe(c.id);
       expect(c.run).toBeTypeOf("function");

@@ -6,7 +6,6 @@ import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  BaselineCommandError,
   buildWizardBrief,
   DSH_SKILL_ROOTS,
   ensureBaselineGitignore,
@@ -16,17 +15,15 @@ import {
   frameworkHygieneStatus,
   installTemplates,
   mirrorSkillsToDsh,
-  printBaseline,
-  pruneBaseline,
   resolveTargetDir,
   setProfileInFile,
   statusTemplates,
   trialRunDetectedCommands,
-  writeBaseline,
   writeDetectedConfig,
 } from "../dist/core/installer.js";
 import { detectProject } from "../dist/core/detect.js";
 import { existingConfigPath } from "../dist/core/config.js";
+import { runBaselineCommand } from "../dist/core/commands.js";
 import { installDshProfile } from "../dist/core/install-dsh.js";
 import { runCommand } from "../dist/core/host.js";
 
@@ -181,31 +178,20 @@ async function main() {
       return;
     }
     const baselineDir = resolveTargetDir(positional[0]);
-    try {
-      if (write) {
-        const written = await writeBaseline(baselineDir, runCommand);
-        console.log(`Wrote ${written.path}: ${written.added} new, ${written.kept} kept`);
-      } else if (prune) {
-        const result = await pruneBaseline(baselineDir, runCommand);
-        for (const signature of result.pruned) {
-          console.log(`Pruned stale entry: ${signature}`);
-        }
-        console.log(
-          result.removed === 0
-            ? "Nothing to prune"
-            : `Pruned ${result.removed}, ${result.remaining} remaining`,
-        );
-      } else {
-        console.log(await printBaseline(baselineDir, runCommand));
-      }
-    } catch (error) {
-      if (error instanceof BaselineCommandError) {
-        console.error(error.message);
-        process.exitCode = 1;
-        return;
-      }
-      throw error;
+    let action = "print";
+    if (write) action = "write";
+    else if (prune) action = "prune";
+    const result = await runBaselineCommand({
+      directory: baselineDir,
+      run: runCommand,
+      action,
+    });
+    if (result.isError) {
+      console.error(result.text);
+      process.exitCode = 1;
+      return;
     }
+    console.log(result.text);
     return;
   }
 

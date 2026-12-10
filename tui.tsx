@@ -1,7 +1,13 @@
 /** @jsxImportSource @opentui/solid */
 
 import { Plugin } from "@opencode/plugin/tui";
-import { changeProfile, verifyGate } from "./dist/core/commands.js";
+import {
+  type BaselineAction,
+  changeProfile,
+  parseBaselineArgs,
+  runBaselineCommand,
+  verifyGate,
+} from "./dist/core/commands.js";
 import { loadConfig } from "./dist/core/config.js";
 import { runCommand } from "./dist/core/host.js";
 import { renderConfigStatus, renderHelp, renderRuntimeStatus } from "./dist/core/format-status.js";
@@ -140,6 +146,38 @@ export default Plugin.define({
                 ctx.ui.dialog.set({ size: "large", centered: true });
                 await shown;
                 ctx.ui.toast.show({ message: summary, variant: report.ok ? "success" : "error" });
+              },
+            },
+            {
+              id: "df-baseline",
+              title: "dev-framework baseline",
+              description: "Print, write, or prune the failure baseline",
+              group: "dev-framework",
+              palette: true,
+              slash: { name: "df-baseline", arguments: true },
+              run: async (input?: string) => {
+                const dir = getDirectory();
+                let action: BaselineAction;
+                try {
+                  action = parseBaselineArgs(input ?? "");
+                } catch (error) {
+                  ctx.ui.toast.show({ message: (error as Error).message, variant: "warning" });
+                  return;
+                }
+                const result = await runBaselineCommand({ directory: dir, run: runCommand, action });
+                if (action === "print" && !result.isError) {
+                  const shown = ctx.ui.dialog.alert({
+                    title: "dev-framework baseline",
+                    message: result.text,
+                  });
+                  ctx.ui.dialog.set({ size: "large", centered: true });
+                  await shown;
+                  return;
+                }
+                ctx.ui.toast.show({
+                  message: result.text,
+                  variant: result.isError ? "error" : "success",
+                });
               },
             },
           ],

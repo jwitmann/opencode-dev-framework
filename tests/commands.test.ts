@@ -6,8 +6,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   changeProfile,
   dfIgnore,
+  parseBaselineArgs,
   parseIgnoreArgs,
   parseIgnoreToolInput,
+  runBaselineCommand,
   verifyGate,
 } from "../src/core/commands";
 import { clearConfigCache, resolveConfig } from "../src/core/config";
@@ -409,5 +411,127 @@ describe("dfIgnore store feedback", () => {
     });
     expect(result.stored).toEqual(["scratch/**"]);
     expect(result.message).toContain("Config gate.ignore: scratch/**.");
+  });
+});
+
+describe("parseBaselineArgs", () => {
+  it.each([[""], ["df-baseline"], ["  "]])("prints on %j", (raw) => {
+    expect(parseBaselineArgs(raw)).toBe("print");
+  });
+
+  it.each([["--write"], ["df-baseline --write"]])("writes on %j", (raw) => {
+    expect(parseBaselineArgs(raw)).toBe("write");
+  });
+
+  it.each([["--prune"], ["df-baseline --prune"]])("prunes on %j", (raw) => {
+    expect(parseBaselineArgs(raw)).toBe("prune");
+  });
+
+  it("refuses write+prune together like bin/df", () => {
+    expect(() => parseBaselineArgs("--write --prune")).toThrowError(
+      "Cannot use both --write and --prune",
+    );
+  });
+
+  it("rejects unknown arguments", () => {
+    expect(() => parseBaselineArgs("--force")).toThrowError("Unexpected /df-baseline argument");
+    expect(() => parseBaselineArgs("some-dir")).toThrowError("Unexpected /df-baseline argument");
+  });
+});
+
+describe("runBaselineCommand", () => {
+  const CONFIG = [
+    "profile: standard",
+    "commands:",
+    '  test: "true"',
+    '  lint: "false"',
+    "gate:",
+    "  run_typecheck: false",
+    "  require_review: false",
+    "  lint_changed: true",
+    "  baseline:",
+    "    file: .dev-framework/baseline.json",
+    "    checks: [lint]",
+    "",
+  ].join("\n");
+
+  function stubRun(gitStdout: string): RunCommand {
+    const run: RunCommand = async (command) => {
+      if (command[0] === "git" && command.includes("rev-parse")) {
+        return { stdout: "true\n", stderr: "", exitCode: 0, timedOut: false };
+      }
+      if (command[0] === "git") {
+        return { stdout: gitStdout, stderr: "", exitCode: 0, timedOut: false };
+      }
+      if (command[0] === "false") return { stdout: "", stderr: "", exitCode: 1, timedOut: false };
+      return { stdout: "", stderr: "", exitCode: 0, timedOut: false };
+    };
+    return run;
+  }
+
+  async function setupTree(gitStdout: string): Promise<RunCommand> {
+    await writeFile(join(dir, ".dev-framework.yml"), CONFIG, "utf8");
+    await mkdir(join(dir, "src"), { recursive: true });
+    await writeFile(join(dir, "src/a.ts"), "export const x = 1;\n", "utf8");
+    clearConfigCache();
+    return stubRun(gitStdout);
+  }
+
+  it("prints proposed entries on a red tree", async () => {
+    const run = await setupTree(" M src/a.ts\n");
+    const result = await runBaselineCommand({ directory: dir, run, action: "print" });
+    expect(result.isError).toBe(false);
+    expect(JSON.parse(result.text).entries).toHaveLength(1);
+  });
+
+  it("writes and reports counts like bin/df", async () => {
+    const run = await setupTree(" M src/a.ts\n");
+    const result = await runBaselineCommand({ directory: dir, run, action: "write" });
+    expect(result.isError).toBe(false);
+    expect(result.text).toMatch(/Wrote .*baseline\.json: 1 new, 0 kept/);
+  });
+
+  it("prunes stale entries and reports the count", async () => {
+    const run = await setupTree(" M src/a.ts\n");
+    await runBaselineCommand({ directory: dir, run, action: "write" });
+    const greenRun: RunCommand = async (command, options) => {
+      if (command[0] === "false") return { stdout: "", stderr: "", exitCode: 0, timedOut: false };
+      return run(command, options);
+    };
+    const result = await runBaselineCommand({ directory: dir, run: greenRun, action: "prune" });
+    expect(result.isError).toBe(false);
+    expect(result.text).toContain("Pruned 1, 0 remaining");
+  });
+
+  it("returns error results instead of throwing on command failures", async () => {
+    const run = await setupTree(" M src/a.ts\n");
+    await mkdir(join(dir, ".dev-framework"), { recursive: true });
+    await writeFile(join(dir, ".dev-framework/baseline.json"), "{ not json", "utf8");
+    const result = await runBaselineCommand({ directory: dir, run, action: "write" });
+    expect(result.isError).toBe(true);
+    expect(result.text).toMatch(/corrupt/);
+  });
+
+  it("rethrows non-baseline errors", async () => {
+    await writeFile(join(dir, ".dev-framework.yml"), CONFIG, "utf8");
+    clearConfigCache();
+    const boom: RunCommand = async () => {
+      throw new Error("transport exploded");
+    };
+    await expect(
+      runBaselineCommand({ directory: dir, run: boom, action: "print" }),
+    ).rejects.toThrowError("transport exploded");
+  });
+
+  it("aborts the gate run on a pre-aborted signal", async () => {
+    const run = await setupTree(" M src/a.ts\n");
+    const result = await runBaselineCommand({
+      directory: dir,
+      run,
+      action: "print",
+      signal: AbortSignal.abort(),
+    });
+    expect(result.isError).toBe(false);
+    expect(result.text).toBe("Tree clean — nothing to baseline");
   });
 });

@@ -35,7 +35,9 @@ Bare `df baseline` prints the recorded (check × file) pairs; only
 narrow the acceptance — and `df baseline --prune` removes entries that no
 longer fail. v1 accepts `lint` pairs only; any other check name fails
 closed at config load. The file (`.dev-framework/baseline.json`) is
-reviewed like code, including the `reason` on each entry.
+reviewed like code, including the `reason` on each entry. Same operation
+from the harness: `/df-baseline` prints, `/df-baseline --write` and
+`/df-baseline --prune` act.
 
 ## Project setup and drift
 

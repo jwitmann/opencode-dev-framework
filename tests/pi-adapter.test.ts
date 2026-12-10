@@ -2367,6 +2367,7 @@ describe("pi adapter slice 5: tools and human commands", () => {
     const { commands, tools } = await mountSlice5(dir, "s-1");
     expect(commands.map((entry) => entry.name).sort()).toEqual(
       [
+        "df-baseline",
         "df-help",
         "df-ignore",
         "df-init",

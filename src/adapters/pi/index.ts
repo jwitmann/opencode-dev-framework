@@ -39,11 +39,14 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { createBlockStore, createStuckSnapshotStore } from "../../core/block-store.js";
 import {
+  type BaselineAction,
   changeProfile,
   type DfIgnoreArgs,
   dfIgnore,
+  parseBaselineArgs,
   parseIgnoreArgs,
   parseIgnoreToolInput,
+  runBaselineCommand,
   verifyGate,
 } from "../../core/commands.js";
 import { clearConfigCache, configMtimeMs, loadConfig } from "../../core/config.js";
@@ -2711,6 +2714,38 @@ export default function (pi: PiApi): void {
         await showText(ctx, result.summary);
       } catch (error) {
         await showText(ctx, `df-verify failed: ${(error as Error)?.message ?? error}`, "error");
+      }
+    },
+  });
+
+  // -- df-baseline ----------------------------------------------------------
+  // Same shared core as the TUI modal, DSH command, and `bin/df baseline`.
+  pi.registerCommand("df-baseline", {
+    description:
+      "Show, write, or prune the accepted-failures baseline (print proposed entries; --write merges them into the baseline file; --prune removes stale entries).",
+    handler: async (args, ctx) => {
+      try {
+        ctx.signal?.throwIfAborted();
+        let action: BaselineAction;
+        try {
+          action = parseBaselineArgs(args);
+        } catch (error) {
+          await showText(ctx, (error as Error).message, "error");
+          return;
+        }
+        const base = hook !== null && hook.directory === ctx.cwd ? hook : null;
+        if (base !== null) {
+          await reloadConfigIfChanged(base);
+        }
+        const result = await runBaselineCommand({
+          directory: ctx.cwd,
+          run: runOverExec(ctx, ctx.cwd),
+          action,
+          signal: ctx.signal,
+        });
+        await showText(ctx, result.text, result.isError ? "error" : "info");
+      } catch (error) {
+        await showText(ctx, `df-baseline failed: ${(error as Error)?.message ?? error}`, "error");
       }
     },
   });

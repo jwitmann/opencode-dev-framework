@@ -23,11 +23,14 @@ import { join } from "node:path";
 import { createBlockStore, createStuckSnapshotStore } from "../../core/block-store.js";
 
 import {
+  type BaselineAction,
   changeProfile,
   type DfIgnoreArgs,
   dfIgnore,
+  parseBaselineArgs,
   parseIgnoreArgs,
   parseIgnoreToolInput,
+  runBaselineCommand,
   verifyGate,
 } from "../../core/commands.js";
 import {
@@ -2394,6 +2397,36 @@ export function apply(ctx: DshContext): () => void {
         return { kind: "success", text: result.summary };
       } catch (error) {
         return { kind: "error", text: `df-verify failed: ${(error as Error)?.message ?? error}` };
+      }
+    },
+  });
+
+  // Baseline: same shared core as the TUI `/df-baseline` modal and
+  // `bin/df baseline`. Print-first like the shell command: bare prints
+  // proposed entries, `--write` merges, `--prune` removes stale ones.
+  ctx.commands.register({
+    name: "df-baseline",
+    description:
+      "Show, write, or prune the accepted-failures baseline (print proposed entries; --write merges them into the baseline file; --prune removes stale entries).",
+    input: { hint: "[--write|--prune]" },
+    handler: async (invocation) => {
+      try {
+        await reloadConfigIfChanged(state);
+        let action: BaselineAction;
+        try {
+          action = parseBaselineArgs(invocation.rawInput.trim());
+        } catch (error) {
+          return { kind: "error", text: (error as Error).message };
+        }
+        const result = await runBaselineCommand({
+          directory: state.directory,
+          run,
+          action,
+          signal: invocation.signal,
+        });
+        return { kind: result.isError ? "error" : "success", text: result.text };
+      } catch (error) {
+        return { kind: "error", text: `df-baseline failed: ${(error as Error)?.message ?? error}` };
       }
     },
   });

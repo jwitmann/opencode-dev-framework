@@ -5,7 +5,14 @@ import { existingConfigPath, loadConfig } from "./config.js";
 import type { GateReport } from "./gate.js";
 import { type CompletionInspection, inspectCompletion } from "./harness.js";
 import type { RunCommand } from "./host.js";
-import { setProfileInFile, storeGateIgnores } from "./installer.js";
+import {
+  BaselineCommandError,
+  printBaseline,
+  pruneBaseline,
+  setProfileInFile,
+  storeGateIgnores,
+  writeBaseline,
+} from "./installer.js";
 import { createLintLimiter } from "./lint.js";
 import type { Profile, ResolvedConfig } from "./types.js";
 
@@ -263,4 +270,79 @@ export async function dfIgnore(
     sessionIgnores: [...sessionIgnores],
     configIgnores,
   };
+}
+
+export type BaselineAction = "print" | "write" | "prune";
+
+/**
+ * Parse `/df-baseline` raw input (shared by all harnesses — each passes
+ * its own argument shape). Bare (or the bare command name) prints the
+ * command name — some hosts include it in the raw input) prints the
+ * proposed entries; `--write` merges them into the baseline file;
+ * `--prune` removes stale entries. Quote-aware via `splitCommand`, same
+ * as `parseIgnoreArgs`. Refuses `--write --prune` together and throws a
+ * readable error on anything else.
+ */
+export function parseBaselineArgs(rawInput: string): BaselineAction {
+  const tokens = splitCommand(rawInput);
+  if (tokens[0] === "df-baseline") tokens.shift();
+  let action: BaselineAction = "print";
+  for (const token of tokens) {
+    if (token === "--write" || token === "--prune") {
+      if (action !== "print") {
+        throw new Error("Cannot use both --write and --prune");
+      }
+      action = token === "--write" ? "write" : "prune";
+    } else {
+      throw new Error(
+        `Unexpected /df-baseline argument "${token}". Usage: /df-baseline [--write|--prune]`,
+      );
+    }
+  }
+  return action;
+}
+
+export interface BaselineCommandResult {
+  text: string;
+  isError: boolean;
+}
+
+/**
+ * Shared `/df-baseline` execution (and `bin/df baseline`): parse-level
+ * dispatch over the installer primitives with byte-identical messages to
+ * the shell command. `BaselineCommandError` (corrupt file, clean tree on
+ * write) becomes an error result; anything else rethrows. No config
+ * reload needed: the baseline file is read from disk on every
+ * evaluation, so writes take effect immediately. The abort signal is
+ * optional — threaded to the gate run when the host provides one.
+ */
+export async function runBaselineCommand(args: {
+  directory: string;
+  run: RunCommand;
+  action: BaselineAction;
+  signal?: AbortSignal;
+}): Promise<BaselineCommandResult> {
+  try {
+    if (args.action === "write") {
+      const written = await writeBaseline(args.directory, args.run, args.signal);
+      return {
+        text: `Wrote ${written.path}: ${written.added} new, ${written.kept} kept`,
+        isError: false,
+      };
+    }
+    if (args.action === "prune") {
+      const result = await pruneBaseline(args.directory, args.run, args.signal);
+      const lines = result.pruned.map((signature) => `Pruned stale entry: ${signature}`);
+      lines.push(
+        result.removed === 0
+          ? "Nothing to prune"
+          : `Pruned ${result.removed}, ${result.remaining} remaining`,
+      );
+      return { text: lines.join("\n"), isError: false };
+    }
+    return { text: await printBaseline(args.directory, args.run, args.signal), isError: false };
+  } catch (error) {
+    if (error instanceof BaselineCommandError) return { text: error.message, isError: true };
+    throw error;
+  }
 }

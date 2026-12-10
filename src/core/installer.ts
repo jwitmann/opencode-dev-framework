@@ -905,6 +905,7 @@ export interface BaselineTarget {
 export async function evaluateBaselineTarget(
   directory: string,
   run: RunCommand,
+  signal?: AbortSignal,
 ): Promise<BaselineTarget> {
   const config = loadConfig(directory);
   const baseline = config.gate.baseline;
@@ -921,7 +922,7 @@ export async function evaluateBaselineTarget(
     }
   }
   const files = filterGateIgnored(config, [], gitFiles, directory);
-  const report = await runGate(run, config, files, { cwd: directory });
+  const report = await runGate(run, config, files, { cwd: directory, signal });
   return { config, baseline, files, report };
 }
 
@@ -939,8 +940,12 @@ export function proposeBaselineEntries(files: string[], report: GateReport): Bas
 }
 
 /** Print proposed entries as JSON, or the tree-clean message. Never writes. */
-export async function printBaseline(directory: string, run: RunCommand): Promise<string> {
-  const { report, files } = await evaluateBaselineTarget(directory, run);
+export async function printBaseline(
+  directory: string,
+  run: RunCommand,
+  signal?: AbortSignal,
+): Promise<string> {
+  const { report, files } = await evaluateBaselineTarget(directory, run, signal);
   const proposed = proposeBaselineEntries(files, report);
   if (proposed.length === 0) return "Tree clean — nothing to baseline";
   return JSON.stringify({ version: 1, entries: proposed } as BaselineFile, null, 2);
@@ -954,8 +959,9 @@ export async function printBaseline(directory: string, run: RunCommand): Promise
 export async function writeBaseline(
   directory: string,
   run: RunCommand,
+  signal?: AbortSignal,
 ): Promise<{ path: string; added: number; kept: number }> {
-  const { baseline, report, files } = await evaluateBaselineTarget(directory, run);
+  const { baseline, report, files } = await evaluateBaselineTarget(directory, run, signal);
   const proposed = proposeBaselineEntries(files, report);
   if (proposed.length === 0) {
     throw new BaselineCommandError("Tree clean — nothing to baseline");
@@ -988,8 +994,12 @@ interface PruneResult {
  * Remove fully-stale entries (never add). Absent file: nothing to do,
  * no file created. Refuses a corrupt file.
  */
-export async function pruneBaseline(directory: string, run: RunCommand): Promise<PruneResult> {
-  const { baseline, report } = await evaluateBaselineTarget(directory, run);
+export async function pruneBaseline(
+  directory: string,
+  run: RunCommand,
+  signal?: AbortSignal,
+): Promise<PruneResult> {
+  const { baseline, report } = await evaluateBaselineTarget(directory, run, signal);
   const absPath = resolve(directory, baseline.file);
   let entries: BaselineEntry[];
   try {
