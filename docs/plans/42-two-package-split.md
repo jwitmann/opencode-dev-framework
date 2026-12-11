@@ -17,10 +17,11 @@ DRAFT 2026-12-11. No implementation until sign-off.
 `packages/odf-core` (pure ODF, published as `opencode-dev-framework`,
 version unchanged) and `packages/odf-semgrep` (published as
 `opencode-dev-framework-semgrep`, new) from one npm-workspaces tree.
-The seam: core owns attribution ports + SARIF + split + blame and
-never names a scanner; every semgrep-related artifact lives on the
-companion side. Users who want finding enforcement install and list
-both plugins; everyone else sees no change.
+The seam: core owns the attribution ports — the translator
+registry (empty by default), the `Finding` shape, the split rule,
+the blame runner — and never names a scanner; every semgrep-related
+artifact lives on the companion side. Users who want finding
+enforcement install and list both plugins; everyone else sees no change.
 
 ## Non-goals
 
@@ -39,12 +40,23 @@ both plugins; everyone else sees no change.
   `packages/odf-semgrep/src/scanners/`. The only scanner code in the
   tree today is semgrep; the companion is the scanner side, full stop.
 - The SARIF translator (`parseSarif` + `SARIF_FORMAT` in
-  `src/core/attribution.ts`) → companion alongside it. Rationale
+  `src/core/attribution.ts`) → companion alongside it, INCLUDING the
+  deletion of the `registerFindingTranslator(SARIF_FORMAT, …)` call
+  (core line 136 — moving the function without deleting the
+  registration would leave `sarif` built in by accident, silently
+  voiding the empty-registry contract) and rewording the line-38
+  comment to "empty by default; companions register." Rationale
   (user, 2026-12-11): core carries no parser its base config never
   uses — the registry ships empty, translators are all
   companion-provided. SARIF is generic, but its only consumer is
   scanner-side; if a second scanner arrives, its home gets
   revisited then, not now.
+- Runner placement, reconciled with plan 41 (reviewer-caught
+  divergence): plan 41's "translators and runners live in
+  `src/scanners/`" is SUPERSEDED — only translators move; the git
+  blame runner stays core (it is generic git, like the existing
+  `gitChangedFileTracker`, not scanner knowledge). The port
+  interfaces stay declared in `src/core/attribution.ts` as 41 specifies.
 - Semgrep + SARIF translator unit tests → companion suite (split out
   of `tests/attribution.test.ts`; core keeps registry mechanics
   tests — register/unknown-format/empty — plus split, blame, and
@@ -56,10 +68,18 @@ both plugins; everyone else sees no change.
   the companion, mirroring the core-must-not-name-scanners rule in
   the other direction.
 - Semgrep-specific docs move to the companion side:
-  `docs/user/sessions/semgrep-baseline-gate.md` and the Semgrep
-  recipe section of `docs/user/custom-checks.md` (custom-checks
-  keeps a one-line pointer to the companion). The tier/positioning
-  notes stay in core docs (they describe the fork, not the tool).
+  `docs/user/sessions/semgrep-baseline-gate.md` (plus updating the
+  `docs/user/sessions/README.md` index link to a companion pointer,
+  not a dangling entry) and the Semgrep recipe section of
+  `docs/user/custom-checks.md`. The recipe section SPLITS on the
+  move: the `#### Attribution` subsection's generic interchange
+  bullets (registry/format mechanism, fail-closed rules) stay in
+  core docs; the semgrep example commands and recipe move. Wherever
+  the moved text lands, the "`sarif` (built in)" wording is updated
+  to "companion-provided (core registry ships empty)" — the move
+  must not ship a false default. `custom-checks.md` keeps a one-line
+  pointer to the companion. The tier/positioning notes stay in core
+  docs (they describe the fork, not the tool).
 - The worked session's scratch fixture stays `/tmp`-only (nothing
   to move; already uncommitted by design).
 
@@ -89,20 +109,43 @@ both plugins; everyone else sees no change.
 ## Companion entry (plugin loading — verify first)
 
 - `packages/odf-semgrep/src/index.ts`: imports the core registry
-  plus `./semgrep.js` for registration side effects, default-exports
-  a minimal hookless OpenCode plugin definition.
-- FIRST STEP of implementation is a load spike: prove the hookless
-  companion loads under OpenCode (dev install, `opencode` boot log
-  shows both plugins, `semgrep-json` resolves). Fallback, recorded
+  plus `./scanners/semgrep.js` for registration side effects,
+  default-exports a minimal hookless OpenCode plugin definition.
+  (Path is `./scanners/semgrep.js`, not `./semgrep.js` — the moved
+  tree mirrors `src/index.ts` + `src/scanners/semgrep.ts`.)
+- FIRST STEP of implementation is a load spike, and it is
+  falsifiable. PASS is defined as: real `opencode` boot lists both
+  plugins in its plugin log AND an end-to-end attribution check
+  with `findings: true` (scratch repo, semgrep producer) resolves
+  the `semgrep-json` translator through the real harness — a bare
+  import proving nothing about plugin loading does not count.
+  Registration is import-order-dependent side effects, so the plan
+  states the ordering guarantee explicitly: OpenCode evaluates
+  plugin entries in config order, and the companion must be listed
+  after core — a gate attribution step running before the companion
+  evaluates fails closed ("unknown findings format"), which is
+  safe but must be documented, not discovered. Fallback, recorded
   now: if a hookless stub does not load cleanly, the companion
   documents a one-line re-export the user adds to their own
-  opencode plugin list instead of a standalone entry — same seam,
-  no core change either way.
+  opencode plugin list instead of a standalone entry. The forbidden
+  variant, named so it stays forbidden: core dynamically importing
+  the companion (lazy `import()` / `require()` by format name) —
+  that reintroduces core→companion coupling through the back door.
+  Both allowed variants keep registration outside core (user
+  composition root → companion → core registry), with "no core
+  change" holding either way.
 
 ## Tooling migration
 
 - Root `package.json`: `private: true`, `workspaces: ["packages/*"]`;
   root scripts become aggregators (`npm --workspaces` / `--workspace`).
+- Physical moves into `packages/odf-core/` (required, not optional —
+  every path below is package-root-relative today): `src/`,
+  `tests/`, `bin/`, `templates/`, `rules/`, `tui.tsx`,
+  `tsconfig.tui.json`, `cordis.patch.yml`, `bench/` (stays under the
+  core biome scope). `bin/df` reads `../package.json` for its version
+  and `TEMPLATES_DIR` resolves `../../templates` from `dist/` — both
+  keep working only if the whole surrounding tree moves together.
 - `packages/odf-core/package.json`: keeps name
   `opencode-dev-framework`, version `1.19.0`, description,
   keywords, `files`, `bin`, `dsh`/`pi` blocks, all current
@@ -110,25 +153,64 @@ both plugins; everyone else sees no change.
 - `packages/odf-semgrep/package.json`: name
   `opencode-dev-framework-semgrep`, version `0.1.0`, dependency on
   `opencode-dev-framework: "workspace:^1.19.0"` (+ `@opencode/plugin`
-  peer if the stub needs it — spike decides); minimal test/build
-  scripts mirroring core.
+  peer if the stub needs it — spike decides); `main`/`exports`
+  point at the plugin entry `dist/index.js`; `files` covers
+  `dist/` + README; minimal test/build scripts mirroring core.
+- Core schema generalization (reviewer-caught seam violation):
+  today's `z.enum(["sarif", "semgrep-json"])` names a companion
+  format in core's schema, default, and public type — a
+  core→companion semantic dependency that would force a core
+  release for every new scanner. The split changes core `format`
+  to an open string (`z.string()`, `format?: string`), keeps the
+  `"sarif"` default with explicit rationale (it documents the
+  interchange convention; an unregistered value fails closed
+  regardless of what it is), and moves the closed enum to the
+  companion side as its registration contract. `types.ts`
+  `format?: string` follows. (This modifies landed plan-41 code —
+  intended; the split is the moment.)
 - `tsconfig`: per-package configs extending a root base; companion
-  tests alias core to source (vitest `alias`), production resolves
-  the built core via the workspace symlink (core `dist` built first —
-  companion `pretest`/`prebuild` depends on it, same pattern as
-  today's root `pretest`).
+  unit tests alias core to source (vitest `alias`), production
+  resolves the built core via the workspace symlink (core `dist`
+  built first — companion `pretest`/`prebuild` depends on it, same
+  pattern as today's root `pretest`). PLUS a build-artifact smoke
+  test (reviewer-required): after building both packages, import
+  the BUILT companion `dist` end-to-end and resolve `semgrep-json`
+  through the real registry — unit tests exercise source, only the
+  smoke test proves the published artifact resolves. CI adds a
+  packed-files assertion (`npm pack --dry-run`) per package so a
+  green suite can never ship an uninstallable tarball.
 - `biome.json`, `markdownlint`, `jscpd`: scope extended to
-  `packages/*` (dup gate keeps its zero-tolerance on core; companion
-  inherits the same bar).
+  `packages/*` — concretely: `biome.json` `files.include` gains
+  `packages/*/src` + `packages/*/tests`; `lint:dup` becomes
+  `jscpd packages/odf-core/src` (plus a second invocation for the
+  companion — zero-tolerance on both, same bar); markdownlint
+  already globs `**/*.md`. TUI build (`build:tui`, `./tui` export)
+  re-homes with `tui.tsx` + `tsconfig.tui.json` into core; root
+  aggregator wires `build` across workspaces in dependency order.
+  Test-churn inventory (beyond seams rewrite + import paths):
+  installer path-resolution tests, `smoke`/`teardown` wiring, and
+  `dev:clean` all assume the single-package layout and move with
+  their subjects.
 - `tests/seams.test.ts` → rewritten per package: core suite asserts
   no `scanners` imports anywhere in core `src`; companion suite
-  asserts its `src` imports only core/node/relative. Adapter
-  registration assertions move to the companion side (its entry is
-  the registration point).
+  asserts its `src` imports only the core package, node builtins,
+  or relative paths (the bare `opencode-dev-framework` specifier
+  is explicitly allowed — production resolves it via the workspace
+  symlink). Adapter registration assertions move to the companion
+  side (its entry is the registration point).
 - CI workflows + `scripts/release.sh`: run per-package gates
-  (`test`, `check`, `typecheck`, `build` in each workspace);
-  release script gains a package argument, defaulting to core.
-  `bin/df`, `tui.tsx`, `templates/`, `rules/`, installer stay core.
+  (`test`, `check`, `typecheck`, `build` in each workspace).
+  Publishing (reviewer-caught gap — gating is not publishing):
+  root `private: true` breaks bare `npm publish`, so CI gains
+  per-workspace publish steps on release tags; tag namespace is
+  `v*` for core (unchanged) and `odf-semgrep-v*` for the companion;
+  the companion's `workspace:^x.y.z` range is translated by npm at
+  publish time to a registry range, and the release script updates
+  the dependent range on every core release (policy: companion
+  minor bumps track core minor releases; otherwise the range goes
+  stale on core 1.20.0). Release script gains a package argument
+  defaulting to core; publishing both tarballs is an explicit
+  two-tag operation, never an accident.
 - Root `README.md`: becomes the editions fork (pure ODF vs ODF
   with Semgrep — the communication shape from plan 36), linking to
   per-package READMEs. Core README keeps today's content minus the
@@ -136,13 +218,18 @@ both plugins; everyone else sees no change.
 
 ## Verification before done
 
-Per-package `npm run check`, `lint:md`, `lint:dup`, `typecheck`,
-`test`, `build`, all green; root aggregator green; load spike
-evidence (boot log showing both plugins + `semgrep-json` resolution);
-fresh `.dev-framework/review.md`; reviewer battery on the moved
-diff (pattern-guardian: seam intact across the move; code-reviewer:
-no behavior drift in moved code; style-enforcer: conventions hold
-in new layout). Translator/harness tests must pass unmodified in
+Per-package `npm run check`, `lint:md`, `lint:dup` (per-package
+invocations per above), `typecheck`, `test`, `build`, all green;
+root aggregator green; build-artifact smoke test green (built
+companion `dist` resolves `semgrep-json` through the real registry);
+packed-files assertions green in CI; load spike evidence (boot log
+showing both plugins in config order + end-to-end `semgrep-json`
+resolution through the real harness); fresh
+`.dev-framework/review.md`; reviewer battery on the moved diff
+(pattern-guardian: seam intact across the move, no scanner naming
+in core schema; code-reviewer: no behavior drift in moved code,
+publish flow coherent; style-enforcer: conventions hold in new
+layout). Translator/harness tests must pass unmodified in
 behavior — moves only, except the seams-test rewrite and import
 path updates.
 
@@ -151,9 +238,13 @@ path updates.
 1. Companion package name `opencode-dev-framework-semgrep` —
    confirm or rename.
 2. Companion version `0.1.0` (new product line) vs `1.19.0`
-   (lockstep) — confirm.
+   (lockstep) — confirm. Companion range policy on core release
+   follows this choice (minor-tracks-minor vs lockstep).
 3. Docs placement: semgrep recipe + worked session move to
-   companion docs now, vs stay in core docs with pointers until
-   the companion README lands — confirm the move.
+   companion docs now (generic interchange bullets stay core), vs
+   stay in core docs with pointers until the companion README
+   lands — confirm the move.
 4. Root README as editions fork in this change, vs core README
    untouched until release — confirm.
+5. Core `format` generalization (`z.string()`, `"sarif"` default
+   kept as documented convention) — confirm the schema loosening.
