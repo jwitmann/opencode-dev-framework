@@ -10,7 +10,7 @@ style, and repository hygiene.
 npm install
 npm run check        # fix with: npm run check:fix
 npm run lint:md      # for touched Markdown
-npm run lint:dup     # zero-tolerance clone gate on src/
+npm run lint:dup     # zero-tolerance clone gate on packages/*/src
 npm run typecheck
 npm run test
 npm run build        # verify dist/ is produced

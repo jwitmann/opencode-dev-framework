@@ -1,87 +1,26 @@
 {
-  "name": "opencode-dev-framework",
-  "version": "1.19.0",
-  "description": "Enforcement gates for AI coding agents on OpenCode, DeepSeek Harness, and Pi",
+  "private": true,
+  "description": "Enforcement gates for AI coding agents (npm-workspaces monorepo: odf-core + odf-semgrep)",
   "license": "MIT",
   "type": "module",
-  "main": "dist/adapters/opencode/index.js",
-  "types": "dist/adapters/opencode/index.d.ts",
-  "exports": {
-    ".": {
-      "types": "./dist/adapters/opencode/index.d.ts",
-      "import": "./dist/adapters/opencode/index.js"
-    },
-    "./dsh": {
-      "types": "./dist/adapters/dsh/index.d.ts",
-      "import": "./dist/adapters/dsh/index.js"
-    },
-    "./tui": {
-      "types": "./dist/tui.d.ts",
-      "import": "./tui.tsx"
-    }
-  },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/jwitmann/opencode-dev-framework.git"
-  },
-  "files": [
-    "dist",
-    "bin",
-    "rules",
-    "templates",
-    "tui.tsx",
-    "cordis.patch.yml"
+  "workspaces": [
+    "packages/*"
   ],
-  "bin": {
-    "df": "bin/df"
-  },
   "scripts": {
-    "build": "tsc -p tsconfig.json && npm run build:tui",
-    "build:tui": "tsc -p tsconfig.tui.json --declaration --emitDeclarationOnly --noEmit false --outDir dist",
-    "bench": "node bench/run.mjs",
-    "pretypecheck": "npm run build",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.tui.json",
-    "typecheck:tui": "tsc --noEmit -p tsconfig.tui.json",
-    "test": "OPENCODE_DEV_FRAMEWORK_LOG_FILE=\"\" vitest run",
-    "pretest": "npm run build",
+    "build": "npm run build --workspace opencode-dev-framework && npm run build --workspace opencode-dev-framework-semgrep",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
     "lint": "biome lint .",
-    "lint:fix": "biome lint --write .",
-    "check": "biome check .",
+    "check": "npm run check --workspaces --if-present",
     "check:fix": "biome check --write .",
     "format:check": "biome format .",
-    "format:fix": "biome format --write .",
     "lint:md": "markdownlint-cli2 \"**/*.md\"",
-    "lint:dup": "jscpd src",
-    "release": "./scripts/release.sh",
-    "release:patch": "./scripts/release.sh patch",
-    "release:minor": "./scripts/release.sh minor",
-    "release:major": "./scripts/release.sh major",
-    "dev:clean": "rm -rf ~/.cache/opencode/packages/opencode-dev-framework* && npm run build"
-  },
-  "keywords": [
-    "opencode",
-    "opencode-plugin",
-    "plugin",
-    "ai",
-    "agents",
-    "quality-gates",
-    "guardrails",
-    "code-review",
-    "dsh-plugin",
-    "dsh",
-    "deepseek-harness",
-    "pi-package",
-    "pi",
-    "pi-coding-agent"
-  ],
-  "dependencies": {
-    "@opencode/plugin": "^2.4.4",
-    "picomatch": "^4.0.5",
-    "yaml": "^2.9.0",
-    "zod": "^4.4.3"
+    "lint:dup": "jscpd packages/odf-core/src && jscpd packages/odf-semgrep/src",
+    "bench": "npm run bench --workspace opencode-dev-framework"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.8",
+    "@opencode/plugin": "^2.4.4",
     "@opentui/core": "^0.9.12",
     "@opentui/keymap": "^0.9.12",
     "@opentui/solid": "^0.9.12",
@@ -89,21 +28,11 @@
     "@types/picomatch": "^4.0.3",
     "jscpd": "^5.4.3",
     "markdownlint-cli2": "^0.23.2",
+    "picomatch": "^4.0.5",
     "solid-js": "^1.9.12",
     "typescript": "^7.0.2",
-    "vitest": "^4.1.10"
-  },
-  "dsh": {
-    "bundle": {
-      "patch": "./cordis.patch.yml"
-    }
-  },
-  "pi": {
-    "extensions": [
-      "./dist/adapters/pi/index.js"
-    ],
-    "skills": [
-      "./templates/.opencode/skills"
-    ]
+    "vitest": "^4.1.10",
+    "yaml": "^2.9.0",
+    "zod": "^4.4.3"
   }
 }

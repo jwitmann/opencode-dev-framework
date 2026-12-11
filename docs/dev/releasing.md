@@ -7,28 +7,34 @@ the tag is pushed.
 ## Routine release
 
 ```bash
-./scripts/release.sh minor   # or: patch | major (default: patch)
+./scripts/release.sh [core|semgrep] minor   # or: patch | major (all default: patch)
 ```
 
-The script runs the full validation suite (`check`, `lint:md`,
-`typecheck`, `test`, `build`), bumps `package.json` +
-`package-lock.json` via `npm version`, prepends a `CHANGELOG.md` section
-generated from conventional commits since the previous tag
-(`scripts/changelog.sh` — no dependencies, fully offline), commits, and
-tags — but does **not** push. Review the generated changelog, release commit,
-and tag. When the release is ready, publish it with:
+The package argument defaults to `core`. The script runs the target
+package's full validation suite (`check`, `lint:md`, `lint:dup`,
+`typecheck`, `test`, `build`) plus the root gates, bumps the package
+version via `npm version --workspace`, and commits and tags — but does
+**not** push. Tag namespaces are `v*` for core
+(`opencode-dev-framework`) and `odf-semgrep-v*` for the companion
+(`opencode-dev-framework-semgrep`); CI publishes from each namespace
+in its own job. A core release also moves the companion's
+`opencode-dev-framework` dependency floor to the new core version, so
+the range never goes stale. Review the generated changelog, release
+commit, and tag. When the release is ready, publish it with:
 
 ```bash
 git push origin main --tags
 ```
 
-## Release notes (generated, published twice)
+## Release notes (generated, published twice — core only)
 
 `CHANGELOG.md` is the single source: generated from conventional commits,
 shipped in the repo and the npm tarball. On tag push, CI extracts the
 version's section and attaches it as the GitHub release body (falling back
 to auto-generated notes if the section is missing), so the file and the
-release page never diverge. To regenerate history (idempotent):
+release page never diverge. This flow covers core (`v*`) releases only:
+companion (`odf-semgrep-v*`) releases publish with GitHub auto-generated
+notes. To regenerate history (idempotent):
 
 ```bash
 ./scripts/changelog.sh --backfill

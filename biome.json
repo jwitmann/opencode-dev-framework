@@ -20,6 +20,12 @@
     }
   },
   "files": {
-    "includes": ["src/**/*.ts", "tests/**/*.ts", "bench/**/*.mjs"]
+    "includes": [
+      "packages/*/src/**/*.ts",
+      "packages/*/tests/**/*.ts",
+      "packages/*/bench/**/*.mjs",
+      "packages/*/vitest.config.ts",
+      "packages/*/tui.tsx"
+    ]
   }
 }

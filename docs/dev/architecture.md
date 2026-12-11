@@ -1,35 +1,47 @@
 # Architecture (overview)
 
-The plugin is thin: harness-agnostic logic lives in `src/core/`, per-project
-state in the registry, and host I/O behind injectable seams. Adapters translate
-host lifecycle events into shared verdicts; unit tests stub those seams rather
-than shelling out to real tools.
+The plugin is thin: harness-agnostic logic lives in
+`packages/odf-core/src/core/`, per-project state in the registry, and
+host I/O behind injectable seams. Adapters translate host lifecycle
+events into shared verdicts; unit tests stub those seams rather than
+shelling out to real tools. Scanner specifics live in the
+`packages/odf-semgrep` companion, which imports core ports only —
+see [plan 42](../plans/42-two-package-split.md).
 
 ## Entry points
 
-- `src/adapters/opencode/index.ts` — OpenCode `Plugin.define` registration,
-  hook wiring, and custom tool/command registration over `src/core/`.
-- `src/adapters/dsh/index.ts` — DSH `apply(ctx)` Cordis wiring over the same
-  core: pre/post-execute guards and lint, instruction injection, pre-terminal
-  completion, host commands, goals, and optional reviewer dispatch.
-  `src/adapters/dsh/extract.ts` is the pure DSH-envelope extraction boundary.
-- `src/adapters/pi/index.ts` — Pi default extension factory over the same
-  core: `tool_call`/`tool_result` guards and lint, `before_agent_start`
-  constitution sections, `agent_before_settle` completion, native tools
-  and human commands, and optional reviewer subprocess dispatch.
-  `src/adapters/pi/extract.ts` is the pure Pi-envelope extraction boundary.
-- `tui.tsx` — **OpenCode-only** TUI companion (Solid): `/df-status`, `/df-help`,
+- `packages/odf-core/src/adapters/opencode/index.ts` — OpenCode
+  `Plugin.define` registration, hook wiring, and custom tool/command
+  registration over the core.
+- `packages/odf-core/src/adapters/dsh/index.ts` — DSH `apply(ctx)`
+  Cordis wiring over the same core: pre/post-execute guards and lint,
+  instruction injection, pre-terminal completion, host commands,
+  goals, and optional reviewer dispatch.
+  `packages/odf-core/src/adapters/dsh/extract.ts` is the pure
+  DSH-envelope extraction boundary.
+- `packages/odf-core/src/adapters/pi/index.ts` — Pi default extension
+  factory over the same core: `tool_call`/`tool_result` guards and
+  lint, `before_agent_start` constitution sections,
+  `agent_before_settle` completion, native tools and human commands,
+  and optional reviewer subprocess dispatch.
+  `packages/odf-core/src/adapters/pi/extract.ts` is the pure
+  Pi-envelope extraction boundary.
+- `packages/odf-semgrep/src/index.ts` — hookless companion entry:
+  importing it registers the `sarif` / `semgrep-json` translators
+  with the core registry (side-effect imports). List it after core.
+- `packages/odf-core/tui.tsx` — **OpenCode-only** TUI companion (Solid): `/df-status`, `/df-help`,
   `/df-profile`, `/df-verify`, and runtime modals. Resolved through
-  `package.json` `exports` from the repo root; one OpenCode `plugins` entry loads
+  the core `package.json` `exports` map; one OpenCode `plugins` entry loads
   server + TUI. DSH uses host commands returning text instead.
-- `bin/df` — shared shell CLI (`init`, `profile`, `status`, `version`) plus the
-  DSH-specific `install-dsh` profile installer. Scaffolding lives in
-  `src/core/installer.ts` + `templates/`; `df init --wizard` also prints the
+- `packages/odf-core/bin/df` — shared shell CLI (`init`, `profile`,
+  `status`, `version`) plus the DSH-specific `install-dsh` profile
+  installer. Scaffolding lives in `packages/odf-core/src/core/installer.ts` +
+  `packages/odf-core/templates/`; `df init --wizard` also prints the
   wizard brief.
 
 ## Modules
 
-| Module under `src/core/` | Owns |
+| Module under `packages/odf-core/src/core/` | Owns |
 | ------------------------ | ---- |
 | `config.ts` | Config loading, precedence, profile defaults, Zod validation |
 | `rules.ts` | Constitution assembly (bundled + local + style guide) |

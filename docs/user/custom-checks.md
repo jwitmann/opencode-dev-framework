@@ -81,38 +81,12 @@ rule authoring cheap.
 
 ### Semgrep (security + taint tracking)
 
-Best fit where security rules or dataflow (taint) analysis justify the
-weight. 5,000+ registry rules plus custom YAML; local CLI scans are
-free, platform features (history, triage) need a token.
-
-```yaml
-# .dev-framework.yml
-commands:
-  test: "go test ./... && semgrep scan --error --config auto"
-```
-
-`--error` is load-bearing, not stylistic: without it semgrep exits 0
-even with findings on screen, and the gate passes silently (verified
-2026-12-10 with semgrep 1.189.0: finding present, exit 0, gate green;
-with `--error` the same run exits 1 and blocks with a `Rerun:` line
-naming the exact scan command).
-
-Start registry-only, then add project rules (`semgrep scan --error
---config auto --config .semgrep/`). Keep the AppSec token in the
-environment, never in the repo. The official MCP server
-(`semgrep mcp`) is the interactive path for agents that support MCP;
-the gate command above is the enforcement path on every host.
-
-On repos with legacy findings, add `--baseline-commit` so only new
-findings block (grandfathering built in — the full behavior matrix,
-including the stage-before-you-scan caveat, is worked in
-[sessions/semgrep-baseline-gate.md](sessions/semgrep-baseline-gate.md)):
-
-```yaml
-# .dev-framework.yml
-commands:
-  test: "git add -A && semgrep scan --error --baseline-commit <release-tag> --config auto --config .semgrep/"
-```
+Moved companion-side: the scan recipe, the attribution wire-up, and
+the worked baseline session live in the
+[`opencode-dev-framework-semgrep`](../../packages/odf-semgrep/docs/semgrep-recipe.md)
+companion (install both plugins, companion listed after core). The
+attribution mechanism below is core — the Semgrep commands that feed
+it are the companion's.
 
 #### Attribution: session blocks, foreign notifies (team layer)
 
@@ -121,7 +95,14 @@ When the gate first blocks you on someone else's commit, add the
 on its failure the `producer` re-scans for machine parsing, and the
 gate blames each finding: session-attributed findings block (named
 in the block), foreign ones become a notice and never block. One
-block, one tool, both functions side by side:
+block, one tool, both functions side by side.
+
+Translators are companion-provided — the core registry ships empty
+and the `format` value names a companion's registration. A gate
+attribution step running with no companion installed fails closed
+("unknown findings format"). The example commands below are Semgrep;
+any baseline-capable producer emitting the interchange works —
+see the companion recipe for the Semgrep wire-up:
 
 ```yaml
 # .dev-framework.yml
@@ -130,7 +111,7 @@ gate:
     findings: true
     check: "semgrep scan --error --baseline-commit <release-tag> --config auto"
     producer: "git add -A && semgrep scan --sarif --quiet --baseline-commit <release-tag> --config auto"
-    format: sarif # sarif (built in) or semgrep-json
+    format: sarif # companion-provided (core registry ships empty)
 ```
 
 Rules — all fail-closed (unattributable output blocks on the gate's
@@ -144,8 +125,8 @@ original merits):
   unparseable output blocks).
 - Blame targets the worktree with an mtime race guard; missing session
   start, non-git repos, and blame failures all block.
-- SARIF is the interchange — any baseline-capable producer emitting it
-  works, not just Semgrep.
+- The interchange is format-agnostic — SARIF is the convention, and any
+  baseline-capable producer emitting a registered format works.
 
 ### semguard (whole-program domain rules)
 

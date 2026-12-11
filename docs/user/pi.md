@@ -16,7 +16,7 @@ The agent-facing `dev_framework_*` tools and their shared behavior are listed in
 the [command reference](commands.md#agent-tools). On Pi they are native
 tools with plain JSON Schema input — no TypeBox, no bundled host copy.
 
-Same core (`src/core/`), different wiring: the Pi adapter registers the shared
+Same core (`packages/odf-core/src/core/`), different wiring: the Pi adapter registers the shared
 ODF gates on a Pi extension context. Project configuration is the
 same `.dev-framework.yml` (legacy `.opencode-dev-framework.yml` still read) in
 the project directory. See the shared [configuration](configuration.md) and
@@ -24,7 +24,7 @@ the project directory. See the shared [configuration](configuration.md) and
 
 ## Mount
 
-`src/adapters/pi/index.ts` is the default extension factory; the package
+`packages/odf-core/src/adapters/pi/index.ts` is the default extension factory; the package
 declares it via the `pi.extensions` manifest entry, so no hand-written
 wiring is needed:
 

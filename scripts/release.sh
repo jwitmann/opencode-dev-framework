@@ -1,22 +1,47 @@
 #!/usr/bin/env bash
-# Release script for opencode-dev-framework.
+# Release script for the opencode-dev-framework monorepo (plan 42).
 #
 # Usage:
-#   ./scripts/release.sh [patch|minor|major]
+#   ./scripts/release.sh [package] [patch|minor|major]
 #
-# Defaults to `patch` if no bump type is given.
+# Package defaults to `core` (`opencode-dev-framework`); `semgrep`
+# releases `opencode-dev-framework-semgrep`. The bump type defaults to
+# `patch`.
 #
 # What it does:
-#   1. Runs the full validation suite (check, lint:md, typecheck, test, build).
-#   2. Bumps the version in BOTH package.json and package-lock.json via `npm version`.
-#   3. Commits and creates a git tag.
-#   4. Prints the push command (does NOT push automatically).
+#   1. Runs the full validation suite for the target package (check,
+#      lint:md, lint:dup, typecheck, test, build) plus the root gates.
+#   2. Bumps the target package version via `npm version --workspace`.
+#   3. Core releases also move the companion's `opencode-dev-framework`
+#      dependency floor to the new core version (policy: the companion
+#      range tracks core releases so it never goes stale).
+#   4. Commits and creates a git tag (`v*` for core, `odf-semgrep-v*`
+#      for the companion — the tag namespace CI publishes from).
+#   5. Prints the push command (does NOT push automatically).
 set -euo pipefail
 
-BUMP="${1:-patch}"
+PKG="${1:-core}"
+if [[ "$PKG" == "core" || "$PKG" == "opencode-dev-framework" ]]; then
+  WS="opencode-dev-framework"
+  DIR="packages/odf-core"
+  TAG_PREFIX="v"
+elif [[ "$PKG" == "semgrep" || "$PKG" == "opencode-dev-framework-semgrep" ]]; then
+  WS="opencode-dev-framework-semgrep"
+  DIR="packages/odf-semgrep"
+  TAG_PREFIX="odf-semgrep-v"
+else
+  # First arg is the bump type; package defaults to core.
+  WS="opencode-dev-framework"
+  DIR="packages/odf-core"
+  TAG_PREFIX="v"
+  set -- "core" "$@"
+  PKG="$1"
+fi
+
+BUMP="${2:-patch}"
 
 if [[ "$BUMP" != "patch" && "$BUMP" != "minor" && "$BUMP" != "major" ]]; then
-  echo "Usage: $0 [patch|minor|major]"
+  echo "Usage: $0 [core|semgrep] [patch|minor|major]"
   exit 1
 fi
 
@@ -27,30 +52,53 @@ if [ -n "$(git status --porcelain)" ]; then
   exit 1
 fi
 
-echo "==> Running validation..."
+echo "==> Running validation for $WS..."
+npm run check --workspace "$WS"
+npm run lint:md --workspace "$WS"
+npm run lint:dup --workspace "$WS"
+npm run typecheck --workspace "$WS"
+npm run test --workspace "$WS"
+npm run build --workspace "$WS"
+
+echo ""
+echo "==> Running root gates (whole-repo check, markdown, duplication)..."
 npm run check
 npm run lint:md
 npm run lint:dup
-npm run typecheck
-npm run test
-npm run build
 
 echo ""
 echo "==> Bumping version ($BUMP)..."
-npm version --no-git-tag-version "$BUMP"
+npm version --no-git-tag-version --workspace "$WS" "$BUMP"
 
-NEW_VERSION=$(node -p "require('./package.json').version")
-TAG="v$NEW_VERSION"
+NEW_VERSION=$(node -p "require('./$DIR/package.json').version")
+TAG="$TAG_PREFIX$NEW_VERSION"
 
-echo ""
-echo "==> Generating changelog..."
-PREV_TAG=$(git describe --tags --abbrev=0)
-./scripts/changelog.sh "$PREV_TAG" "$NEW_VERSION"
+if [[ "$WS" == "opencode-dev-framework" ]]; then
+  echo ""
+  echo "==> Tracking core release in the companion dependency floor..."
+  node -e "
+    const fs = require('node:fs');
+    const path = 'packages/odf-semgrep/package.json';
+    const pkg = JSON.parse(fs.readFileSync(path, 'utf8'));
+    pkg.dependencies['opencode-dev-framework'] = '^$NEW_VERSION';
+    fs.writeFileSync(path, JSON.stringify(pkg, null, 2) + '\n');
+  "
+
+  echo ""
+  echo "==> Generating changelog..."
+  PREV_TAG=$(git describe --tags --abbrev=0 --match 'v[0-9]*')
+  ./scripts/changelog.sh "$PREV_TAG" "$NEW_VERSION"
+fi
 
 echo ""
 echo "==> Committing and tagging..."
-git add package.json package-lock.json CHANGELOG.md
-git commit -m "Release $TAG"
+if [[ "$WS" == "opencode-dev-framework" ]]; then
+  git add "$DIR/package.json" packages/odf-semgrep/package.json package-lock.json CHANGELOG.md
+  git commit -m "Release $TAG"
+else
+  git add "$DIR/package.json" package-lock.json
+  git commit -m "Release $TAG"
+fi
 git tag -a "$TAG" -m "Release $TAG"
 
 echo ""
@@ -59,5 +107,5 @@ echo ""
 echo "To publish, push the tag:"
 echo "  git push origin main --tags"
 echo ""
-echo "CI will publish to npm automatically and attach this version's"
+echo "CI will publish $WS to npm automatically and attach this version's"
 echo "CHANGELOG section as the GitHub release notes."

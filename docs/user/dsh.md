@@ -21,7 +21,7 @@ the [command reference](commands.md#agent-tools). On DSH their definitions are
 plain objects in the host's compiled tool shape — no host-internal import and no
 new dependency.
 
-Same core (`src/core/`), different wiring: the DSH adapter registers the shared
+Same core (`packages/odf-core/src/core/`), different wiring: the DSH adapter registers the shared
 ODF gates on a DeepSeek Harness Cordis context. Project configuration is the
 same `.dev-framework.yml` (legacy `.opencode-dev-framework.yml` still read) in
 the project directory. See the shared [configuration](configuration.md) and
@@ -49,13 +49,13 @@ The installer writes a managed `odf-gates` block into the profile's
 everything outside its markers untouched (rerun any time; `--force`
 replaces a hand-maintained entry). From source (local development):
 `df install-dsh --profile <name> --dist
-/path/to/opencode-dev-framework/dist/adapters/dsh/index.js`.
+/path/to/opencode-dev-framework/packages/odf-core/dist/adapters/dsh/index.js`.
 Or mount by hand with a `--patch` overlay naming the built file:
 
 ```yaml
 - insert:
     - id: odf-gates
-      name: /path/to/opencode-dev-framework/dist/adapters/dsh/index.js
+      name: /path/to/opencode-dev-framework/packages/odf-core/dist/adapters/dsh/index.js
 - id: odf-gates
   inject:
     - tools

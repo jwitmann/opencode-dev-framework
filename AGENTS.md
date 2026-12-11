@@ -86,7 +86,7 @@ Before finishing any change:
    this exact mistake once reported a failing check as green).
    Redirect to a file or use `set -o pipefail` when truncating output.
 
-If you add a new file, make sure it is covered by the `biome.json` `files.include` glob.
+If you add a new file, make sure it is covered by the `biome.json` `files.includes` glob.
 
 ## Build / test / validate
 
@@ -154,45 +154,49 @@ OpenCode loads the plugin via Bun at runtime, but all development and CI on this
 ## Project layout
 
 ```text
-opencode-dev-framework/
-├── src/                    # Plugin source code
-│   ├── core/               # Harness-agnostic shared core (no host imports)
-│   │   ├── block-store.ts  # Persistent gate block counts (StorageLike inlined)
-│   │   ├── command-utils.ts# Shared command parsing helpers
-│   │   ├── config.ts       # Config loader
-│   │   ├── detect.ts       # Project language/tooling auto-detection
-│   │   ├── edit-drain.ts   # Final-content trailing lint drain
-│   │   ├── format-status.ts# Shared status renderer
-│   │   ├── gate.ts         # Completion gate
-│   │   ├── harness.ts      # Pre/post-flight harness (verdict runner)
-│   │   ├── host.ts         # RunCommand abstraction
-│   │   ├── lint.ts         # Per-edit lint + format runners
-│   │   ├── runtime-status.ts# Ordered runtime snapshots + stale-write cleanup
-│   │   ├── protect.ts      # Guardrail logic (+ `decideFileGuard`/`decideShellGuard` seam)
-│   │   ├── run-hooks.ts    # Shared HookState + per-edit/gate flows
-│   │   └── …               # commands, rules, registry, logger, types, …
-│   ├── adapters/
-│   │   ├── opencode/       # OpenCode registration (Plugin.define, thin)
-│   │   │   └── index.ts    # Plugin entry point (package main)
-│   │   └── dsh/            # DSH Cordis wiring over core (plan 25)
-│   │       ├── index.ts    # apply(ctx): pre/post-execute, turn-stopping
-│   │       └── extract.ts  # DSH envelope → core guard inputs (pure)
-│   │   ├── pi/             # Pi extension factory over core (plan 29)
-│   │       ├── index.ts    # default extension factory + Pi registration
-│   │       └── extract.ts  # Pi-envelope → core guard inputs (pure)
-├── tui.tsx                 # TUI plugin (Plugin.define via @opencode/plugin/tui, slot+keymap.layer)
-├── bin/
-│   └── df                  # df init / profile / status / version CLI
-├── templates/              # Project scaffolding templates
-│   └── .opencode/          # agents, skills, local rules dir
-├── rules/                  # Bundled constitution (numbered, loaded sorted)
-│   ├── 00-activation.md
-│   ├── 10-quality-bar.md
-│   ├── 20-match-existing-patterns.md
-│   ├── 30-testing-discipline.md
-│   └── 40-delegation.md
-├── tests/                  # Unit tests
-├── examples/               # Example project configs
+opencode-dev-framework/          # npm-workspaces monorepo (plan 42)
+├── packages/odf-core/          # Pure ODF (published as `opencode-dev-framework`)
+│   ├── src/
+│   │   ├── core/               # Harness-agnostic shared core (no host imports)
+│   │   │   ├── block-store.ts  # Persistent gate block counts (StorageLike inlined)
+│   │   │   ├── command-utils.ts# Shared command parsing helpers
+│   │   │   ├── config.ts       # Config loader
+│   │   │   ├── detect.ts       # Project language/tooling auto-detection
+│   │   │   ├── edit-drain.ts   # Final-content trailing lint drain
+│   │   │   ├── format-status.ts# Shared status renderer
+│   │   │   ├── gate.ts         # Completion gate
+│   │   │   ├── harness.ts      # Pre/post-flight harness (verdict runner)
+│   │   │   ├── host.ts         # RunCommand abstraction
+│   │   │   ├── lint.ts         # Per-edit lint + format runners
+│   │   │   ├── runtime-status.ts# Ordered runtime snapshots + stale-write cleanup
+│   │   │   ├── protect.ts      # Guardrail logic (+ `decideFileGuard`/`decideShellGuard` seam)
+│   │   │   ├── run-hooks.ts    # Shared HookState + per-edit/gate flows
+│   │   │   └── …               # commands, rules, registry, logger, types, …
+│   │   ├── adapters/
+│   │   │   ├── opencode/       # OpenCode registration (Plugin.define, thin)
+│   │   │   │   └── index.ts    # Plugin entry point (package main)
+│   │   │   ├── dsh/            # DSH Cordis wiring over core (plan 25)
+│   │   │       ├── index.ts    # apply(ctx): pre/post-execute, turn-stopping
+│   │   │       └── extract.ts  # DSH envelope → core guard inputs (pure)
+│   │   │   └── pi/             # Pi extension factory over core (plan 29)
+│   │   │       ├── index.ts    # default extension factory + Pi registration
+│   │   │       └── extract.ts  # Pi-envelope → core guard inputs (pure)
+│   │   ├── tui.tsx             # TUI plugin (Plugin.define via @opencode/plugin/tui, slot+keymap.layer)
+│   │   ├── bin/df              # df init / profile / status / version CLI
+│   │   ├── templates/          # Project scaffolding templates (.opencode/ inside)
+│   │   ├── rules/              # Bundled constitution (numbered, loaded sorted)
+│   │   └── tests/              # Core unit tests
+│   └── package.json            # name `opencode-dev-framework`, version 1.19.0
+├── packages/odf-semgrep/      # Semgrep companion (published as `opencode-dev-framework-semgrep`)
+│   ├── src/
+│   │   ├── index.ts            # Hookless plugin entry (registers translators)
+│   │   └── scanners/
+│   │       ├── sarif.ts        # SARIF translator (moved from core src/scanners/)
+│   │       └── semgrep.ts      # semgrep-json translator (moved from core src/scanners/)
+│   ├── tests/                  # Translator + seam + build-artifact smoke tests
+│   ├── docs/                   # Semgrep recipe + worked baseline session
+│   └── package.json            # name `opencode-dev-framework-semgrep`, version 0.1.0
+├── examples/               # Example project configs (repo root, not shipped)
 │   └── go-service/
 ├── docs/plans/             # Implementation plans
 │   ├── 00-restart-brief.md
@@ -218,7 +222,7 @@ opencode-dev-framework/
 Example:
 
 ```bash
-git add src/config.ts tests/config.test.ts
+git add packages/odf-core/src/core/config.ts packages/odf-core/tests/config.test.ts
 git commit -m "feat: add config loader with .dev-framework.yml fallback"
 ```
 

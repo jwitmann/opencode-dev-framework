@@ -7,14 +7,16 @@ troubleshooting. The shared [configuration](configuration.md),
 
 ## Mount
 
-Install through the [README](../../README.md#install). Requires OpenCode
+Install through the [README](../../README.md#two-editions). Requires OpenCode
 `v2.x` (live-verified on `v2.0.26` and `v2.2.0`). V1 agent frontmatter and
 the V1 plugin API are deprecated upstream and unsupported.
 
-Point the plugin entry at the package or repository **root**, not directly at
-`dist/`: one root entry resolves both the server adapter and the bundled TUI
-companion through `package.json` `exports`. For a checkout, see
-[Local development](../../README.md#local-development).
+Point the plugin entry at the package — the registry name, or the
+`packages/odf-core` directory of a checkout — not directly at `dist/`:
+one package entry resolves both the server adapter and the bundled TUI
+companion through `package.json` `exports`. The repo root itself is a
+private workspaces parent and does not resolve as a plugin. For a checkout, see
+[Local development](../../packages/odf-core/README.md#local-development).
 
 The server adapter registers the agent-facing `dev_framework_*` tools described
 in the shared [command reference](commands.md#agent-tools).
@@ -193,13 +195,13 @@ Each project must register the plugin **exactly once**. Plugin arrays **merge**
 across config files (global `~/.config/opencode/cli.json` `"plugins"` list,
 global `opencode.jsonc`, project `./opencode.jsonc`,
 `./.opencode/opencode.json[c]`), so a second entry in another file — even one
-pointing at a different path of the same repo such as `dist/` — loads the same
+pointing at a different path of the same repo such as `packages/odf-core/dist/` — loads the same
 plugin ID twice and the duplicate fails. A leftover `tui.json` entry for the
 same path is the same bug: current OpenCode auto-resolves the `./tui`
 companion from the server entry (local paths included), so the old
 local-dev workaround of listing the repo in both `opencode.json[c]` and
 `tui.json` now double-loads the plugin ID and the duplicate fails. Keep the
-single root entry in `opencode.json[c]` and remove the `tui.json` entry.
+single package entry in `opencode.json[c]` and remove the `tui.json` entry.
 Check all locations, and verify with:
 
 ```bash
@@ -211,9 +213,10 @@ the API view is the one that tells the truth.
 
 ### TUI commands never load
 
-Point the entry at the repository **root**, not at `dist/` directly: a bare
+Point the entry at the package (`packages/odf-core` of a checkout),
+not at `dist/` directly: a bare
 directory without `package.json`/`exports` resolves only the server part. One
-root entry loads every part (server via `dist/adapters/opencode/index.js`, TUI
+package entry loads every part (server via `dist/adapters/opencode/index.js`, TUI
 via `tui.tsx`, resolved through the `exports` map).
 
 ### Stale version after switching sources

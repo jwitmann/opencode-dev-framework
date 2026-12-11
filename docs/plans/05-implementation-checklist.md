@@ -1245,3 +1245,39 @@ repeated identical command suites. Plan: `docs/plans/35-gate-efficiency.md`.
   memory; the check now reunites the snapshot's `files` with the rediscovery
   (no second persisted list — pattern-guardian simplification). 3 new tests,
   second battery, full gate green, committed locally.
+
+## Phase 51 — Two-package split: core + semgrep companion (DONE 2026-12-11)
+
+Plan: `docs/plans/42-two-package-split.md` (number predates the phase
+sequence; Phase 42 in this tracker is the 2026-11-16 DSH adapter slice).
+
+- [x] 51.1 Boot spike PROVEN: hookless stub (`registerFindingTranslator`
+  module) loads standalone; SARIF/semgrep-JSON translator function
+  replays against a real `semgrep --sarif` capture; live `opencode run`
+  of both built packages loads with zero `failed to load`.
+- [x] 51.2 Seam split: `src/scanners/*` → companion (`sarif.ts`,
+  `semgrep.ts` over bare `opencode-dev-framework/dist/*` imports);
+  core keeps shared helpers + open-string `format` schema (reviewer-caught
+  seam violation: closed enum named companion formats); `seams.test.ts`
+  pins both sides.
+- [x] 51.3 Tooling: npm-workspaces monorepo, per-package tsconfigs
+  extending the root base, biome scope incl. `tui.tsx` + vitest
+  configs, per-package `lint:md`/`lint:dup` with explicit root config,
+  `release.sh [core|semgrep]` with tag namespaces + companion floor
+  policy, per-package CI gates with packed-files assertions and
+  dual publish jobs, `df` smoke-tested.
+- [x] 51.4 Docs re-homed: companion recipe + baseline session under
+  `packages/odf-semgrep/docs/` with pointer, root README as editions
+  fork, AGENTS.md layout updated; deviations recorded in the plan
+  (plain `^` dep, `./dist/*` passthrough, tui.tsx scope, explicit
+  lint configs, source+artifact test projects, release tag-namespace
+  fixes, intentional Semgrep example retention in core docs).
+- [x] 51.5 Three-agent review battery reconciled: correctness (2
+  release-script bugs fixed + proven), pattern (comment fix +
+  deviations recorded), style (3 blocking: tui.tsx scope with
+  pre-existing violations auto-fixed, live-check-setup monorepo
+  paths, root-gates claim made true; should-fix applied).
+  Fail-before proven for registry unknown-format + open-schema
+  YAML load. Full matrix green: check, lint:md (119 files),
+  lint:dup ×2, typecheck, test (1257 core + 15 companion), build,
+  bench. Committed locally; no push.

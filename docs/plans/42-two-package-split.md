@@ -158,14 +158,22 @@ enforcement install and list both plugins; everyone else sees no change.
 - Spike results, boot half PROVEN 2026-12-11: live run in the
   scratch dir (explicit model, trivial prompt) loads BOTH plugins
   - server log shows loading plugin for core and for the hookless
-  stub, no failed-to-load warnings, model replied ok. plugin list
+  stub, no failed-to-load warnings, model replied ok; plugin
+  entries must be DIRECTORY paths (file paths warn "configured
+  plugin path must be a directory" and never load). plugin list
   alone does NOT prove load (it resolves without executing - the
   stub showed ID - there). Load constraint the spike found: the
   stub first failed with an absolute-path import of the plugin SDK
   (host rejects it - plugins must use the host's effect and
   @opencode/plugin modules). Companion build rule: its dist must
   import the bare @opencode/plugin specifier, never bundle or
-  absolute-path the SDK.
+  absolute-path the SDK. Re-verified post-move 2026-12-11 against
+  the real built packages (packages/odf-core +
+  packages/odf-semgrep as directory entries): both loading
+  plugin lines present with correct entrypoints
+  (dist/adapters/opencode/index.js, dist/index.js), watcher
+  subscriptions on both scanner dist files, zero failed to load,
+  model replied ok.
 
 ## Tooling migration
 
@@ -190,8 +198,9 @@ enforcement install and list both plugins; everyone else sees no change.
   change.)
 - `packages/odf-semgrep/package.json`: name
   `opencode-dev-framework-semgrep`, version `0.1.0`, dependency on
-  `opencode-dev-framework: "workspace:^1.19.0"` (+ `@opencode/plugin`
-  peer if the stub needs it — spike decides); `main`/`exports`
+  `opencode-dev-framework: "^1.19.0"` (plain range, not `workspace:` —
+  this environment's npm rejects the protocol; see deviations)
+  (+ `@opencode/plugin` peer if the stub needs it — spike decides); `main`/`exports`
   point at the plugin entry `dist/index.js`; `files` covers
   `dist/` + README; minimal test/build scripts mirroring core.
 - Core schema generalization (reviewer-caught seam violation):
@@ -307,3 +316,43 @@ re-homing delta.
    core) — DECIDED.
 4. Root README fork in this change — DECIDED.
 5. Core `format` generalization — DECIDED.
+
+## Implementation deviations (recorded 2026-12-11, none change behavior)
+
+- Companion dep is plain `^1.19.0`, not `workspace:^1.19.0`: this
+  environment's npm (11.19.1) rejects the `workspace:` protocol
+  outright (minimal repro confirmed), while the plain range links
+  the local workspace identically and is already publish-ready —
+  the "translated at publish time" step is unnecessary.
+- Core `exports` gains a `"./dist/*"` passthrough (not in the
+  plan): without it, the companion's bare deep import
+  (`opencode-dev-framework/dist/core/attribution.js`) fails
+  NodeNext resolution through the workspace symlink (a `"./core/*"`
+  pattern double-appends the `.js` extension). Verified by build.
+- `biome.json` includes also gain `packages/*/vitest.config.ts`:
+  the new companion config would otherwise sit outside the lint
+  scope the repo rules require for new files.
+- Per-package `lint:md` / `lint:dup` name the root config
+  explicitly (`--config ../../.markdownlint-cli2.jsonc`,
+  `--config ../../.jscpd.json`): both tools discover config
+  cwd-relative, so bare invocations from package dirs silently
+  used defaults (markdownlint flagged settled rules; jscpd
+  reported default-threshold clones the root gate does not see).
+- Companion `vitest.config.ts` uses `test.projects` (source +
+  artifact): a single alias would also rewrite the smoke test's
+  imports to source, voiding its proof. The artifact project has
+  no alias — proven falsifiable (fails with core `dist` hidden,
+  passes restored).
+- `scripts/release.sh` pins the companion dependency floor to the
+  exact new core version (`^$NEW_VERSION`), and its core-path
+  `git describe` is `--match 'v[0-9]*'` so a companion tag never
+  becomes the changelog base; `scripts/changelog.sh` skips
+  `Release odf-semgrep-v*` commits (correctness-reviewer-caught:
+  unfiltered describe crosses the tag namespaces; bare-bump
+  default-to-core path also binds `DIR`, which the first draft
+  left unset under `set -u`).
+- Core `docs/user/custom-checks.md` keeps one Semgrep
+  `check:`/`producer:` YAML example, explicitly hedged as one
+  baseline-capable producer among many (pattern-reviewer-flagged
+  retention: intentional — the recipe itself lives
+  companion-side).

@@ -1,0 +1,69 @@
+/**
+ * SARIF interchange translator (reference producer: `semgrep --sarif`).
+ * Companion-provided (plan 42): the core registry ships empty, and this
+ * module registers the `sarif` format on import. Imports from core only
+ * — core never imports from here (per-package `seams` tests enforce the
+ * direction).
+ */
+
+import {
+  AttributionError,
+  asRecord,
+  assertLineRange,
+  type Finding,
+  normalizeFindingPath,
+  registerFindingTranslator,
+} from "opencode-dev-framework/dist/core/attribution.js";
+
+/** Producer `format` value this module handles (companion registration contract). */
+export const SARIF_FORMAT = "sarif";
+
+/** SARIF interchange translator (reference producer: `semgrep --sarif`).
+ * Multi-location results keep the first location only (documented
+ * policy: per-finding attribution needs one region; extra locations
+ * stay in the scanner output the block quotes). */
+export function parseSarif(stdout: string): Finding[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout) as unknown;
+  } catch {
+    throw new AttributionError("Producer stdout is not JSON");
+  }
+  const root = asRecord(parsed);
+  const runs = root !== undefined && Array.isArray(root.runs) ? root.runs : undefined;
+  if (runs === undefined) throw new AttributionError("SARIF has no runs");
+  const findings: Finding[] = [];
+  for (const run of runs) {
+    const results = asRecord(run)?.results;
+    if (!Array.isArray(results)) continue;
+    for (const item of results) {
+      const entry = asRecord(item);
+      const locations = entry?.locations;
+      const physical = Array.isArray(locations)
+        ? asRecord(locations[0])?.physicalLocation
+        : undefined;
+      const location = asRecord(asRecord(physical)?.artifactLocation);
+      const region = asRecord(asRecord(physical)?.region);
+      const uri = location?.uri;
+      const startLine = region?.startLine;
+      const endLine = region?.endLine ?? startLine;
+      const ruleId = entry?.ruleId;
+      const message = asRecord(entry?.message)?.text;
+      if (
+        typeof uri !== "string" ||
+        typeof startLine !== "number" ||
+        typeof endLine !== "number" ||
+        typeof ruleId !== "string" ||
+        typeof message !== "string"
+      ) {
+        throw new AttributionError("SARIF result missing ruleId, location, region, or message");
+      }
+      assertLineRange(startLine, endLine);
+      findings.push({ path: normalizeFindingPath(uri), startLine, endLine, ruleId, message });
+    }
+  }
+  if (findings.length === 0) throw new AttributionError("Producer reported no findings");
+  return findings;
+}
+
+registerFindingTranslator(SARIF_FORMAT, parseSarif);

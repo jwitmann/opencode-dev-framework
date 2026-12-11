@@ -19,6 +19,8 @@ removed; prompts and outcomes verbatim.
   fail-before proven by stash.
 - [Plan takedown](plan-takedown.md) — a proposed cache already
   existed, so the plan was rewritten and nothing was built.
-- [Semgrep new-findings-only gate](semgrep-baseline-gate.md) —
-  `--baseline-commit` as a gate check: new violations block, legacy
-  findings and pure moves stay silent, stage-before-you-scan caveat.
+- [Semgrep new-findings-only gate](../../../packages/odf-semgrep/docs/semgrep-baseline-gate.md) —
+  `--baseline-commit` as a gate check, companion-side: new violations
+  block, legacy findings and pure moves stay silent,
+  stage-before-you-scan caveat. (Lives with the companion package,
+  which provides the Semgrep translators.)

@@ -1,0 +1,55 @@
+{
+  "name": "opencode-dev-framework-semgrep",
+  "version": "0.1.0",
+  "description": "Semgrep finding translators for opencode-dev-framework attribution (companion plugin)",
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jwitmann/opencode-dev-framework.git"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prebuild": "npm run build --workspace opencode-dev-framework",
+    "pretypecheck": "npm run build --workspace opencode-dev-framework",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "OPENCODE_DEV_FRAMEWORK_LOG_FILE=\"\" vitest run",
+    "pretest": "npm run build --workspace opencode-dev-framework && npm run build",
+    "lint": "biome lint .",
+    "lint:fix": "biome lint --write .",
+    "check": "biome check .",
+    "check:fix": "biome check --write .",
+    "format:check": "biome format .",
+    "format:fix": "biome format --write .",
+    "lint:md": "markdownlint-cli2 --config ../../.markdownlint-cli2.jsonc \"**/*.md\"",
+    "lint:dup": "jscpd --config ../../.jscpd.json src"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "plugin",
+    "ai",
+    "agents",
+    "semgrep",
+    "sarif",
+    "quality-gates"
+  ],
+  "dependencies": {
+    "opencode-dev-framework": "^1.19.0"
+  },
+  "peerDependencies": {
+    "@opencode/plugin": "^2"
+  }
+}

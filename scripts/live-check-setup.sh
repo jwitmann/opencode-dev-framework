@@ -40,7 +40,7 @@ REPO="$(cd "$REPO" && pwd)"
 # plugin would never load and the session would pass trivially. Wire the
 # built plugin from the source checkout instead; the worktree only
 # supplies the red condition and the agent working dir.
-if [ ! -d "$REPO/dist" ]; then
+if [ ! -d "$REPO/packages/odf-core/dist" ]; then
   echo "Plugin not built in $REPO — run: (cd \"$REPO\" && npm run build)" >&2
   exit 1
 fi
@@ -61,7 +61,7 @@ EOF
 
 cat >"$ROOT/opencode.json" <<EOF
 {
-  "plugins": [{ "package": "$REPO" }]
+  "plugins": [{ "package": "$REPO/packages/odf-core" }]
 }
 EOF
 

@@ -10,7 +10,7 @@ Three doors, pick yours:
   [enforcement contract](user/enforcement.md),
   [upgrade/removal lifecycle](user/lifecycle.md), and
   [gate troubleshooting](user/troubleshooting.md). Start with the adapter's
-  installation section in the [README](../README.md#install), then its manual.
+  installation section in the [README](../README.md#two-editions), then its manual.
   Sharing a repository? See [`user/team-setup.md`](user/team-setup.md).
 - **Hack on the plugin** — build it, understand the architecture, run the
   suite, cut a release. Start with
@@ -25,8 +25,12 @@ Three doors, pick yours:
 
 ## Map
 
-- `../README.md` — front door: what it does, installation, quickstart, concept
-  map, and an adapter comparison.
+- `../README.md` — front door: the two editions (pure ODF vs ODF with
+  Semgrep) and the per-package READMEs.
+- `../packages/odf-core/README.md` — pure ODF: what it does,
+  installation, quickstart, concept map, and the adapter comparison.
+- `../packages/odf-semgrep/README.md` + `../packages/odf-semgrep/docs/` —
+  companion: install, the Semgrep recipe, attribution wire-up.
 - `user/opencode.md`, `user/dsh.md`, `user/pi.md` — parallel adapter manuals: host setup,
   registration, enforcement mechanics, limitations, and host-specific
   troubleshooting.

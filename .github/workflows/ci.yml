@@ -3,7 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
-    tags: ["v*"]
+    tags: ["v*", "odf-semgrep-v*"]
   pull_request:
 
 permissions:
@@ -25,16 +25,38 @@ jobs:
 
       - run: npm ci
 
-      - run: npm run check
+      # Repo-wide gates (single invocation covers both packages).
       - run: npm run lint:md
       - run: npm run lint:dup
-      - run: npm run typecheck
-      - run: npm run test
-      - run: npm run build
-      - run: npm run bench -- --no-build
+      # Per-package gates, core first (the companion builds on core dist).
+      - run: npm run check --workspace opencode-dev-framework
+      - run: npm run typecheck --workspace opencode-dev-framework
+      - run: npm run test --workspace opencode-dev-framework
+      - run: npm run build --workspace opencode-dev-framework
+      - run: npm run check --workspace opencode-dev-framework-semgrep
+      - run: npm run typecheck --workspace opencode-dev-framework-semgrep
+      - run: npm run test --workspace opencode-dev-framework-semgrep
+      - run: npm run build --workspace opencode-dev-framework-semgrep
+      - run: npm run bench --workspace opencode-dev-framework -- --no-build
+      # A green suite must never ship an uninstallable tarball: assert the
+      # packed files per package.
+      - name: Assert core packed files
+        run: |
+          npm pack --dry-run --workspace opencode-dev-framework 2>&1 | tee /tmp/pack-core.log
+          grep -q "dist/adapters/opencode/index.js" /tmp/pack-core.log
+          grep -q "bin/df" /tmp/pack-core.log
+          grep -q "tui.tsx" /tmp/pack-core.log
+          grep -q "rules/00-activation.md" /tmp/pack-core.log
+      - name: Assert companion packed files
+        run: |
+          npm pack --dry-run --workspace opencode-dev-framework-semgrep 2>&1 | tee /tmp/pack-semgrep.log
+          grep -q "dist/index.js" /tmp/pack-semgrep.log
+          grep -q "dist/scanners/sarif.js" /tmp/pack-semgrep.log
+          grep -q "dist/scanners/semgrep.js" /tmp/pack-semgrep.log
+          grep -q "README.md" /tmp/pack-semgrep.log
 
-  publish:
-    name: Publish to npm
+  publish-core:
+    name: Publish core to npm
     if: startsWith(github.ref, 'refs/tags/v')
     needs: validate
     runs-on: ubuntu-latest
@@ -50,13 +72,34 @@ jobs:
           registry-url: https://registry.npmjs.org
 
       - run: npm ci
-      - run: npm run build
+      - run: npm run build --workspace opencode-dev-framework
       # Auth is OIDC trusted publishing (id-token: write above) — no token needed.
-      - run: npm publish --provenance --access public
+      - run: npm publish --workspace opencode-dev-framework --provenance --access public
+
+  publish-semgrep:
+    name: Publish companion to npm
+    if: startsWith(github.ref, 'refs/tags/odf-semgrep-v')
+    needs: validate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          registry-url: https://registry.npmjs.org
+
+      - run: npm ci
+      - run: npm run build --workspace opencode-dev-framework-semgrep
+      # Auth is OIDC trusted publishing (id-token: write above) — no token needed.
+      - run: npm publish --workspace opencode-dev-framework-semgrep --provenance --access public
 
   github-release:
     name: GitHub release notes
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/odf-semgrep-v')
     needs: validate
     runs-on: ubuntu-latest
     permissions:

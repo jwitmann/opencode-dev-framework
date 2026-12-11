@@ -21,7 +21,7 @@ fi
 
 # git diff runs unmasked so a real failure aborts (fail-closed); only the
 # grep-no-match case (exit 1, empty result) is tolerated.
-DIFF_OUTPUT="$(git diff --name-only "$BASE" -- src)"
+DIFF_OUTPUT="$(git diff --name-only "$BASE" -- packages)"
 mapfile -t CHANGED < <(printf '%s\n' "$DIFF_OUTPUT" | grep '\.ts$' | grep -v '\.test\.ts$' || true)
 if [ "${#CHANGED[@]}" -eq 0 ]; then
   echo "Nothing to mutate since $BASE."
