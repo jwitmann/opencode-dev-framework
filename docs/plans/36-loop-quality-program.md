@@ -250,7 +250,7 @@ inference: file lists are never parsed out of argv. Multi-failure
 blocks get no rerun line (ambiguous). Position is rows-then-rerun:
 narrative → extraction → action.
 
-*Semguard bridge (Phase 2, unblocked 2026-12-10 — no longer waits on semguard; Semgrep is the reference producer).* The sketch asks the schema to
+*Semguard bridge (Phase 2, unblocked 2026-12-10 — no longer waits on semguard; Semgrep is the reference producer).* Positioning (user, 2026-12-11): communicate two editions — **pure ODF** (loop integrity, no scanner: gate, baseline, review, foreign-dirty) vs **ODF with Semgrep** (adds finding enforcement + attribution). Not a code split (plan 41 stays in-repo; a future split would need framework extension seams designed for it) — a communication fork so teams know which story they are in. The sketch asks the schema to
 leave room for structured spans. Three layers here, only the third
 bites. (1) Timing and partner: the sketch names semguard, but that
 integration is contingent on upstream fixing structural bugs (OOM by
