@@ -39,6 +39,14 @@ export function parseSarif(stdout: string): Finding[] {
     if (!Array.isArray(results)) continue;
     for (const item of results) {
       const entry = asRecord(item);
+      // SARIF retains suppressed results (unlike --json, which drops
+      // them): semgrep marks nosemgrep'd findings with
+      // `suppressions: [{ kind: "inSource" }]`. The pipeline must not
+      // attribute findings the source explicitly suppressed — any
+      // non-empty suppressions list (inSource or external) means
+      // "do not report".
+      const suppressions = entry?.suppressions;
+      if (Array.isArray(suppressions) && suppressions.length > 0) continue;
       const locations = entry?.locations;
       const physical = Array.isArray(locations)
         ? asRecord(locations[0])?.physicalLocation

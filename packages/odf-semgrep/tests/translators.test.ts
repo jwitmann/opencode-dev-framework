@@ -123,6 +123,26 @@ describe("sarif translator (real captured output)", () => {
     expect(SARIF_FORMAT).toBe("sarif");
   });
 
+  it("skips inSource-suppressed results (nosemgrep is honored)", () => {
+    const suppressed = parsedRealSarif();
+    suppressed.runs[0].results[0].suppressions = [{ kind: "inSource" }];
+    expect(() => parseSarif(JSON.stringify(suppressed))).toThrowError(
+      "Producer reported no findings",
+    );
+  });
+
+  it("keeps unsuppressed results alongside suppressed ones", () => {
+    const mixed = parsedRealSarif();
+    const clone = {
+      ...mixed.runs[0].results[0],
+      suppressions: [{ kind: "external" }],
+    };
+    (mixed.runs[0].results as Record<string, unknown>[]).push(clone);
+    const findings = parseSarif(JSON.stringify(mixed));
+    expect(findings).toHaveLength(1);
+    expect(findings[0].path).toBe("app.py");
+  });
+
   it("resolves through the real registry", () => {
     expect(translateProducerOutput(REAL_SARIF, "sarif")).toHaveLength(1);
   });
