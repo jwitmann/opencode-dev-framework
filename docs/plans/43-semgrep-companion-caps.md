@@ -5,6 +5,11 @@ semgrep work and the span-bridge design space; evolves freely until
 the user approves, at which point the 52.1 design resolution becomes
 gospel for implementation.
 
+Status 2026-12-11: still PROPOSAL — user confirmed the industry-
+standard assumption and approved the Q4 ESLint scope on 2026-12-11,
+but has NOT signed off the full 52.1 shape. Implementation stays
+gated on explicit design approval.
+
 Direction (user, 2026-12-11): the as-is split ships nothing new for
 end-users, so no companion release yet. Unpark plan 42's held items
 (recipes polish, companion README, span bridge) plus plan 36 Phase
@@ -35,8 +40,10 @@ story. Core `v1.20.0` ships independently on its own payload
 
 ## Slices (proposed)
 
-- **52.1 Span-bridge design (design first, approval-gated).**
-  Resolve the plan-36 one-liner into a reviewable design: what the
+- **52.1 Span-bridge design (DONE 2026-12-11 — design approved by
+  user, implemented, full review battery reconciled; see the
+  implementation note below).**
+  Resolved the plan-36 one-liner into a reviewable design: what the
   detail-suffix convention carries, where the boundary translator
   sits (companion-side, core consumes `Finding`), and which row
   consumer needs spans. No code until the user approves the design;
@@ -63,16 +70,49 @@ story. Core `v1.20.0` ships independently on its own payload
   reconciled and recorded in a fresh review artifact. (Mirrors the
   Phase 51 pass that caught the release-script and seam bugs.)
 
-## Open questions (for 52.1)
+## Open questions (for 52.1) — Q4 DECIDED 2026-12-11, rest PROPOSED
 
-1. Detail-suffix convention: what span detail appends to finding
-   rows, and in what grammar (extends the plan-40 row grammar or
-   stands beside it)?
-2. Boundary translator: new companion module or an extension of the
-   moved translators — and does the open-string `format` contract
-   need a second value?
-3. Row consumer: which consumer needs spans in rows today (gate
-   block output? review artifact?), or is the bridge speculative?
-4. Producer scope: semgrep-only reference, or does the SARIF-first
-   posture demand a second producer (ESLint JSON is closest-to-free)
-   to prove interchange-over-implementation?
+1. Detail-suffix convention: greppable prefix byte-identical; span
+   detail appended as `path:startLine[:col][-endLine[:endCol]]` plus
+   producer snippet where supplied. Renderer holds fields only —
+   translators normalize, core renders. Span-less output is pinned
+   byte-identical by `attribution.test.ts` ("names rule, file, line,
+   and blaming commit") — the suffix appears only when span data is
+   present.
+2. Boundary translator: extend core `Finding` with optional
+   `startColumn`/`endColumn`/`snippet` (core port change; blame and
+   notice-dedup keys untouched — both key on path/lines only).
+   Companion translators populate; no second `format` value.
+   Column validation follows the `assertLineRange` strictness
+   precedent (present-but-malformed fails closed; absent is fine).
+   The companion `seams` test pins the entry's registration imports
+   as text — the ESLint translator must add its import there AND
+   update that test. DSH/Pi adapters don't touch core `Finding`
+   (their "findings" are separate concepts), so no adapter changes.
+3. Row consumer: `formatForeignFinding` as-is plus suffix. Session
+   and foreign lines gain spans together; no divergence possible.
+4. Producer scope: semgrep-only PLUS an ESLint-JSON translator as
+   the interchange proof (user-approved scope extension). SARIF
+   stays the first-class interchange; semgrep the reference
+   producer.
+
+## 52.1 implementation (APPROVED 2026-12-11 — user: "go")
+
+Pre-implementation reads confirmed the gap is narrow: both
+translators already populate `startLine`/`endLine`; the fixture
+`real.sarif` already carries `startColumn`/`endColumn`/`snippet`
+(unconsumed). Nothing approved here changes blame, split, or
+dedup keys (all line-granular). Columns are render-only
+metadata: they populate only as a complete pair, any half-pair
+fails closed — no closure needed, unlike blame's line range,
+which keeps its legacy `endLine = startLine` default. ESLint
+anchors on its schema-required `column`, optional `endColumn`;
+fatal parse errors (`ruleId: null`) fail closed. Renderer rule:
+`path:startLine[:startColumn][-endLine[:endColumn]]`,
+same-line equal columns collapse to a point, snippet appended
+as `— "snippet"` after the message; span-less output stays
+byte-identical per the pinned test. Shared pair-validation
+lives in core (`normalizeColumns`, one way to do a thing —
+translators spread it); translators hold producer specifics
+only. Recipe gains a span section; the rest of this plan
+(52.2–52.4) stays PROPOSAL.

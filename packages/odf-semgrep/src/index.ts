@@ -13,6 +13,7 @@ import { Plugin } from "@opencode/plugin";
 
 // Translator registration (plan 42 seam): side-effect imports — the
 // composition root (this entry), not core, owns registration.
+import "./scanners/eslint.js";
 import "./scanners/sarif.js";
 import "./scanners/semgrep.js";
 

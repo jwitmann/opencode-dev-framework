@@ -11,6 +11,7 @@ import {
   asRecord,
   assertLineRange,
   type Finding,
+  normalizeColumns,
   normalizeFindingPath,
   registerFindingTranslator,
 } from "opencode-dev-framework/dist/core/attribution.js";
@@ -47,6 +48,9 @@ export function parseSarif(stdout: string): Finding[] {
       const uri = location?.uri;
       const startLine = region?.startLine;
       const endLine = region?.endLine ?? startLine;
+      const startColumn = region?.startColumn;
+      const endColumn = region?.endColumn;
+      const snippetText = asRecord(region?.snippet)?.text;
       const ruleId = entry?.ruleId;
       const message = asRecord(entry?.message)?.text;
       if (
@@ -59,7 +63,17 @@ export function parseSarif(stdout: string): Finding[] {
         throw new AttributionError("SARIF result missing ruleId, location, region, or message");
       }
       assertLineRange(startLine, endLine);
-      findings.push({ path: normalizeFindingPath(uri), startLine, endLine, ruleId, message });
+      findings.push({
+        path: normalizeFindingPath(uri),
+        startLine,
+        endLine,
+        ...normalizeColumns(startColumn, endColumn, startLine, endLine),
+        ...(typeof snippetText === "string" && snippetText.trim() !== ""
+          ? { snippet: snippetText.trim() }
+          : {}),
+        ruleId,
+        message,
+      });
     }
   }
   if (findings.length === 0) throw new AttributionError("Producer reported no findings");

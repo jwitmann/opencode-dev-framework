@@ -30,7 +30,15 @@ describe("built companion dist", () => {
       "semgrep-json",
     );
     expect(findings).toEqual([
-      { path: "smoke.py", startLine: 1, endLine: 1, ruleId: "smoke", message: "smoke finding" },
+      {
+        path: "smoke.py",
+        startLine: 1,
+        endLine: 1,
+        startColumn: 1,
+        endColumn: 9,
+        ruleId: "smoke",
+        message: "smoke finding",
+      },
     ]);
   });
 });

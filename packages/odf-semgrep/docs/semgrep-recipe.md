@@ -80,7 +80,8 @@ original merits):
   without a shell, so chained commands (`cmd1 && cmd2`) fail. Either
   half may be a wrapper script when chaining is unavoidable.
 - The producer flag must match the translator: `--sarif` output needs
-  `format: sarif`, `--json` output needs `format: semgrep-json`.
+  `format: sarif`, `--json` output needs `format: semgrep-json`,
+  `--format json` output needs `format: eslint-json`.
 - The `format` value is the companion's registration contract — the
   closed set of values this package registers. Core accepts an open
   string; an unregistered value fails closed regardless of what it is.
@@ -91,3 +92,34 @@ original merits):
   start, non-git repos, and blame failures all block.
 - SARIF is the interchange — any baseline-capable producer emitting it
   works, not just Semgrep.
+
+## Span-attributed review rows
+
+Translators carry each finding's region into the review section:
+`path:startLine` grows a `-endLine` suffix on multi-line spans
+and `:column` details where the producer reports them, plus the
+matched snippet where supplied. A span-less finding renders
+exactly as before — the suffix appears only when span data is
+present:
+
+```text
+- no-eval at app.py:5:12-19 — eval() is banned here — "return eval(x)" [blaming commit def456 (author-time 500)]
+- no-eval at legacy.py:40-48 — eval() is banned here [blaming commit abc123 (author-time 100)]
+```
+
+The row is still one finding per line, still greppable by the
+`path:startLine` prefix — the suffix only narrows the location.
+
+Any producer speaking file/line/columns can ride the same ports.
+ESLint's JSON formatter is the second registered interchange
+format (`format: eslint-json`):
+
+```yaml
+# .dev-framework.yml
+gate:
+  attribution:
+    findings: true
+    check: "eslint --max-warnings 0 ."
+    producer: "eslint --format json ."
+    format: eslint-json # companion-provided, like sarif and semgrep-json
+```

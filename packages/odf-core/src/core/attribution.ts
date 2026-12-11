@@ -24,6 +24,15 @@ export interface Finding {
   /** 1-based region bounds, inclusive. */
   startLine: number;
   endLine: number;
+  /**
+   * 1-based column bounds, inclusive. Optional: producers without
+   * column data omit both. Blame and dedup keys ignore columns
+   * (line-granular); the notice renderer appends them when present.
+   */
+  startColumn?: number;
+  endColumn?: number;
+  /** Producer-supplied source snippet (trimmed by translators). Render-only. */
+  snippet?: string;
   ruleId: string;
   message: string;
 }
@@ -107,6 +116,62 @@ export function assertLineRange(startLine: number, endLine: number): void {
   ) {
     throw new AttributionError(`Invalid finding span ${String(startLine)}-${String(endLine)}`);
   }
+}
+
+/**
+ * Reject non-integer or non-positive columns, and end-before-start
+ * on a single line. Absent columns are fine (producer has none) —
+ * present-but-malformed fails closed, per the assertLineRange
+ * precedent. Value validation only: translators decide
+ * pair-completeness per producer schema (see normalizeColumns).
+ */
+export function assertColumnRange(
+  startColumn: number | undefined,
+  endColumn: number | undefined,
+  startLine: number,
+  endLine: number,
+): void {
+  for (const column of [startColumn, endColumn]) {
+    if (column !== undefined && (!Number.isInteger(column) || column < 1)) {
+      throw new AttributionError(`Invalid finding column ${String(column)}`);
+    }
+  }
+  if (
+    startColumn !== undefined &&
+    endColumn !== undefined &&
+    startLine === endLine &&
+    endColumn < startColumn
+  ) {
+    throw new AttributionError(
+      `Invalid finding columns ${String(startColumn)}-${String(endColumn)}`,
+    );
+  }
+}
+
+/**
+ * Validate one producer's optional column pair for spread into a
+ * Finding. Complete pair passes through; both absent yields no
+ * fields; anything else (half span, wrong types) fails closed —
+ * columns are render-only metadata, so unlike blame's line range
+ * they need no closure default. SARIF and semgrep-json translators
+ * spread this (their schemas carry columns as an optional pair);
+ * the ESLint translator anchors on its schema-required `column`
+ * and calls assertColumnRange directly instead. Translators hold
+ * no other per-scanner copy of this rule; they extract raw values
+ * and spread (or anchor on) the shared validators.
+ */
+export function normalizeColumns(
+  startColumn: unknown,
+  endColumn: unknown,
+  startLine: number,
+  endLine: number,
+): { startColumn?: number; endColumn?: number } {
+  if (startColumn === undefined && endColumn === undefined) return {};
+  if (typeof startColumn !== "number" || typeof endColumn !== "number") {
+    throw new AttributionError("Finding has a malformed column span");
+  }
+  assertColumnRange(startColumn, endColumn, startLine, endLine);
+  return { startColumn, endColumn };
 }
 
 /** Stable map key for one finding region (raced set, notices). */
@@ -308,5 +373,21 @@ export function formatForeignFinding(finding: Finding, info: BlameInfo | undefin
     info === undefined || info.commit === ""
       ? "blame unavailable"
       : `blaming commit ${info.commit} (author-time ${info.authorTime})`;
-  return `- ${finding.ruleId} at ${finding.path}:${finding.startLine} — ${finding.message} [${blame}]`;
+  // Span detail appends only when span data is present: the greppable
+  // `path:startLine` prefix stays byte-identical for span-less
+  // findings (pinned by test). A same-line point column renders bare.
+  let location = `${finding.path}:${finding.startLine}`;
+  if (finding.startColumn !== undefined) location += `:${finding.startColumn}`;
+  if (finding.endLine > finding.startLine) {
+    location += `-${finding.endLine}`;
+    if (finding.endColumn !== undefined) location += `:${finding.endColumn}`;
+  } else if (finding.endColumn !== undefined && finding.endColumn !== finding.startColumn) {
+    location +=
+      finding.startColumn === undefined
+        ? `-${finding.endLine}:${finding.endColumn}`
+        : `-${finding.endColumn}`;
+  }
+  const snippet =
+    finding.snippet !== undefined && finding.snippet !== "" ? ` — "${finding.snippet}"` : "";
+  return `- ${finding.ruleId} at ${location} — ${finding.message}${snippet} [${blame}]`;
 }

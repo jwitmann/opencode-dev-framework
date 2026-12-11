@@ -46,10 +46,11 @@ describe("two-package seam (companion side)", () => {
     expect(violations).toEqual([]);
   });
 
-  it("companion entry registers both translators", () => {
+  it("companion entry registers all three translators", () => {
     const source = readFileSync(join(ROOT, "index.ts"), "utf8");
     expect(source).toContain('"./scanners/sarif.js"');
     expect(source).toContain('"./scanners/semgrep.js"');
+    expect(source).toContain('"./scanners/eslint.js"');
   });
 
   it("companion imports the host plugin SDK by bare specifier only", () => {

@@ -10,6 +10,7 @@ import {
   asRecord,
   assertLineRange,
   type Finding,
+  normalizeColumns,
   normalizeFindingPath,
   registerFindingTranslator,
 } from "opencode-dev-framework/dist/core/attribution.js";
@@ -42,7 +43,10 @@ export function parseSemgrepJson(stdout: string): Finding[] {
     const path = entry.path;
     const startLine = start?.line;
     const endLine = end?.line ?? startLine;
+    const startColumn = start?.col;
+    const endColumn = end?.col;
     const message = extra?.message;
+    const lines = extra?.lines;
     if (
       typeof checkId !== "string" ||
       typeof path !== "string" ||
@@ -57,6 +61,8 @@ export function parseSemgrepJson(stdout: string): Finding[] {
       path: normalizeFindingPath(path),
       startLine,
       endLine,
+      ...normalizeColumns(startColumn, endColumn, startLine, endLine),
+      ...(typeof lines === "string" && lines.trim() !== "" ? { snippet: lines.trim() } : {}),
       ruleId: checkId,
       message,
     });

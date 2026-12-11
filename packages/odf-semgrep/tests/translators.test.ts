@@ -5,6 +5,7 @@ import {
   translateProducerOutput,
 } from "opencode-dev-framework/dist/core/attribution.js";
 import { describe, expect, it } from "vitest";
+import { ESLINT_JSON_FORMAT, parseEslintJson } from "../src/scanners/eslint";
 import { parseSarif, SARIF_FORMAT } from "../src/scanners/sarif";
 import { parseSemgrepJson, SEMGREP_JSON_FORMAT } from "../src/scanners/semgrep";
 
@@ -13,7 +14,9 @@ import { parseSemgrepJson, SEMGREP_JSON_FORMAT } from "../src/scanners/semgrep";
  * translators moved here from core verbatim. SARIF tests run against
  * captured real `semgrep --sarif` output (tests/fixtures/real.sarif),
  * not hand-made fixtures — the translator had only ever seen assumed
- * shapes before the split.
+ * shapes before the split. The eslint-json translator is the 52.1
+ * interchange proof (hand-shaped `eslint --format json` output,
+ * mirroring the semgrep-json inline style).
  */
 
 const REAL_SARIF = readFileSync(join(__dirname, "fixtures", "real.sarif"), "utf8");
@@ -41,6 +44,9 @@ describe("sarif translator (real captured output)", () => {
         path: "app.py",
         startLine: 5,
         endLine: 5,
+        startColumn: 12,
+        endColumn: 19,
+        snippet: "return eval(x)",
         ruleId: "no-eval",
         message: "eval() is banned here",
       },
@@ -74,6 +80,45 @@ describe("sarif translator (real captured output)", () => {
     expect(() => parseSarif(JSON.stringify(badSpan))).toThrowError("Invalid finding span");
   });
 
+  it("fails closed on half and malformed column spans", () => {
+    const half = parsedRealSarif();
+    const halfRegion = (
+      half.runs[0].results[0].locations as [
+        { physicalLocation: { region: Record<string, unknown> } },
+      ]
+    )[0].physicalLocation.region;
+    delete halfRegion.endColumn;
+    expect(() => parseSarif(JSON.stringify(half))).toThrowError("malformed column span");
+    const bad = parsedRealSarif();
+    (
+      bad.runs[0].results[0].locations as [
+        { physicalLocation: { region: Record<string, unknown> } },
+      ]
+    )[0].physicalLocation.region.startColumn = 0;
+    expect(() => parseSarif(JSON.stringify(bad))).toThrowError("Invalid finding column 0");
+  });
+
+  it("omits columns and snippet when the region carries none", () => {
+    const bare = parsedRealSarif();
+    const bareRegion = (
+      bare.runs[0].results[0].locations as [
+        { physicalLocation: { region: Record<string, unknown> } },
+      ]
+    )[0].physicalLocation.region;
+    delete bareRegion.startColumn;
+    delete bareRegion.endColumn;
+    delete bareRegion.snippet;
+    expect(parseSarif(JSON.stringify(bare))).toEqual([
+      {
+        path: "app.py",
+        startLine: 5,
+        endLine: 5,
+        ruleId: "no-eval",
+        message: "eval() is banned here",
+      },
+    ]);
+  });
+
   it("registers as the sarif format", () => {
     expect(SARIF_FORMAT).toBe("sarif");
   });
@@ -90,6 +135,8 @@ describe("semgrep-json translator", () => {
         path: "app.py",
         startLine: 5,
         endLine: 5,
+        startColumn: 12,
+        endColumn: 19,
         ruleId: "no-eval",
         message: "eval() is banned here",
       },
@@ -106,11 +153,171 @@ describe("semgrep-json translator", () => {
     expect(() => parseSemgrepJson("not json")).toThrowError("Producer stdout is not JSON");
   });
 
+  it("carries extra.lines as the snippet", () => {
+    const withLines = JSON.stringify({
+      results: [
+        {
+          check_id: "no-eval",
+          path: "app.py",
+          start: { line: 5, col: 12 },
+          end: { line: 5, col: 19 },
+          extra: { message: "eval() is banned here", lines: "    return eval(x)  " },
+        },
+      ],
+    });
+    expect(parseSemgrepJson(withLines)).toEqual([
+      {
+        path: "app.py",
+        startLine: 5,
+        endLine: 5,
+        startColumn: 12,
+        endColumn: 19,
+        snippet: "return eval(x)",
+        ruleId: "no-eval",
+        message: "eval() is banned here",
+      },
+    ]);
+  });
+
+  it("fails closed on half and malformed column spans", () => {
+    const half = JSON.stringify({
+      results: [
+        {
+          check_id: "no-eval",
+          path: "app.py",
+          start: { line: 5 },
+          end: { line: 5, col: 19 },
+          extra: { message: "eval() is banned here" },
+        },
+      ],
+    });
+    expect(() => parseSemgrepJson(half)).toThrowError("malformed column span");
+    const bad = JSON.stringify({
+      results: [
+        {
+          check_id: "no-eval",
+          path: "app.py",
+          start: { line: 5, col: 12 },
+          end: { line: 5, col: 1.5 },
+          extra: { message: "eval() is banned here" },
+        },
+      ],
+    });
+    expect(() => parseSemgrepJson(bad)).toThrowError("Invalid finding column 1.5");
+  });
+
   it("registers under its format name", () => {
     expect(SEMGREP_JSON_FORMAT).toBe("semgrep-json");
   });
 
   it("resolves through the real registry", () => {
     expect(translateProducerOutput(SEMGREP_JSON, "semgrep-json")).toHaveLength(1);
+  });
+});
+
+const ESLINT_JSON = JSON.stringify([
+  {
+    filePath: "/repo/app.js",
+    messages: [
+      {
+        ruleId: "no-eval",
+        severity: 2,
+        message: "eval can be harmful.",
+        line: 5,
+        column: 12,
+        endLine: 5,
+        endColumn: 19,
+      },
+    ],
+    errorCount: 1,
+    warningCount: 0,
+  },
+]);
+
+describe("eslint-json translator (interchange proof)", () => {
+  it("parses rule, path, and span", () => {
+    expect(parseEslintJson(ESLINT_JSON)).toEqual([
+      {
+        path: "/repo/app.js",
+        startLine: 5,
+        endLine: 5,
+        startColumn: 12,
+        endColumn: 19,
+        ruleId: "no-eval",
+        message: "eval can be harmful.",
+      },
+    ]);
+  });
+
+  it("defaults a missing end line to the reported line", () => {
+    const point = JSON.stringify([
+      {
+        filePath: "app.js",
+        messages: [{ ruleId: "no-eval", message: "eval can be harmful.", line: 5, column: 12 }],
+      },
+    ]);
+    expect(parseEslintJson(point)).toEqual([
+      {
+        path: "app.js",
+        startLine: 5,
+        endLine: 5,
+        startColumn: 12,
+        ruleId: "no-eval",
+        message: "eval can be harmful.",
+      },
+    ]);
+  });
+
+  it("fails closed on fatal parse errors (ruleId null proves nothing)", () => {
+    const fatal = JSON.stringify([
+      {
+        filePath: "app.js",
+        messages: [{ ruleId: null, fatal: true, message: "Parsing error.", line: 1, column: 1 }],
+      },
+    ]);
+    expect(() => parseEslintJson(fatal)).toThrowError("missing ruleId");
+  });
+
+  it("fails closed on malformed shapes and empty findings", () => {
+    expect(() => parseEslintJson("not json")).toThrowError("Producer stdout is not JSON");
+    expect(() => parseEslintJson(JSON.stringify({}))).toThrowError("not an array");
+    expect(() => parseEslintJson(JSON.stringify([{ messages: [] }]))).toThrowError(
+      "missing filePath",
+    );
+    expect(() => parseEslintJson(JSON.stringify([{ filePath: "a.js" }]))).toThrowError(
+      "missing filePath",
+    );
+    expect(() =>
+      parseEslintJson(JSON.stringify([{ filePath: "a.js", messages: [] }])),
+    ).toThrowError("Producer reported no findings");
+  });
+
+  it("fails closed on malformed columns", () => {
+    const badType = JSON.stringify([
+      {
+        filePath: "a.js",
+        messages: [
+          { ruleId: "no-eval", message: "m", line: 5, column: 12, endLine: 5, endColumn: "19" },
+        ],
+      },
+    ]);
+    expect(() => parseEslintJson(badType)).toThrowError("malformed column span");
+    const inverted = JSON.stringify([
+      {
+        filePath: "a.js",
+        messages: [
+          { ruleId: "no-eval", message: "m", line: 5, column: 19, endLine: 5, endColumn: 12 },
+        ],
+      },
+    ]);
+    expect(() => parseEslintJson(inverted)).toThrowError("Invalid finding columns 19-12");
+  });
+
+  it("registers under its format name", () => {
+    expect(ESLINT_JSON_FORMAT).toBe("eslint-json");
+  });
+
+  it("resolves through the real registry", () => {
+    expect(translateProducerOutput(ESLINT_JSON, "eslint-json")).toHaveLength(1);
   });
 });

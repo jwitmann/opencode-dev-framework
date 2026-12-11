@@ -8,6 +8,7 @@ import {
   blameFindings,
   type Finding,
   formatForeignFinding,
+  normalizeColumns,
   parseBlamePorcelain,
   registerFindingTranslator,
   splitFindings,
@@ -253,6 +254,101 @@ describe("formatForeignFinding", () => {
     expect(
       formatForeignFinding(findingAt("app.py", 5), { authorTime: 500, commit: "def456" }),
     ).toBe("- no-eval at app.py:5 — m [blaming commit def456 (author-time 500)]");
+  });
+
+  it("appends the end line for multi-line spans", () => {
+    expect(
+      formatForeignFinding(findingAt("app.py", 5, 9), { authorTime: 500, commit: "def456" }),
+    ).toBe("- no-eval at app.py:5-9 — m [blaming commit def456 (author-time 500)]");
+  });
+
+  it("renders a same-line column range", () => {
+    expect(
+      formatForeignFinding(
+        { ...findingAt("app.py", 5), startColumn: 12, endColumn: 19 },
+        { authorTime: 500, commit: "def456" },
+      ),
+    ).toBe("- no-eval at app.py:5:12-19 — m [blaming commit def456 (author-time 500)]");
+  });
+
+  it("renders a multi-line column span", () => {
+    expect(
+      formatForeignFinding(
+        { ...findingAt("app.py", 5, 9), startColumn: 12, endColumn: 4 },
+        { authorTime: 500, commit: "def456" },
+      ),
+    ).toBe("- no-eval at app.py:5:12-9:4 — m [blaming commit def456 (author-time 500)]");
+  });
+
+  it("renders a bare start column without an end column", () => {
+    expect(
+      formatForeignFinding(
+        { ...findingAt("app.py", 5), startColumn: 12 },
+        { authorTime: 500, commit: "def456" },
+      ),
+    ).toBe("- no-eval at app.py:5:12 — m [blaming commit def456 (author-time 500)]");
+  });
+
+  it("collapses a same-line point column to a bare start column", () => {
+    expect(
+      formatForeignFinding(
+        { ...findingAt("app.py", 5), startColumn: 12, endColumn: 12 },
+        { authorTime: 500, commit: "def456" },
+      ),
+    ).toBe("- no-eval at app.py:5:12 — m [blaming commit def456 (author-time 500)]");
+  });
+
+  it("appends the producer snippet after the message", () => {
+    expect(
+      formatForeignFinding(
+        { ...findingAt("app.py", 5), snippet: "return eval(x)" },
+        { authorTime: 500, commit: "def456" },
+      ),
+    ).toBe(
+      '- no-eval at app.py:5 — m — "return eval(x)" [blaming commit def456 (author-time 500)]',
+    );
+  });
+
+  it("omits an empty snippet", () => {
+    expect(
+      formatForeignFinding(
+        { ...findingAt("app.py", 5), snippet: "" },
+        { authorTime: 500, commit: "def456" },
+      ),
+    ).toBe("- no-eval at app.py:5 — m [blaming commit def456 (author-time 500)]");
+  });
+});
+
+describe("normalizeColumns", () => {
+  it("is absent when the producer supplies no columns", () => {
+    expect(normalizeColumns(undefined, undefined, 5, 5)).toEqual({});
+  });
+
+  it("passes a complete pair through", () => {
+    expect(normalizeColumns(12, 19, 5, 5)).toEqual({ startColumn: 12, endColumn: 19 });
+  });
+
+  it("fails closed on a half column span", () => {
+    expect(() => normalizeColumns(12, undefined, 5, 5)).toThrowError("malformed column span");
+    expect(() => normalizeColumns(undefined, 19, 5, 5)).toThrowError("malformed column span");
+  });
+
+  it("fails closed on non-numeric columns", () => {
+    expect(() => normalizeColumns(12, "19", 5, 5)).toThrowError("malformed column span");
+    expect(() => normalizeColumns("12", 19, 5, 5)).toThrowError("malformed column span");
+  });
+
+  it("fails closed on non-positive and non-integer columns", () => {
+    expect(() => normalizeColumns(0, 19, 5, 5)).toThrowError("Invalid finding column 0");
+    expect(() => normalizeColumns(12.5, 19, 5, 5)).toThrowError("Invalid finding column 12.5");
+  });
+
+  it("fails closed on an inverted same-line column range", () => {
+    expect(() => normalizeColumns(19, 12, 5, 5)).toThrowError("Invalid finding columns 19-12");
+  });
+
+  it("allows unordered end columns on multi-line spans", () => {
+    expect(normalizeColumns(12, 4, 5, 9)).toEqual({ startColumn: 12, endColumn: 4 });
   });
 });
 
