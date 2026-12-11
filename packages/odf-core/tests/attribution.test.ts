@@ -6,6 +6,7 @@ import {
   AttributionError,
   type BlameInfo,
   blameFindings,
+  EmptyFindingsError,
   type Finding,
   formatForeignFinding,
   normalizeColumns,
@@ -72,7 +73,8 @@ registerFindingTranslator("test-sarif", (stdout) => {
       });
     }
   }
-  if (findings.length === 0) throw new AttributionError("Producer reported no findings");
+  // Return what was parsed (possibly empty) — the core owns the
+  // empty error, same contract as real translators.
   return findings;
 });
 
@@ -87,6 +89,17 @@ describe("translator registry mechanics", () => {
     expect(() =>
       translateProducerOutput(JSON.stringify({ version: "2.1.0", runs: [] }), "test-sarif"),
     ).toThrowError("Producer reported no findings");
+  });
+
+  it("empty lists throw EmptyFindingsError, still caught as AttributionError", () => {
+    let caught: unknown;
+    try {
+      translateProducerOutput(JSON.stringify({ version: "2.1.0", runs: [] }), "test-sarif");
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(EmptyFindingsError);
+    expect(caught).toBeInstanceOf(AttributionError);
   });
 });
 
@@ -571,6 +584,15 @@ describe("harness attribution (plan 41)", () => {
 
   it("empty producer output → blocked (fail-closed)", async () => {
     const built = await build({ sarif: "", blame: new Map(), sessionStart: SESSION_START_MS });
+    expect((await evaluateCompletion(built.deps)).decision).toBe("blocked");
+  });
+
+  it("valid-but-empty producer output → blocked (fail-closed)", async () => {
+    const built = await build({
+      sarif: sarifDoc([]),
+      blame: new Map(),
+      sessionStart: SESSION_START_MS,
+    });
     expect((await evaluateCompletion(built.deps)).decision).toBe("blocked");
   });
 

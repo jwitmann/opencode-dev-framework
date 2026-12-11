@@ -20,7 +20,7 @@
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { isMap, isScalar, Pair, parseDocument, Scalar, YAMLMap } from "yaml";
-import { translateProducerOutput } from "./attribution.js";
+import { EmptyFindingsError, translateProducerOutput } from "./attribution.js";
 import { splitCommand } from "./command-utils.js";
 import { docHasNativeKeys, existingConfigPath } from "./config.js";
 import { detectProject } from "./detect.js";
@@ -80,7 +80,8 @@ export async function checkSemgrepBinary(
 
 /**
  * Whether a translator is registered for the format. Probes the real
- * core registry: `{}` is valid JSON no translator accepts, so an
+ * core registry: `{}` is valid JSON no translator accepts as findings
+ * (each rejects it with its own shape error), so an
  * "Unknown findings format" throw means absent and any other outcome
  * (including a different throw) means present. Core-owned check —
  * no companion knowledge required.
@@ -563,6 +564,11 @@ export async function trialRunSemgrepProducer(
     const findings = translateProducerOutput(result.stdout, SEMGREP_FORMAT);
     return { command: producer, ok: true, exitCode: result.exitCode, findings: findings.length };
   } catch (error) {
+    if (error instanceof EmptyFindingsError) {
+      // Valid pipe, clean tree — the documented contract. Findings 0
+      // (not null): the count is known, unlike transport failures.
+      return { command: producer, ok: true, exitCode: result.exitCode, findings: 0 };
+    }
     return {
       command: producer,
       ok: false,

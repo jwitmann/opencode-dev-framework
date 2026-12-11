@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  EmptyFindingsError,
   type Finding,
   translateProducerOutput,
 } from "opencode-dev-framework/dist/core/attribution.js";
@@ -63,10 +64,15 @@ describe("sarif translator (real captured output)", () => {
     expect(parseSarif(JSON.stringify(withUri))[0].path).toBe("/app.py");
   });
 
-  it("throws AttributionError on empty result list (fail-closed: proves nothing)", () => {
-    expect(() => parseSarif(JSON.stringify({ version: "2.1.0", runs: [] }))).toThrowError(
-      "Producer reported no findings",
-    );
+  it("returns empty on an empty result list (core owns the fail-closed error)", () => {
+    expect(parseSarif(JSON.stringify({ version: "2.1.0", runs: [] }))).toEqual([]);
+    let caught: unknown;
+    try {
+      translateProducerOutput(JSON.stringify({ version: "2.1.0", runs: [] }), "sarif");
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(EmptyFindingsError);
   });
 
   it("throws on unparseable input and bad spans", () => {
@@ -126,8 +132,9 @@ describe("sarif translator (real captured output)", () => {
   it("skips inSource-suppressed results (nosemgrep is honored)", () => {
     const suppressed = parsedRealSarif();
     suppressed.runs[0].results[0].suppressions = [{ kind: "inSource" }];
-    expect(() => parseSarif(JSON.stringify(suppressed))).toThrowError(
-      "Producer reported no findings",
+    expect(parseSarif(JSON.stringify(suppressed))).toEqual([]);
+    expect(() => translateProducerOutput(JSON.stringify(suppressed), "sarif")).toThrowError(
+      EmptyFindingsError,
     );
   });
 
@@ -163,10 +170,8 @@ describe("semgrep-json translator", () => {
     ]);
   });
 
-  it("throws AttributionError on empty results", () => {
-    expect(() => parseSemgrepJson(JSON.stringify({ results: [] }))).toThrowError(
-      "Producer reported no findings",
-    );
+  it("returns empty on empty results (core owns the fail-closed error)", () => {
+    expect(parseSemgrepJson(JSON.stringify({ results: [] }))).toEqual([]);
   });
 
   it("throws AttributionError on unparseable input", () => {
@@ -298,7 +303,7 @@ describe("eslint-json translator (interchange proof)", () => {
     expect(() => parseEslintJson(fatal)).toThrowError("missing ruleId");
   });
 
-  it("fails closed on malformed shapes and empty findings", () => {
+  it("fails closed on malformed shapes, returns empty on empty findings", () => {
     expect(() => parseEslintJson("not json")).toThrowError("Producer stdout is not JSON");
     expect(() => parseEslintJson(JSON.stringify({}))).toThrowError("not an array");
     expect(() => parseEslintJson(JSON.stringify([{ messages: [] }]))).toThrowError(
@@ -307,9 +312,7 @@ describe("eslint-json translator (interchange proof)", () => {
     expect(() => parseEslintJson(JSON.stringify([{ filePath: "a.js" }]))).toThrowError(
       "missing filePath",
     );
-    expect(() =>
-      parseEslintJson(JSON.stringify([{ filePath: "a.js", messages: [] }])),
-    ).toThrowError("Producer reported no findings");
+    expect(parseEslintJson(JSON.stringify([{ filePath: "a.js", messages: [] }]))).toEqual([]);
   });
 
   it("fails closed on malformed columns", () => {

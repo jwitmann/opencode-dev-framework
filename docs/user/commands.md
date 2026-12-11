@@ -81,7 +81,8 @@ ones. It checks both preconditions first (a translator registered for
 it detects local rules (`.semgrep/`, `.semgrep.yaml`, `.semgrep.yml`,
 `semgrep.yaml`, `semgrep.yml` — first hit wins, else registry-only),
 trial-runs the exact producer string through the real translator, and
-merges the attribution block into the project config — active on pass,
+merges the attribution block into the project config — active on pass
+(including a clean tree: zero findings pass the trial),
 inert (`findings: false` with the reason as a comment) on failure. A
 starter example rule is scaffolded only when the project has no local
 rules and the trial passed. Safe to rerun: an already-wired project

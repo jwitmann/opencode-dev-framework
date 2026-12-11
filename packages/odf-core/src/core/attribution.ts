@@ -59,10 +59,21 @@ export function registerFindingTranslator(format: string, translate: FindingsTra
 export class AttributionError extends Error {}
 
 /**
+ * Valid pipe, zero findings (clean tree, or every finding suppressed).
+ * A subclass of AttributionError so fail-closed catch sites keep
+ * working untouched — callers that can distinguish a clean tree (the
+ * init trial) catch this first and pass; the gate path keeps blocking
+ * on it (a failed check with zero translatable findings is
+ * contradictory state, never a pass).
+ */
+export class EmptyFindingsError extends AttributionError {}
+
+/**
  * Translate producer stdout into findings. Throws AttributionError on
- * unknown format, unparseable output, or an empty finding list —
- * every one of those proves nothing, so all fail closed at the call
- * site (block on the gate's original merits).
+ * unknown format or unparseable output — both fail closed everywhere.
+ * A valid-but-empty finding list throws EmptyFindingsError so
+ * liveness-proving callers can pass a clean tree while the gate still
+ * blocks (see the subclass contract above).
  */
 export function translateProducerOutput(stdout: string, format: string): Finding[] {
   const translate = translators.get(format);
@@ -79,7 +90,7 @@ export function translateProducerOutput(stdout: string, format: string): Finding
     );
   }
   if (findings.length === 0) {
-    throw new AttributionError("Producer reported no findings");
+    throw new EmptyFindingsError("Producer reported no findings");
   }
   return findings;
 }

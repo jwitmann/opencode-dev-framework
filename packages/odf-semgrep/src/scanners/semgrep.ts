@@ -67,7 +67,9 @@ export function parseSemgrepJson(stdout: string): Finding[] {
       message,
     });
   }
-  if (findings.length === 0) throw new AttributionError("Producer reported no findings");
+  // Translators return what they parse (possibly empty) — the core
+  // owns the empty error (EmptyFindingsError) so liveness-proving
+  // callers can pass a clean tree while the gate still blocks.
   return findings;
 }
 

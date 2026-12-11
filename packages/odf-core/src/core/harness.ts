@@ -2280,9 +2280,12 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
         }
       } catch (error) {
         if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
-        // Unattributable (unknown format, unparseable/empty output,
-        // blame failure, non-git): fall through to block on the gate's
-        // original merits. Unknown errors still throw.
+        // Unattributable (unknown format, unparseable output, blame
+        // failure, non-git) — and valid-but-empty output
+        // (EmptyFindingsError, a subclass): a failed check with zero
+        // translatable findings is contradictory state, so all fall
+        // through to block on the gate's original merits. Unknown
+        // errors still throw.
         if (!(error instanceof AttributionError)) throw error;
         split = undefined;
       }

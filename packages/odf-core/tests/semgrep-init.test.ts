@@ -163,9 +163,11 @@ describe("translatorRegistered", () => {
   });
 });
 
-// Test-double sarif translator: parses canned `{"count": n}` payloads.
-// Registered here (not in a hook) so the ordering test above is honest:
-// the "unknown format" assert runs before this line executes.
+// Test-double sarif translator: parses canned `{"count": n}` payloads,
+// returning what it parses (possibly empty) — the core owns the empty
+// error, same as real translators. Registered here (not in a hook) so
+// the ordering test above is honest: the "unknown format" assert runs
+// before this line executes.
 registerFindingTranslator(SEMGREP_FORMAT, (stdout) => {
   let parsed: unknown;
   try {
@@ -177,8 +179,8 @@ registerFindingTranslator(SEMGREP_FORMAT, (stdout) => {
     typeof parsed === "object" && parsed !== null && "count" in parsed
       ? (parsed as { count: unknown }).count
       : undefined;
-  if (typeof count !== "number" || count < 1) {
-    throw new AttributionError("Producer reported no findings");
+  if (typeof count !== "number" || count < 0) {
+    throw new AttributionError("Producer stdout is not JSON");
   }
   return Array.from({ length: count }, (_, i) => ({
     path: "app.py",
@@ -203,6 +205,14 @@ describe("trialRunSemgrepProducer", () => {
   it("ignores the producer exit code (semgrep exits 1 with findings)", async () => {
     const run = stubRun(() => ({ ...SEMGREP_VERSION, stdout: '{"count": 1}', exitCode: 1 }));
     await expect(trialRunSemgrepProducer(dir, run, producer)).resolves.toMatchObject({ ok: true });
+  });
+
+  it("passes with zero findings on a clean tree", async () => {
+    const run = stubRun(() => ({ ...SEMGREP_VERSION, stdout: '{"count": 0}' }));
+    await expect(trialRunSemgrepProducer(dir, run, producer)).resolves.toMatchObject({
+      ok: true,
+      findings: 0,
+    });
   });
 
   it("fails on timeouts with the cause in the report", async () => {
@@ -391,6 +401,18 @@ describe("runSemgrepInit", () => {
     const starter = await readFile(join(dir, ".semgrep", "starter.yaml"), "utf8");
     expect(starter).toContain("languages: [python]");
     expect(outcome.questions.length).toBeGreaterThan(0);
+  });
+
+  it("wires an active block on a clean tree (zero findings pass the trial)", async () => {
+    await writeFile(join(dir, "requirements.txt"), "semgrep\n");
+    const run = stubRun((command) => {
+      if (command[0] === "git") throw new Error("no tags");
+      if (command[0] === "semgrep" && command[1] === "--version") return SEMGREP_VERSION;
+      return { ...SEMGREP_VERSION, stdout: '{"count": 0}' };
+    });
+    const outcome = await runSemgrepInit(dir, run);
+    expect(outcome.clean).toBe(false);
+    expect(await readFile(join(dir, ".dev-framework.yml"), "utf8")).toContain("findings: true");
   });
 
   it("writes inert when the trial fails and skips the starter", async () => {
