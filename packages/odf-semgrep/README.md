@@ -31,7 +31,7 @@ evaluates fails closed with "unknown findings format".
 
 **On DSH:**
 
-Requires DSH `0.2.2-rc.3` or newer.
+Requires DSH `0.2.2-rc.3` or newer (companion not yet live-verified on DSH).
 
 ```bash
 dsh plugin --profile <name> add opencode-dev-framework
@@ -42,7 +42,7 @@ Full DSH reference: [core DSH](https://github.com/jwitmann/opencode-dev-framewor
 
 **On Pi:**
 
-Requires Pi `1.7.0` or newer.
+Requires Pi `1.7.0` or newer (companion not yet live-verified on Pi).
 
 ```bash
 pi install opencode-dev-framework
@@ -55,7 +55,7 @@ Full Pi reference: [core Pi](https://github.com/jwitmann/opencode-dev-framework/
 
 **On OpenCode:**
 
-Requires OpenCode `v2.x`. Via the v2 plugin manager (core first,
+Requires OpenCode `v2.x` (companion co-loading live-verified 2026-12-11). Via the v2 plugin manager (core first,
 then the companion):
 
 ```bash
@@ -76,9 +76,8 @@ From a checkout, the `packages/odf-core` and
 `packages/odf-semgrep` directories work as entries (this is the
 spike-proven form).
 
-Coverage: co-loading is live-proven on OpenCode only (see below);
-DSH/Pi entries follow each host's plugin mechanism but have no load
-proof in-tree yet. An unloaded companion fails closed:
+Coverage: DSH/Pi entries follow each host's plugin mechanism but
+have no load proof in-tree yet. An unloaded companion fails closed:
 `gate.attribution` with a companion format blocks on the gate's
 original merits ("unknown findings format") instead of silently
 passing.
