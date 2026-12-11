@@ -26,7 +26,7 @@ config, `df baseline`, the foreign-dirty notice, the review artifact,
 and your own gate commands (typecheck, tests, lint, plus any checker
 you chain in — exit code is the contract).
 
-[**ODF with Semgrep**](packages/odf-semgrep/README.md) — pure ODF plus scanner-finding attribution: the
+[**ODF with Semgrep**](packages/odf-semgrep/README.md) — stop failing your agent for findings it didn't introduce. Pure ODF plus scanner-finding attribution: the
 gate blames each Semgrep finding, session-attributed findings block
 (named in the block), foreign ones become a notice and never block.
 
