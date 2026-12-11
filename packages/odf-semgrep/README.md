@@ -115,6 +115,22 @@ function`), and semgrep 1.189.0.
 
 In CI the gate commands below run anywhere — no host plugin needed.
 
+## Bootstrap (`/df-init-semgrep`)
+
+The fastest way to wire all of the above: run `/df-init-semgrep` in the
+project (or `df init-semgrep [dir]` from a shell). It checks both
+preconditions first (companion translator registered, `semgrep`
+runnable — writing nothing unless they pass), detects local rules
+(`.semgrep/`, `.semgrep.yaml`, `.semgrep.yml`, `semgrep.yaml`,
+`semgrep.yml`, first hit wins, else registry-only `--config auto`),
+trial-runs the exact producer string through the real translator, and
+merges the attribution block — active on pass, inert (`findings: false`
+with the reason as a comment) on failure. A starter example rule is
+scaffolded only when the project has no local rules and the trial
+passed. Safe to re-run. Live-proven 2026-12-11 (semgrep 1.189.0):
+registry-only trial passed with 1 finding through the real `sarif`
+translator, config reloaded clean, re-run reported untouched.
+
 ## Configuration
 
 Attribution runs only when you add the `gate.attribution` block to

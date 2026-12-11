@@ -96,6 +96,7 @@ import { loadConstitution } from "../../core/rules.js";
 import {
   actOnVerdict,
   ensurePrecommitProbed,
+  forceReloadHookConfig,
   getActiveState,
   type HookState,
   reloadConfigIfChanged,
@@ -2010,12 +2011,15 @@ export default function (pi: PiApi): void {
   }
 
   /**
-   * Next-turn handoff for init/update: a display entry queued without
+   * Next-turn handoff for init/update/semgrep: a display entry queued without
    * starting a turn (never a recursive model execution). Throws when
    * the host cannot queue, so core converts it into the precise
    * scaffolded-but-no-handoff error.
    */
-  function deliverHandoff(kind: "odf-init-brief" | "odf-update-report", text: string): void {
+  function deliverHandoff(
+    kind: "odf-init-brief" | "odf-update-report" | "odf-semgrep-brief",
+    text: string,
+  ): void {
     pi.sendMessage({ customType: kind, content: text, display: true }, { deliverAs: "nextTurn" });
   }
 
@@ -2820,6 +2824,55 @@ export default function (pi: PiApi): void {
         }
       } catch (error) {
         await showText(ctx, `df-init failed: ${(error as Error)?.message ?? error}`, "error");
+      }
+    },
+  });
+
+  // -- df-init-semgrep ------------------------------------------------------
+  pi.registerCommand("df-init-semgrep", {
+    description:
+      "Wire a Semgrep findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired.",
+    handler: async (_args, ctx) => {
+      try {
+        ctx.signal?.throwIfAborted();
+        const current = hook !== null && hook.directory === ctx.cwd ? hook : null;
+        if (current !== null) {
+          await reloadConfigIfChanged(current);
+        }
+        const { runSemgrepInitCommand } = await import("../../core/semgrep-init.js");
+        const delivered = await runSemgrepInitCommand({
+          directory: ctx.cwd,
+          run: runOverExec(ctx, ctx.cwd),
+          delivery: undefined,
+          signal: ctx.signal,
+          checkAlive: () => ctx.signal?.throwIfAborted(),
+          reload: async () => {
+            const live = hook !== null && hook.directory === ctx.cwd ? hook : null;
+            if (live !== null) {
+              // Throwing reload (not reloadNow): the command's warning
+              // path depends on the throw for broken configs.
+              await forceReloadHookConfig(live);
+            }
+          },
+          deliver: async (text) => {
+            deliverHandoff("odf-semgrep-brief", text);
+          },
+          note: makeLog(ctx),
+        });
+        if (!delivered) {
+          await showText(ctx, "df-init-semgrep: already wired or nothing to do.");
+        } else {
+          await showText(
+            ctx,
+            "df-init-semgrep: wiring complete; setup report handed to the session.",
+          );
+        }
+      } catch (error) {
+        await showText(
+          ctx,
+          `df-init-semgrep failed: ${(error as Error)?.message ?? error}`,
+          "error",
+        );
       }
     },
   });

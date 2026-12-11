@@ -26,6 +26,7 @@ import { existingConfigPath } from "../dist/core/config.js";
 import { runBaselineCommand } from "../dist/core/commands.js";
 import { installDshProfile } from "../dist/core/install-dsh.js";
 import { runCommand } from "../dist/core/host.js";
+import { runSemgrepInit } from "../dist/core/semgrep-init.js";
 
 async function getVersion() {
   const packagePath = join(dirname(fileURLToPath(import.meta.url)), "..", "package.json");
@@ -51,6 +52,8 @@ Usage:
   df init --wizard [dir]  Scaffold, trial-run, and print an agent-handoff
                        brief (detection, trial results, Makefile targets,
                        open questions) for the project-config skill.
+  df init-semgrep [dir]  Wire a Semgrep findings producer (preconditions,
+                       trial-run, attribution block) into a project
 
 Options:
   --wizard              Print the wizard brief after init (agent-led handoff)
@@ -195,7 +198,7 @@ async function main() {
     return;
   }
 
-  if (command !== "init" && command !== "status") {
+  if (command !== "init" && command !== "status" && command !== "init-semgrep") {
     console.error(`Unknown command: ${command}`);
     printHelp();
     process.exitCode = 1;
@@ -203,6 +206,20 @@ async function main() {
   }
 
   const targetDir = resolveTargetDir(positional[0]);
+
+  if (command === "init-semgrep") {
+    const outcome = await runSemgrepInit(targetDir, runCommand);
+    for (const line of outcome.lines) {
+      console.log(line);
+    }
+    if (outcome.questions.length > 0) {
+      console.log("");
+      for (const question of outcome.questions) {
+        console.log(`Open: ${question}`);
+      }
+    }
+    return;
+  }
 
   if (command === "init" && flags.has("--skip-existing") && flags.has("--overwrite-existing")) {
     console.error("Cannot use both --skip-existing and --overwrite-existing");

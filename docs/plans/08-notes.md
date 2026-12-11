@@ -2346,6 +2346,15 @@ pre-refactor live receipts AND the user's installed harness entries:
   harness, not just the build. Docs' past live-verified versions cover
   the old layout only.
 
+## Known follow-up (2026-12-11)
+
+- `installer.ts` gate-ignore sniff omits `update:` from its native-key
+  list (same omission fixed in `semgrep-init.ts` `assertNativeShape`):
+  an update-only config is treated as flat-shape, so appending ignores
+  writes a `gate_ignore:` line into a native file (mixed shape the
+  loader rejects). One-line alignment + test; left out of the
+  `/df-init-semgrep` change as a separate command's behavior.
+
 ## References
 
 - OpenCode plugin docs: <https://opencode.ai/docs/plugins>

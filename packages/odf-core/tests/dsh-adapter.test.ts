@@ -2538,6 +2538,23 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     expect(existsSync(join(directory, ".opencode-dev-framework.yml"))).toBe(false);
   });
 
+  it("df-init-semgrep is registered and hands the precondition report off", async () => {
+    const { ctx, captured } = stubContext();
+    apply(ctx);
+    const wiring = captured.registered.find((r) => r.name === "df-init-semgrep");
+    expect(wiring).toBeDefined();
+    const followupImpl = vi.fn();
+    const decision = (await wiring?.handler({
+      agent: { followup: followupImpl },
+      rawInput: "",
+    })) as { kind: string; text: string };
+    expect(decision.kind).toBe("success");
+    // No translator is loaded in this environment, so the flow reports
+    // its install guidance through the handoff instead of staying silent.
+    expect(followupImpl).toHaveBeenCalledTimes(1);
+    expect(decision.text).toContain("setup report handed to the session");
+  });
+
   it("pre-step keys injection by session identity, not just turn", async () => {
     writeFileSync(join(directory, "TEAM.md"), "# Team Rules\nDo the thing.");
     writeConfig(directory, 'profile: standard\nrules:\n  - "TEAM.md"\n');

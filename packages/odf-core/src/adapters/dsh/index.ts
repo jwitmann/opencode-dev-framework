@@ -18,7 +18,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createBlockStore, createStuckSnapshotStore } from "../../core/block-store.js";
 
@@ -33,12 +33,7 @@ import {
   runBaselineCommand,
   verifyGate,
 } from "../../core/commands.js";
-import {
-  CONFIG_FILE_PRECEDENCE,
-  clearConfigCache,
-  configMtimeMs,
-  loadConfig,
-} from "../../core/config.js";
+import { clearConfigCache, configMtimeMs, loadConfig } from "../../core/config.js";
 import { FileEditDrain } from "../../core/edit-drain.js";
 import { renderHelp, renderRuntimeStatus, renderStatus } from "../../core/format-status.js";
 import { createChangedFileTracker } from "../../core/gate.js";
@@ -73,7 +68,6 @@ import {
   summarizeFormat,
   summarizeLint,
 } from "../../core/lint.js";
-
 import type { LogFn } from "../../core/logger.js";
 import { PREFLIGHT_RELS } from "../../core/paths.js";
 import {
@@ -89,6 +83,7 @@ import { loadConstitution } from "../../core/rules.js";
 import {
   actOnVerdict,
   ensurePrecommitProbed,
+  forceReloadHookConfig,
   getActiveState,
   getFallbackLog,
   type HookState,
@@ -2481,26 +2476,7 @@ export function apply(ctx: DshContext): () => void {
           skillMirrorRoot: DSH_SKILL_ROOTS[0],
           skillAccess: "tool",
           checkAlive: () => invocation.signal?.throwIfAborted(),
-          reload: async () => {
-            clearConfigCache();
-            const newConfig = loadConfig(state.directory);
-            const { constitution: newConstitution } = await loadConstitution(
-              newConfig,
-              state.directory,
-            );
-            state.config = newConfig;
-            state.constitution = newConstitution;
-            for (const name of CONFIG_FILE_PRECEDENCE) {
-              try {
-                const mtimeMs = (await stat(join(state.directory, name))).mtimeMs;
-                if (state.configMtime === undefined || mtimeMs > state.configMtime) {
-                  state.configMtime = mtimeMs;
-                }
-              } catch {
-                // name absent
-              }
-            }
-          },
+          reload: () => forceReloadHookConfig(state),
           deliver: async (text) => {
             // Receiver-preserving method call: a bare-function
             // extraction would drop a `this`-dependent host
@@ -2528,6 +2504,54 @@ export function apply(ctx: DshContext): () => void {
         };
       } catch (error) {
         return { kind: "error", text: `df-init failed: ${(error as Error)?.message ?? error}` };
+      }
+    },
+  });
+
+  ctx.commands.register({
+    name: "df-init-semgrep",
+    description:
+      "Wire a Semgrep findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired.",
+    handler: async (invocation) => {
+      try {
+        invocation.signal?.throwIfAborted();
+        await reloadConfigIfChanged(state);
+        const { runSemgrepInitCommand } = await import("../../core/semgrep-init.js");
+        const delivered = await runSemgrepInitCommand({
+          directory: state.directory,
+          run,
+          delivery: undefined,
+          signal: invocation.signal,
+          checkAlive: () => invocation.signal?.throwIfAborted(),
+          reload: () => forceReloadHookConfig(state),
+          deliver: async (text) => {
+            // Receiver-preserving method call: a bare-function
+            // extraction would drop a `this`-dependent host
+            // implementation (same class as the tools.register fix).
+            const agent = invocation.agent;
+            if (typeof agent.followup !== "function") {
+              throw new Error(
+                "df-init-semgrep: the host agent has no followup seam; setup report could not be handed off",
+              );
+            }
+            agent.followup(dshUserMessage(text));
+          },
+          note: async (level, message, extra) => {
+            await safeLog(state, level, message, extra);
+          },
+        });
+        if (!delivered) {
+          return { kind: "success", text: "df-init-semgrep: already wired or nothing to do." };
+        }
+        return {
+          kind: "success",
+          text: "df-init-semgrep: wiring complete; setup report handed to the session.",
+        };
+      } catch (error) {
+        return {
+          kind: "error",
+          text: `df-init-semgrep failed: ${(error as Error)?.message ?? error}`,
+        };
       }
     },
   });

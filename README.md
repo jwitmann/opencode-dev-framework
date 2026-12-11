@@ -143,13 +143,14 @@ Host mechanics: [`OpenCode`](https://github.com/jwitmann/opencode-dev-framework/
 | `/df-verify` | Runs the verification suite manually; pass/fail summary in a modal. |
 | `/df-ignore` | Server-side command: marks scratch files so the gate skips them — globs ignored for this session (`-s` stores to `gate.ignore`, `-l` lists, `-r` removes). See the [scratch pitfall](https://github.com/jwitmann/opencode-dev-framework/blob/main/docs/user/troubleshooting.md). |
 | `/df-init` | Server-side command: scaffolds templates, writes the detected config, trial-runs it, hands the brief to the agent. |
+| `/df-init-semgrep` | Server-side command: wires a Semgrep findings producer (preconditions, trial-run, attribution block). |
 | `/df-update` | Server-side command: backs up overwritten files to `.dev-framework/backup/`, applies all template drift at once (respects `update.exclude`), and reports. Drift is also mentioned once at session startup. |
 | `/df-goal <objective>` | Server-side command: starts a **verified** native goal (requires native `/goal`, a blocking profile, and at least one real check). |
 
 The TUI commands open instantly and never feed the LLM; `/df-init`,
-`/df-update`, and `/df-goal` are server-side and drive the session. Same
-nine names on DSH, where they run as host commands returning text instead
-of modals. Full reference:
+`/df-init-semgrep`, `/df-update`, and `/df-goal` are server-side and drive
+the session. Same ten names on DSH, where they run as host commands
+returning text instead of modals. Full reference:
 [`docs/user/commands.md`](https://github.com/jwitmann/opencode-dev-framework/blob/main/docs/user/commands.md).
 
 ## Limitations (short version)

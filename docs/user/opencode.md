@@ -119,14 +119,17 @@ companion module. They open instantly and **never** feed text back to the LLM:
   switches directly with a toast instead of opening the picker.
 - `/df-verify` — manual gate result in a pass/fail modal dialog.
 
-`/df-init`, `/df-update`, `/df-ignore`, and `/df-goal` are server-side commands.
-The first two use the server command API and return work to the session rather
+`/df-init`, `/df-init-semgrep`, `/df-update`, `/df-ignore`, and `/df-goal` are server-side commands.
+`/df-init`, `/df-init-semgrep`, and `/df-update` use the server command API and return work to the session rather
 than displaying a modal:
 
 - `/df-init` scaffolds and trial-runs the project setup, then hands the wizard
   brief to the agent. On an already-configured project it reports status instead
   of touching anything. A clean non-interactive `df init` rerun stays silent
   server-side.
+- `/df-init-semgrep` wires a Semgrep findings producer (preconditions,
+  trial-run, attribution block) and hands the report to the agent; an
+  already-wired project reports status instead of touching anything.
 - `/df-update` backs up, applies all template drift, and hands the
   report to the agent through `session.prompt`; it stays silent when
   everything matches because the server command API has no result

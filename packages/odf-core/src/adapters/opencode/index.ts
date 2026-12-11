@@ -68,6 +68,7 @@ import { findRosterIndex, renderDutyRoster, rosterPresent } from "../../core/ros
 import { constitutionPresent, loadConstitution } from "../../core/rules.js";
 import {
   actOnVerdict,
+  forceReloadHookConfig,
   getActiveState,
   type HookState,
   reloadConfigIfChanged,
@@ -1305,27 +1306,7 @@ const plugin = Plugin.define({
                     );
                   }
                 },
-                reload: async () => {
-                  const { clearConfigCache: ccc, loadConfig: lc } = await import(
-                    "../../core/config.js"
-                  );
-                  const { loadConstitution: lc2 } = await import("../../core/rules.js");
-                  ccc();
-                  const newConfig = lc(state.directory);
-                  const { constitution: newConstitution } = await lc2(newConfig, state.directory);
-                  state.config = newConfig;
-                  state.constitution = newConstitution;
-                  for (const name of CONFIG_FILE_PRECEDENCE) {
-                    try {
-                      const mtimeMs = (await stat(join(state.directory, name))).mtimeMs;
-                      if (state.configMtime === undefined || mtimeMs > state.configMtime) {
-                        state.configMtime = mtimeMs;
-                      }
-                    } catch {
-                      // name absent
-                    }
-                  }
-                },
+                reload: () => forceReloadHookConfig(state),
                 deliver: async (text, delivery) => {
                   await ctx.session.prompt({
                     sessionID: invocation.sessionID,
@@ -1353,6 +1334,75 @@ const plugin = Plugin.define({
         state,
         "warn",
         "could not register df-init command; project setup unavailable",
+        {
+          error: String(err),
+        },
+      );
+    }
+
+    // 3c-bis) Semgrep producer setup — server-side `/df-init-semgrep`
+    // through `ctx.command.transform` (same shape as `/df-init`). Runs
+    // the deterministic half in code (preconditions, detection,
+    // trial-run, attribution write) and submits the report back through
+    // `session.prompt` with the invocation delivery, so the agent does
+    // the judgment half (resolve the open questions). Unconditional
+    // registration: a project with no attribution block yet is exactly
+    // where this command runs.
+    try {
+      trackRegistration(
+        await ctx.command.transform((editor) => {
+          editor.add({
+            name: "df-init-semgrep",
+            description:
+              "Wire a Semgrep findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired.",
+            execute: async (invocation) => {
+              if (getActiveState() !== state) {
+                throw new Error(
+                  "Cannot wire semgrep attribution: the plugin session state changed " +
+                    "(teardown or reload raced the command); retry /df-init-semgrep.",
+                );
+              }
+              const { runSemgrepInitCommand } = await import("../../core/semgrep-init.js");
+              const delivered = await runSemgrepInitCommand({
+                directory: state.directory,
+                run: state.run,
+                delivery: invocation.delivery,
+                checkAlive: () => {
+                  if (getActiveState() !== state) {
+                    throw new Error(
+                      "Semgrep wiring was superseded mid-run (teardown or reload raced the command); " +
+                        "retry /df-init-semgrep — a re-run reports status without touching anything.",
+                    );
+                  }
+                },
+                reload: () => forceReloadHookConfig(state),
+                deliver: async (text, delivery) => {
+                  await ctx.session.prompt({
+                    sessionID: invocation.sessionID,
+                    text,
+                    delivery,
+                  } as never);
+                },
+                note: async (level, message, extra) => {
+                  await safeLog(state, level, message, extra);
+                },
+              });
+              if (!delivered) {
+                await safeLog(
+                  state,
+                  "info",
+                  "df-init-semgrep: already wired or nothing to do, staying silent (no handoff)",
+                );
+              }
+            },
+          });
+        }),
+      );
+    } catch (err) {
+      await safeLog(
+        state,
+        "warn",
+        "could not register df-init-semgrep command; semgrep setup unavailable",
         {
           error: String(err),
         },

@@ -2371,6 +2371,7 @@ describe("pi adapter slice 5: tools and human commands", () => {
         "df-help",
         "df-ignore",
         "df-init",
+        "df-init-semgrep",
         "df-profile",
         "df-runtime",
         "df-status",
@@ -2577,6 +2578,15 @@ describe("pi adapter slice 5: tools and human commands", () => {
     }
     expect(harness.sent).toHaveLength(1);
     expect(logged.join("\n")).toContain("already configured");
+  });
+
+  it("df-init-semgrep hands the precondition report off instead of staying quiet", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const harness = await mountSlice5(dir, "s-1");
+    await harness.command("df-init-semgrep");
+    // No translator is loaded in this environment, so the install
+    // guidance reaches the agent as a handoff rather than silence.
+    expect(harness.sent).toHaveLength(1);
   });
 
   it("hands the update report off on drift and stays silent when current", async () => {

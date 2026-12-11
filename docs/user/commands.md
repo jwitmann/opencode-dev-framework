@@ -72,6 +72,22 @@ operation as `df-update` as a tool result: back up, apply everything the
 config allows, and report. For the complete package-upgrade and runtime
 restart sequence, see [Upgrade, disable, and remove](lifecycle.md).
 
+## Wiring a findings producer
+
+`df-init-semgrep` wires a Semgrep findings producer so the gate attributes
+findings to the session instead of failing the agent for the team's old
+ones. It checks both preconditions first (a translator registered for
+`sarif`, a runnable `semgrep`) and writes nothing unless they pass; then
+it detects local rules (`.semgrep/`, `.semgrep.yaml`, `.semgrep.yml`,
+`semgrep.yaml`, `semgrep.yml` — first hit wins, else registry-only),
+trial-runs the exact producer string through the real translator, and
+merges the attribution block into the project config — active on pass,
+inert (`findings: false` with the reason as a comment) on failure. A
+starter example rule is scaffolded only when the project has no local
+rules and the trial passed. Safe to rerun: an already-wired project
+receives status rather than an unrequested rewrite. `df init-semgrep`
+from a shell is the scripted equivalent.
+
 ## Ignore scratch files
 
 `df-ignore` manages the completion-gate ignore hotlist. Bare patterns such as

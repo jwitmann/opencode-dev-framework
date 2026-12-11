@@ -11,8 +11,10 @@
  * registration thin.
  */
 
+import { stat } from "node:fs/promises";
+import { join } from "node:path";
 import type { BlockStore, StuckSnapshotStore } from "./block-store.js";
-import { clearConfigCache, configMtimeMs, loadConfig } from "./config.js";
+import { CONFIG_FILE_PRECEDENCE, clearConfigCache, configMtimeMs, loadConfig } from "./config.js";
 import type { ChangedFileTracker } from "./gate.js";
 import {
   type CompletionVerdict,
@@ -209,6 +211,37 @@ export function safeLog(
   return fn(level, message, extra);
 }
 
+/**
+ * Force-reload the project config into live adapter state. Command
+ * `reload` dependency for `/df-init` and `/df-init-semgrep` (and any
+ * future wiring command): unlike `reloadConfigIfChanged` this always
+ * reads and throws on invalid config — the caller converts the throw
+ * into a handoff warning, since a wiring command must report exactly
+ * the broken setups it exists to fix.
+ */
+export async function forceReloadHookConfig(state: HookState): Promise<void> {
+  // Claim a reload generation first: a `reloadConfigIfChanged` already
+  // awaiting `loadConstitution` must see the mismatch and skip its
+  // commit rather than overwrite this forced state with a stale read.
+  state.configReloadGeneration = (state.configReloadGeneration ?? 0) + 1;
+  clearConfigCache();
+  const next = loadConfig(state.directory);
+  const { constitution } = await loadConstitution(next, state.directory);
+  state.config = next;
+  state.constitution = constitution;
+  for (const name of CONFIG_FILE_PRECEDENCE) {
+    try {
+      const mtimeMs = (await stat(join(state.directory, name))).mtimeMs;
+      if (state.configMtime === undefined || mtimeMs > state.configMtime) {
+        state.configMtime = mtimeMs;
+      }
+    } catch {
+      // name absent
+    }
+  }
+  // Freshly forced: near-future hook fires skip their throttled check.
+  state.lastConfigCheck = Date.now();
+}
 export async function reloadConfigIfChanged(state: HookState): Promise<void> {
   // Throttle mtime checks: every hook fire calls this, but the config file
   // almost never changes mid-session. A 1s staleness window is invisible.
