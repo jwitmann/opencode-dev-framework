@@ -9,8 +9,8 @@ on OpenCode via the manager CLI or the explicit array, companion
 listed after core (registration is import-ordered). A gate
 attribution step running before this plugin evaluates fails closed
 ("unknown findings format") — safe, but load order is the contract.
-DSH/Pi co-loading has no load proof in-tree; the README names the
-verified coverage.
+DSH/Pi co-loading is load-proofed in-tree (DSH bundle layer, Pi
+factory entry); the README names the verified versions.
 
 ## The check
 
@@ -72,13 +72,20 @@ original merits):
   half may be a wrapper script when chaining is unavoidable.
 - The producer flag must match the translator: `--sarif` output needs
   `format: sarif`, `--json` output needs `format: semgrep-json`,
-  `--format json` output needs `format: eslint-json`.
+  `--format json` output needs `format: eslint-json`. Prefer
+  `--sarif`: only SARIF carries suppressions, so only the SARIF path
+  honors `nosemgrep` — a `--json` producer silently re-reports
+  suppressed findings as new (observed 2026-12-11, semgrep 1.189.0;
+  the sarif translator skips any result with a non-empty
+  `suppressions` list).
 - The `format` value is the companion's registration contract — the
   closed set of values this package registers. Core accepts an open
   string; an unregistered value fails closed regardless of what it is.
 - The producer runs only on the check step's failure and its exit code
-  is ignored (0 and 1 both carry findings — only spawn/timeout/empty/
-  unparseable output blocks).
+  is ignored (0 and 1 both carry findings — only spawn/timeout/
+  unparseable output or zero findings block, on the gate's original
+  merits: nothing attributable. The init trial is the exception —
+  valid-but-empty output passes it and wires the block active).
 - Blame targets the worktree with an mtime race guard; missing session
   start, non-git repos, and blame failures all block.
 - SARIF is the interchange — any baseline-capable producer emitting it

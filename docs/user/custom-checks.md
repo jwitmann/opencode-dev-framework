@@ -121,8 +121,11 @@ original merits):
 - `{files}` is rejected in both (scanners scope themselves — per-file
   substitution would silently narrow the scan).
 - The producer runs only on the check step's failure and its exit code
-  is ignored (0 and 1 both carry findings — only spawn/timeout/empty/
-  unparseable output blocks).
+  is ignored (0 and 1 both carry findings — only spawn/timeout/
+  unparseable output or zero findings block, on the gate's original
+  merits: nothing attributable. The `/df-init-semgrep` trial is the
+  exception — valid-but-empty output passes it and wires the block
+  active).
 - Blame targets the worktree with an mtime race guard; missing session
   start, non-git repos, and blame failures all block.
 - The interchange is format-agnostic — SARIF is the convention, and any

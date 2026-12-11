@@ -89,6 +89,9 @@ new-findings-only plus the framework's reveal-don't-hide posture, on
 boring versioned tooling teams already run in CI. No daemon, no
 633 MB dependency, no upstream wait — `semgrep scan --error
 --baseline-commit` has been shippable since before Phase 2 was
-unblocked. The remaining Phase 2 work is the SARIF span bridge that
-renders the `region` above inside the block, not the enforcement
-itself.
+unblocked.
+
+Note 2026-12-11: the SARIF span bridge this section originally
+called remaining work has since shipped — translators carry each
+finding's region into the block (see the recipe's span-attributed
+review rows). The observed matrix above stands.

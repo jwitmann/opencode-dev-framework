@@ -128,9 +128,16 @@ merges the attribution block — active on pass (including a clean
 tree: zero findings pass the trial), inert (`findings: false`
 with the reason as a comment) on failure. A starter example rule is
 scaffolded only when the project has no local rules and the trial
-passed. Safe to re-run. Live-proven 2026-12-11 (semgrep 1.189.0):
-registry-only trial passed with 1 finding through the real `sarif`
-translator, config reloaded clean, re-run reported untouched.
+passed. Safe to re-run: an already-wired project reports status
+instead of an unrequested rewrite. After tagging a release,
+`/df-init-semgrep --refresh` (or `df init-semgrep --refresh [dir]`
+from a shell) re-detects the release tag and local rules and
+rewrites the check/producer lines in place — findings and comments
+untouched; a failed trial leaves the existing block intact.
+Live-proven 2026-12-11 (semgrep 1.189.0): clean-tree trial passed
+with 0 findings through the real `sarif` translator, tag re-sync
+kept the gate active with the baseline pinned — worked end to end
+in the [quiet-gate session](https://github.com/jwitmann/opencode-dev-framework/blob/main/docs/user/sessions/semgrep-quiet-gate.md).
 
 ## Configuration
 
@@ -178,8 +185,10 @@ path:startLine[:startColumn][-endLine[:endColumn]] — message[ — "snippet"] [
 
 - The producer runs only on the check step's failure. Its exit
   code is ignored — 0 and 1 both carry findings. Spawn failure,
-  timeout, empty, or unparseable output blocks on the gate's
-  original merits.
+  timeout, unparseable output, or zero findings all block on the
+  gate's original merits (nothing attributable); the init trial is
+  the exception — valid-but-empty output passes it and wires the
+  block active.
 - The producer must be ONE shell-less command (no chaining —
   use a wrapper script when chaining is unavoidable), and
   `{files}` is rejected in both halves (scanners scope
