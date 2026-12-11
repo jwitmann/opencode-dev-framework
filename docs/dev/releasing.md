@@ -95,13 +95,16 @@ first, then re-run the check. A red condition the agent cannot satisfy
 (e.g. the setup itself is broken) fails the check tooling, not the
 release — fix the script and re-run.
 
-## Scoped mutation check (pre-tag, plan 36)
+## Scoped mutation check (opt-in, plan 36)
 
-The unit suite proves the tests pass, not that they would fail. Before
-tagging, run Stryker scoped to what changed: `./scripts/mutation-check.sh`
-(default base: latest tag) mutates `src` files changed since the base ref
-and runs the suite per mutant from a `/tmp` sandbox — zero repo footprint,
-nothing added to `package.json`.
+The unit suite proves the tests pass, not that they would fail. Mutation
+is opt-in, not a default pre-tag step: a full-scope run takes tens of
+minutes and is disproportionate for docs, scaffolding, or comment-only
+changes. Run it when the release touches high-risk logic
+(gate/harness/guards/attribution) or when you want the signal:
+`./scripts/mutation-check.sh` (default base: latest tag) mutates `src`
+files changed since the base ref and runs the suite per mutant from a
+`/tmp` sandbox — zero repo footprint, nothing added to `package.json`.
 
 Triage the survivors by hand: branch/condition gaps are tests to write
 (the calibration spike on `baseline.ts` found 15 in a well-tested

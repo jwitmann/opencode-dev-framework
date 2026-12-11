@@ -71,6 +71,12 @@ process.stdout.write(JSON.stringify({
   jsonReporter: { fileName: process.argv[1] },
   fileLogLevel: "off",
   coverageAnalysis: "all",
+  // Tests whose fixtures live outside the package (repo-root examples/)
+  // cannot run in the per-package sandbox — stryker mirrors only the
+  // package dir. They still run in the full CI npm test; the loader they
+  // pin (config.ts) keeps its mutation kill signal via config.test.ts
+  // and config-reload.test.ts.
+  ignorePatterns: ["tests/examples.test.ts"],
   timeoutMS: 180000,
   cleanTempDir: true,
 }, null, 2));
