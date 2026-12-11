@@ -33,6 +33,33 @@ gate blames each Semgrep finding, session-attributed findings block
 | | Pure ODF | ODF with Semgrep |
 |---|---|---|
 | Install | [`opencode-dev-framework`](https://www.npmjs.com/package/opencode-dev-framework) | core **plus** [`opencode-dev-framework-semgrep`](packages/odf-semgrep/README.md) (listed after core; not yet on npm) |
+
+## Install
+
+**On DSH:** requires DSH `0.2.2-rc.3` or newer (live-verified on `0.2.2-rc.5`).
+
+```bash
+dsh plugin --profile <name> add opencode-dev-framework
+df install-dsh --profile <name>  # preset seam + verification
+```
+
+Full DSH reference: [`docs/user/dsh.md`](docs/user/dsh.md).
+
+**On Pi:** requires Pi `1.7.0` or newer (live-verified on `1.7.0`).
+
+```bash
+pi install opencode-dev-framework
+```
+
+Then run `pi` from the project directory. Full Pi reference: [`docs/user/pi.md`](docs/user/pi.md).
+
+**On OpenCode:** requires OpenCode `v2.x` (live-verified on `v2.0.26` and `v2.2.0`).
+
+```bash
+opencode plugin add opencode-dev-framework
+```
+
+Or declare it in `opencode.json`. Full OpenCode reference: [`docs/user/opencode.md`](docs/user/opencode.md).
 | Scanner | none required | Semgrep CLI, pinned like any dev dependency |
 | Attribution (`gate.attribution`) | fails closed (registry ships empty) | `sarif` / `semgrep-json` / `eslint-json` resolve through the companion |
 
