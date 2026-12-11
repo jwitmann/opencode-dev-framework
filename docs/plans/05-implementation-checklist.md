@@ -1281,3 +1281,14 @@ sequence; Phase 42 in this tracker is the 2026-11-16 DSH adapter slice).
   YAML load. Full matrix green: check, lint:md (119 files),
   lint:dup ×2, typecheck, test (1257 core + 15 companion), build,
   bench. Committed locally; no push.
+
+## Phase 52 — Semgrep companion capabilities (PROPOSED 2026-12-11)
+
+Plan: `docs/plans/43-semgrep-companion-caps.md` (thinking kind —
+PROPOSAL until the 52.1 span-bridge design is approved).
+
+- [ ] 52.1 Span-bridge design (approval-gated, no code before sign-off)
+- [ ] 52.2 Worked recipe (loop↔scanner proof as session receipt)
+- [ ] 52.3 Companion README + recipe polish (blocked on 52.1 for config reference)
+- [ ] 52.4 Companion release (`odf-semgrep-v*`, deliberate user action)
+- [ ] 52.5 Spawn review battery + lead thorough read, reconciled pre-commit
