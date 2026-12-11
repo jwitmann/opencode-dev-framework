@@ -2292,6 +2292,20 @@ generation — the early return touches nothing, and the load-failure path
 returns a no-op closure. Three fail-sensitive pins (dispose pins plus a
 mid-gate generation-replacement pin) fail without the change.
 
+## Ops: rebuild-while-serving races plugin load (2026-12-11)
+
+`npm run build` while the opencode server runs can fail our plugin
+load: the server imports `dist/` file-by-file, so a startup (or
+reconnect) that lands mid-rebuild reads a partially written
+`dist/core/config.js` and reports `Export named ... not found`
+(`failed to load plugin`, target `packages/odf-core`). The tree is
+fine — `node` imports the finished `dist` cleanly. Fix is
+operational, not code: rebuild first, then (re)start the server; a
+failed status with an old `err_*` ref clears on server restart. Do
+not rebuild mid-session to "fix" a failed plugin entry — it changes
+nothing until the server restarts, and risks another half-written
+read.
+
 ## Upstream: session forms API — future UX option (2026-12-06)
 
 Core `3dad49dbca` (shipped in v2.4.5): server plugins gain
