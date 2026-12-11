@@ -22,6 +22,17 @@ Requires `opencode-dev-framework` (`^1.20.0`), installed automatically.
 The core registry ships empty — without this companion (or another
 translator), every `format` value fails closed.
 
+## How attribution decides
+
+![Attribution flow: producer runs on check failure, translator resolves format, blame vs session start decides block or notice](https://raw.githubusercontent.com/jwitmann/opencode-dev-framework/HEAD/packages/odf-semgrep/docs/assets/attribution.svg)
+
+The producer runs only on the check step's failure and its exit code
+is ignored; unparseable output falls back to the gate's merits,
+unregistered formats fail closed, and blame against session start is
+the only thing that separates a block from a notice. Full rules:
+[contract](#contract); flow source:
+[recipe](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-semgrep/docs/semgrep-recipe.md#attribution-session-blocks-foreign-notifies-team-layer).
+
 ## Install
 
 Requires **both** plugins, companion listed after core. Registration

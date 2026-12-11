@@ -84,6 +84,28 @@ original merits):
 - SARIF is the interchange — any baseline-capable producer emitting it
   works, not just Semgrep.
 
+```mermaid
+flowchart TD
+    F["gate check fails"] --> P["producer runs\n(exit 0 and 1 carry findings)"]
+    P -- "spawn failure / timeout\nempty / unparseable" --> M["block on the gate's\noriginal merits"]
+    P --> T{"format registered?\n(translator present)"}
+    T -- no --> C["FAIL CLOSED\nunknown findings format"]
+    T -- yes --> B{"blame the finding's lines\nagainst session start"}
+    B -- "before session start" --> N["NOTICE\nnever blocks"]
+    B -- "at or after session start" --> K["BLOCK\nnamed in the block"]
+    B -- "raced file / missing start\nnon-git / blame failure" --> K
+```
+
+The companion README embeds the rendered
+`docs/assets/attribution.svg` (absolute raw URL, so npm shows it too).
+Regenerate the SVG from the mermaid block above after any change:
+
+```bash
+npx @mermaid-js/mermaid-cli -i <(sed -n '/^```mermaid$/,/^```$/p' packages/odf-semgrep/docs/semgrep-recipe.md | sed '1d;$d') -o packages/odf-semgrep/docs/assets/attribution.svg
+```
+
+Update mermaid, SVG, and README text together.
+
 ## Span-attributed review rows
 
 Translators carry each finding's region into the review section:
