@@ -63,6 +63,8 @@ and semgrep 1.189.0.
 
 In CI the gate commands below run anywhere — no host plugin needed.
 
+## Configuration
+
 Attribution runs only when you add the `gate.attribution` block to
 `.dev-framework.yml`:
 
