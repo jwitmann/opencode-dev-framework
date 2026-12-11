@@ -24,10 +24,32 @@ translator), every `format` value fails closed.
 
 ## Install
 
-List it **after** core (registration is import-ordered — the entry
-imports each translator as a side effect; a gate attribution step
-running before this plugin evaluates fails closed with "unknown
-findings format"):
+Requires **both** plugins, companion listed after core. Registration
+is import-ordered — the entry imports each translator as a side
+effect, so a gate attribution step running before this plugin
+evaluates fails closed with "unknown findings format". On every host:
+core first, companion second.
+
+**On DSH** — the same two entries through the host's plugin
+mechanism:
+
+```bash
+dsh plugin --profile <name> add opencode-dev-framework
+dsh plugin --profile <name> add opencode-dev-framework-semgrep
+```
+
+Full DSH reference: [core DSH](https://github.com/jwitmann/opencode-dev-framework/blob/main/docs/user/dsh.md).
+
+**On Pi**:
+
+```bash
+pi install opencode-dev-framework
+pi install opencode-dev-framework-semgrep
+```
+
+Full Pi reference: [core Pi](https://github.com/jwitmann/opencode-dev-framework/blob/main/docs/user/pi.md).
+
+**On OpenCode** — array order in `opencode.json` is the contract:
 
 ```json
 {
@@ -36,10 +58,7 @@ findings format"):
 }
 ```
 
-On DSH/Pi the same two entries load through the host's plugin
-mechanism; see the [core DSH](https://github.com/jwitmann/opencode-dev-framework/blob/main/docs/user/dsh.md) and
-[Pi](https://github.com/jwitmann/opencode-dev-framework/blob/main/docs/user/pi.md) references. In CI the gate commands
-below run anywhere — no host plugin needed.
+In CI the gate commands below run anywhere — no host plugin needed.
 
 Attribution runs only when you add the `gate.attribution` block to
 `.dev-framework.yml`:
