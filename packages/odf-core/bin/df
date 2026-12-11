@@ -3,8 +3,8 @@
 // Scaffold project-level agents, skills, local rules, and config into a repo.
 
 import { readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname, isAbsolute, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   buildWizardBrief,
   DSH_SKILL_ROOTS,
@@ -131,6 +131,60 @@ the npm package spec; --dist points at a local build instead.`);
   }
 }
 
+/**
+ * Preload companion finding translators so `df init-semgrep` sees the
+ * same registry the in-session `/df-init-semgrep` command sees. The CLI
+ * runs outside the host plugin loader, so without this the `sarif`
+ * precondition always fails even when the companion is installed.
+ * Best-effort: every candidate is tried, all failures ignored — an
+ * unresolvable companion falls through to runSemgrepInit's own
+ * "install the companion" message.
+ */
+async function preloadSemgrepTranslators(targetDir) {
+  const candidates = ["opencode-dev-framework-semgrep"];
+  try {
+    const corePackageDir = dirname(dirname(fileURLToPath(import.meta.url)));
+    candidates.push(join(corePackageDir, "..", "odf-semgrep", "dist", "index.js"));
+  } catch {
+    // Ignore — the npm and config-derived candidates still apply.
+  }
+  for (const configName of ["opencode.jsonc", "opencode.json"]) {
+    try {
+      let text = await readFile(join(targetDir, configName), "utf8");
+      text = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/.*$/gm, "$1");
+      const parsed = JSON.parse(text);
+      const plugins = Array.isArray(parsed?.plugins) ? parsed.plugins : [];
+      for (const entry of plugins) {
+        const pkg = typeof entry === "string" ? entry : entry?.package;
+        if (typeof pkg !== "string" || !pkg.toLowerCase().includes("semgrep")) continue;
+        if (pkg.startsWith("/") || pkg.startsWith("./") || pkg.startsWith("../")) {
+          const abs = isAbsolute(pkg) ? pkg : join(targetDir, pkg);
+          candidates.push(pathToFileURL(abs).href);
+          if (!abs.endsWith(".js")) {
+            candidates.push(pathToFileURL(join(abs, "dist", "index.js")).href);
+          }
+        } else {
+          candidates.push(pkg);
+        }
+      }
+    } catch {
+      // Missing or unparseable config — skip it.
+    }
+  }
+  const seen = new Set();
+  for (const candidate of candidates) {
+    if (seen.has(candidate)) continue;
+    seen.add(candidate);
+    try {
+      await import(candidate);
+      return true;
+    } catch {
+      // Try the next candidate.
+    }
+  }
+  return false;
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const command = args[0];
@@ -208,6 +262,7 @@ async function main() {
   const targetDir = resolveTargetDir(positional[0]);
 
   if (command === "init-semgrep") {
+    await preloadSemgrepTranslators(targetDir);
     const outcome = await runSemgrepInit(targetDir, runCommand);
     for (const line of outcome.lines) {
       console.log(line);
