@@ -19,7 +19,9 @@ version via `npm version --workspace`, and commits and tags — but does
 (`opencode-dev-framework-semgrep`); CI publishes from each namespace
 in its own job. A core release also moves the companion's
 `opencode-dev-framework` dependency floor to the new core version, so
-the range never goes stale. Review the generated changelog, release
+the range never goes stale. The published core README is the repo-root
+`README.md`: `prepack` copies it into `packages/odf-core/` at pack
+time (gitignored — never commit a package-level copy). Review the generated changelog, release
 commit, and tag. When the release is ready, publish it with:
 
 ```bash

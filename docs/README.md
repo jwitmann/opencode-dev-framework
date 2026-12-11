@@ -25,10 +25,9 @@ Three doors, pick yours:
 
 ## Map
 
-- `../README.md` — front door: the two editions (pure ODF vs ODF with
-  Semgrep) and the per-package READMEs.
-- `../packages/odf-core/README.md` — pure ODF: what it does,
+- `../README.md` — front door and pure-ODF reference: what it does,
   installation, quickstart, concept map, and the adapter comparison.
+  (Also serves as the npm page for `opencode-dev-framework`.)
 - `../packages/odf-semgrep/README.md` + `../packages/odf-semgrep/docs/` —
   companion: install, the Semgrep recipe, attribution wire-up.
 - `user/opencode.md`, `user/dsh.md`, `user/pi.md` — parallel adapter manuals: host setup,

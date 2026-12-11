@@ -16,7 +16,7 @@ Point the plugin entry at the package — the registry name, or the
 one package entry resolves both the server adapter and the bundled TUI
 companion through `package.json` `exports`. The repo root itself is a
 private workspaces parent and does not resolve as a plugin. For a checkout, see
-[Local development](../../packages/odf-core/README.md#local-development).
+[Local development](../../README.md#local-development).
 
 The server adapter registers the agent-facing `dev_framework_*` tools described
 in the shared [command reference](commands.md#agent-tools).
