@@ -58,6 +58,28 @@ gate:
     step: test             # gate step whose failure arms the producer, default test
 ```
 
+Intended pairing (two invocations, different jobs). The verdict
+stays where it is — semgrep as (part of) a gate step, human
+output, `--error`, blocking on any new finding:
+
+```yaml
+commands:
+  test: "go test ./... && semgrep scan --error --baseline-commit v1.20.0 --config auto"
+```
+
+The producer is a second, failure-only invocation (`--sarif
+--quiet`) whose stdout exists solely for the translator. Yes,
+that is two scans on the failure path — accepted deliberately:
+the failure path is rare, the alternative (one invocation with a
+SARIF sidecar file) trades a cheap re-scan for file-path
+coordination, cleanup, and scan/blame race surface. The two
+invocations are independently understandable and testable, and
+the producer need not even be the same tool as the verdict
+scanner. Note the asymmetry: a producer without a scanner
+verdict step is dead (attribution only ever downgrades failures,
+it never creates them) — the `step` arming key exists to name
+that pairing explicitly.
+
 - `src/core/types.ts`: `AttributionConfig` interface
   (`findings: boolean`, `producer: string`, `format:
   "sarif" | "semgrep-json"`, `step: string`) + optional
