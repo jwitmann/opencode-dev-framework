@@ -231,6 +231,17 @@ describe("trialRunDetectedCommands (Phase 15)", () => {
     expect(lines[2]).toContain("typecheck (true): PASS");
   });
 
+  it("stamps trials with a fresh completion time and tells the agent not to re-run a PASS", async () => {
+    const before = Date.now();
+    const { run } = stubRun({});
+    const results = await trialRunDetectedCommands(dir, { test: "npm test" }, run);
+    expect(results[0].ranAt).toBeGreaterThanOrEqual(before);
+    expect(results[0].ranAt).toBeLessThanOrEqual(Date.now());
+    const lines = formatTrialRun(results);
+    expect(lines[1]).toContain("ran 0s ago");
+    expect(lines[1]).toContain("do not re-run the identical command");
+  });
+
   it("reports FAIL naming the command and exit code", async () => {
     const { run } = stubRun({ npm: fail });
     const results = await trialRunDetectedCommands(
@@ -394,6 +405,7 @@ describe("wizard brief (Phase 32)", () => {
   });
 
   it("matches the golden trial pass row", () => {
+    const fixedNow = 1_700_000_000_000;
     const results: TrialRunResult[] = [
       {
         name: "test",
@@ -402,12 +414,14 @@ describe("wizard brief (Phase 32)", () => {
         exitCode: 0,
         timedOut: false,
         durationMs: 120,
+        ranAt: fixedNow,
       },
     ];
-    expectGolden(formatTrialRun(results).join("\n"), "installer/trial-pass.txt");
+    expectGolden(formatTrialRun(results, fixedNow).join("\n"), "installer/trial-pass.txt");
   });
 
   it("matches the golden trial fail row", () => {
+    const fixedNow = 1_700_000_000_000;
     const results: TrialRunResult[] = [
       {
         name: "test",
@@ -416,9 +430,10 @@ describe("wizard brief (Phase 32)", () => {
         exitCode: 1,
         timedOut: false,
         durationMs: 340,
+        ranAt: fixedNow,
       },
     ];
-    expectGolden(formatTrialRun(results).join("\n"), "installer/trial-fail.txt");
+    expectGolden(formatTrialRun(results, fixedNow).join("\n"), "installer/trial-fail.txt");
   });
 
   it("matches the golden trial empty set", () => {

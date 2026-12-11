@@ -514,6 +514,8 @@ export interface TrialRunResult {
   exitCode: number;
   timedOut: boolean;
   durationMs: number;
+  /** Wall-clock ms when the trial completed — freshness for the don't-re-run rule. */
+  ranAt: number;
   /** Spawn failure detail (run threw instead of resolving). */
   error?: string;
 }
@@ -558,6 +560,7 @@ export async function trialRunDetectedCommands(
           exitCode: 127,
           timedOut: false,
           durationMs: Date.now() - started,
+          ranAt: Date.now(),
           error: error instanceof Error ? error.message : String(error),
         };
       }
@@ -568,13 +571,14 @@ export async function trialRunDetectedCommands(
         exitCode: result.exitCode,
         timedOut: result.timedOut,
         durationMs: Date.now() - started,
+        ranAt: Date.now(),
       };
     }),
   );
 }
 
-/** Render trial-run results as CLI/tool output lines. */
-export function formatTrialRun(results: TrialRunResult[]): string[] {
+/** Render trial-run results as CLI/tool output lines. `now` is injectable for deterministic tests. */
+export function formatTrialRun(results: TrialRunResult[], now: number = Date.now()): string[] {
   if (results.length === 0) {
     return ["Trial-run: no runnable commands detected — verify manually."];
   }
@@ -582,12 +586,14 @@ export function formatTrialRun(results: TrialRunResult[]): string[] {
     "Trial-run:",
     ...results.map((r) => {
       const secs = (r.durationMs / 1000).toFixed(1);
+      const ageSecs = Math.max(0, Math.round((now - r.ranAt) / 1000));
+      const age = `ran ${ageSecs}s ago`;
       if (r.error !== undefined) {
-        return `  ${r.name} (${r.command}): ERROR (${r.error}) — verify this command`;
+        return `  ${r.name} (${r.command}): ERROR (${r.error}) (${age}) — verify this command`;
       }
       const status = r.ok ? "PASS" : `FAIL (exit ${r.exitCode}${r.timedOut ? ", timed out" : ""})`;
-      const suffix = r.ok ? "" : " — verify this command";
-      return `  ${r.name} (${r.command}): ${status} (${secs}s)${suffix}`;
+      const suffix = r.ok ? " — do not re-run the identical command" : " — verify this command";
+      return `  ${r.name} (${r.command}): ${status} (${secs}s, ${age})${suffix}`;
     }),
   ];
 }
@@ -702,7 +708,7 @@ export function formatBriefSkipped(error: unknown): string {
 export function formatWizardBrief(brief: WizardBrief): string[] {
   const guessed = `Guessed commands: test=${brief.commands.test ?? "(none)"}, typecheck=${brief.commands.typecheck ?? "(none)"}`;
   const lines = [
-    "Wizard brief (machine-generated hints — verify by running, see the project-config skill):",
+    "Wizard brief (machine-generated hints — fresh trials count as evidence, see the project-config skill):",
     `Detected language: ${brief.language ?? "(unknown)"}`,
     guessed,
     ...formatTrialRun(brief.trial),
@@ -719,7 +725,7 @@ export function formatWizardBrief(brief: WizardBrief): string[] {
   lines.push(
     "",
     "Handoff: follow the project-config skill (templates/.opencode/skills/project-config/SKILL.md) " +
-      "to resolve the questions above, run the real commands, and present " +
+      "to resolve the questions above, run the commands the trial didn't cover, and present " +
       ".dev-framework.yml + .dev-framework/hardening.md for review. Do not write without review.",
   );
   return lines;

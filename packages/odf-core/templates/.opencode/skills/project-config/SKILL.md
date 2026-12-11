@@ -28,9 +28,14 @@ commands with trial-run results, Makefile target names, the shared
 enforceability verdict, and at most 3 open questions. Treat it as a
 starting brief, not findings:
 
-+ Re-run every command yourself before trusting it — trial results go
-  stale, and a PASS can still hide a semantic gap (e.g. a typecheck
-  that skips generated artifacts).
++ Do not re-run a trial that passed in this same setup — the brief
+  stamps each trial with its age, and a fresh PASS for the identical
+  command is evidence, not a rumor. Verify the semantics instead by
+  reading: does the command expand the project's wrappers, cover
+  generated artifacts, and run un-gated here? Re-run only trials that
+  failed, errored, are missing, or predate your own scaffold edits —
+  a PASS can still hide a semantic gap (e.g. a typecheck that skips
+  generated artifacts).
 + The Makefile target list is names only; you decide which are
   canonical wrappers.
 + Answer the brief's questions first, then do your own pass — the

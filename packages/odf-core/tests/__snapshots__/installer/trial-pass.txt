@@ -1,2 +1,2 @@
 Trial-run:
-  test (npm test): PASS (0.1s)
+  test (npm test): PASS (0.1s, ran 0s ago) — do not re-run the identical command
