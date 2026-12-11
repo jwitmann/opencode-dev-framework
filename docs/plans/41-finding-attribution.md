@@ -1,14 +1,17 @@
 # Plan 41 — Session-scoped finding attribution (Feature F implementation)
 
-Kind: detailed implementation plan (DRAFT — awaiting user approval;
-not gospel until approved). Details plan-36 Feature F (PROPOSAL
+Kind: detailed implementation plan (APPROVED 2026-12-11 — user
+sign-off "let's do that"; open items 2–3 approved by default,
+reopen on objection). Details plan-36 Feature F (PROPOSAL
 spec, 2026-12-11, reviewer-reconciled). Plan reviewed 2026-12-11
 (code-reviewer + pattern-guardian); all findings reconciled below.
 
 ## Status
 
-DRAFT 2026-12-11. Spec approved for detailing by user; this plan
-needs explicit sign-off before implementation starts.
+APPROVED 2026-12-11. Implementation order: translator unit tests
+first (fail-before), then ports + harness wiring. Package split
+and companion README stay parked until a second consumer or
+publishing reason (plan-36 sequencing).
 
 ## Goal
 
