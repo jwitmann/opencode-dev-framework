@@ -1,27 +1,41 @@
 # Documentation
 
-Three doors, pick yours:
+## Use the plugin
 
-- **Use the plugin** — choose your adapter manual:
-  [`user/opencode.md`](user/opencode.md), [`user/dsh.md`](user/dsh.md),
-  or [`user/pi.md`](user/pi.md).
-  All three share the same [configuration](user/configuration.md),
-  [command contracts](user/commands.md),
-  [enforcement contract](user/enforcement.md),
-  [upgrade/removal lifecycle](user/lifecycle.md), and
-  [gate troubleshooting](user/troubleshooting.md). Start with the adapter's
-  installation section in the [README](../README.md#install), then its manual.
-  Sharing a repository? See [`user/team-setup.md`](user/team-setup.md).
-- **Hack on the plugin** — build it, understand the architecture, run the
-  suite, cut a release. Start with
-  [`dev/contributing.md`](dev/contributing.md), then
-  [`dev/architecture.md`](dev/architecture.md) and
-  [`dev/releasing.md`](dev/releasing.md). AI coding agents additionally follow
-  [`AGENTS.md`](../AGENTS.md).
-- **Project history** — [`plans/`](plans/00-restart-brief.md) is the
-  historical implementation log (master plan, hook mapping, config spec,
-  dogfooding receipts, release notes). It records *how the plugin was built*,
-  not how to use it — start above, not here.
+Pick your adapter manual:
+
+- [`user/opencode.md`](user/opencode.md) — OpenCode
+- [`user/dsh.md`](user/dsh.md) — DSH
+- [`user/pi.md`](user/pi.md) — Pi
+
+All three share the same contracts:
+
+- [configuration](user/configuration.md) ·
+  [commands](user/commands.md) ·
+  [enforcement](user/enforcement.md) ·
+  [upgrade/removal](user/lifecycle.md) ·
+  [troubleshooting](user/troubleshooting.md)
+
+Start with the adapter's installation section in the
+[README](../README.md#install), then its manual. Sharing a repository?
+See [`user/team-setup.md`](user/team-setup.md).
+
+## Hack on the plugin
+
+Build it, understand the architecture, run the suite, cut a release:
+
+- [`dev/contributing.md`](dev/contributing.md) — start here
+- [`dev/architecture.md`](dev/architecture.md) ·
+  [`dev/releasing.md`](dev/releasing.md)
+
+AI coding agents additionally follow [`AGENTS.md`](../AGENTS.md).
+
+## Project history
+
+[`plans/`](plans/00-restart-brief.md) is the historical implementation
+log (master plan, hook mapping, config spec, dogfooding receipts,
+release notes). It records *how the plugin was built*, not how to use
+it — start above, not here.
 
 ## Map
 
