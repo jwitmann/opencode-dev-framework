@@ -135,14 +135,21 @@ findings found).
    parsed regardless; producer *failure* is defined as
    spawn-failure / timeout / empty stdout / unparseable stdout,
    any of which → block.
-3. Translator (new, `src/core/attribution.ts` — attribution-input
-   only, explicitly not the Phase-2 span-display bridge): parse
-   stdout per `format` → finding list `{ path, startLine,
+3. Ports first (two-package seam, plan-36 direction): translator
+   + runners live in `src/scanners/semgrep.ts`, implementing core
+   ports — `FindingsProducer` (→ finding list) and `BlameRunner`
+   (lines → author-times), both declared in `src/core/attribution.ts`
+   alongside the pure split rule. The harness programs to the ports
+   and never names Semgrep; `src/core/**` never imports from
+   `src/scanners/` (enforced by `tests/seams.test.ts` — a unit test
+   asserting the import direction, run in the normal suite rather
+   than as shell so it holds on every host).
+   Parse stdout per `format` → finding list `{ path, startLine,
    endLine, ruleId, message }`. Parse failure or empty list →
    block (the gate failed for a reason; unattributed output proves
    nothing — fail-closed).
-4. For each finding, `git blame --porcelain -L
-   <start>,+<lines> -- <path>` against the **worktree** (no
+4. For each finding, run the injected `BlameRunner`: `git blame
+   --porcelain -L <start>,+<lines> -- <path>` against the **worktree** (no
    revision argument — pinned). Rationale: `blame HEAD` reads the
    commit, not the scanned tree — staged-but-uncommitted session
    lines would blame to old commits → foreign → fail-open. The
@@ -208,7 +215,7 @@ per-adapter (step 7): OpenCode, DSH, and Pi each need the
 in scope for this plan, not a follow-up — the §Adapters section
 may not claim inheritance until those tests exist.
 
-## Tests (`tests/attribution.test.ts` — new, not `findings.test.ts` which plan 40 owns)
+## Tests (`tests/attribution.test.ts` — new, not `findings.test.ts` which plan 40 owns; `tests/seams.test.ts` — new, import-direction assertion as a unit test rather than shell, same gate)
 
 Translator unit tests (SARIF sample from the worked session,
 semgrep-JSON sample, malformed → error, multi-line region →

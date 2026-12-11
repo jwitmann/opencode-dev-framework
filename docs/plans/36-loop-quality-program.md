@@ -664,3 +664,14 @@ argv; fixture fixed → pass. Same run without `--error` → exit 0 despite
 reported findings → gate passes silently (the documented `--error`
 requirement, now observed rather than asserted). Scratch fixture and
 driver live in `/tmp` only; nothing committed.
+
+Packaging direction — two packages, sequenced (user, 2026-12-11):
+`odf-core` (pure ODF, scanner-agnostic, the default install) plus a
+future `odf-semgrep` companion depending on a compatible core range.
+Sequencing is binding: (1) port-and-adapter inside the one package
+first — core owns the attribution ports, Semgrep specifics live in
+`src/scanners/` importing core-only, enforced by a CI import-direction
+check (plan 41 carries this); (2) the actual package split (npm
+workspaces, two tarballs) only on a second consumer or publishing
+reason. Step 1 without step 2 is just good boundaries; step 2 without
+step 1 is a fork with shared history.
