@@ -55,7 +55,7 @@ Full Pi reference: [core Pi](https://github.com/jwitmann/opencode-dev-framework/
 
 **On OpenCode:**
 
-Requires OpenCode `v2.x` (companion co-loading live-verified 2026-12-11). Via the v2 plugin manager (core first,
+Requires OpenCode `v2.x` (companion co-loading live-verified on `v2.5.1`, 2026-12-11). Via the v2 plugin manager (core first,
 then the companion):
 
 ```bash
@@ -82,9 +82,9 @@ have no load proof in-tree yet. An unloaded companion fails closed:
 original merits ("unknown findings format") instead of silently
 passing.
 
-Verified against: OpenCode v2 (both plugins co-load at real boot plus
-end-to-end attribution through the real harness, 2026-12-11 spike)
-and semgrep 1.189.0.
+Verified against: OpenCode `v2.5.1` (both plugins co-load at real
+boot plus end-to-end attribution through the real harness,
+2026-12-11 spike) and semgrep 1.189.0.
 
 In CI the gate commands below run anywhere — no host plugin needed.
 
