@@ -53,9 +53,10 @@ findings, foreign listed as non-blocking context.
 gate:
   attribution:
     findings: false        # default off; absent section = off
-    # Positioning (user, 2026-12-11): the team tier, not a better
-    # personal recipe — adopt when the gate first blocks on someone
-    # else's commit; personal repos stay on the one-line recipe.
+    # Positioning (user, 2026-12-11): an optional scanner layer,
+    # not what makes ODF team-ready — the framework serves teams
+    # with no scanner. Add attribution when the gate first blocks
+    # on someone else's commit.
     check: "semgrep scan --error --baseline-commit v1.20.0 --config auto"
     producer: "git add -A && semgrep scan --sarif --quiet --baseline-commit v1.20.0 --config auto"
     format: sarif          # sarif | semgrep-json, default sarif
