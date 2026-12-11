@@ -72,6 +72,13 @@ both plugins; everyone else sees no change.
   `gate.attribution` config (producer/format are tool-agnostic —
   keys, not values), `sessionStartedAt` plumbing,
   `ATTRIBUTION_STEP_NAME`.
+- `df baseline` (Feature A) stays core — decided 2026-12-11, not
+  revisited: it operates on gate check identities (lint/test), not
+  scanner findings, and its primary use (lint debt) needs no
+  scanner installed. Moving it companion-side would strip a loop
+  feature from pure ODF. Same family as the foreign-dirty notice
+  and standdown memory: it answers "should this failure block?"
+  without interpreting what the failure means.
 - Core behavior without the companion is unchanged and complete:
   with no translators registered every format fails closed
   ("unknown findings format" → block on the gate's original
