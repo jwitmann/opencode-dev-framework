@@ -29,7 +29,9 @@ is import-ordered — the entry imports each translator as a side
 effect, so a gate attribution step running before this plugin
 evaluates fails closed with "unknown findings format".
 
-**On DSH**:
+**On DSH:**
+
+Requires DSH `0.2.2-rc.3` or newer.
 
 ```bash
 dsh plugin --profile <name> add opencode-dev-framework
@@ -38,17 +40,23 @@ dsh plugin --profile <name> add opencode-dev-framework-semgrep
 
 Full DSH reference: [core DSH](https://github.com/jwitmann/opencode-dev-framework/blob/main/docs/user/dsh.md).
 
-**On Pi**:
+**On Pi:**
+
+Requires Pi `1.7.0` or newer.
 
 ```bash
 pi install opencode-dev-framework
 pi install opencode-dev-framework-semgrep
 ```
 
+Then run `pi` from the project directory.
+
 Full Pi reference: [core Pi](https://github.com/jwitmann/opencode-dev-framework/blob/main/docs/user/pi.md).
 
-**On OpenCode** — via the v2 plugin manager (core first, then the
-companion):
+**On OpenCode:**
+
+Requires OpenCode `v2.x`. Via the v2 plugin manager (core first,
+then the companion):
 
 ```bash
 opencode plugin add opencode-dev-framework
