@@ -53,45 +53,45 @@ findings, foreign listed as non-blocking context.
 gate:
   attribution:
     findings: false        # default off; absent section = off
+    check: "semgrep scan --error --baseline-commit v1.20.0 --config auto"
     producer: "git add -A && semgrep scan --sarif --quiet --baseline-commit v1.20.0 --config auto"
     format: sarif          # sarif | semgrep-json, default sarif
-    step: test             # gate step whose failure arms the producer, default test
 ```
 
-Intended pairing (two invocations, different jobs). The verdict
-stays where it is — semgrep as (part of) a gate step, human
-output, `--error`, blocking on any new finding:
+One area, one tool, both functions. `check` is the verdict —
+it runs as a gate step when attribution is enabled (teams move
+the scanner out of `commands.test` instead of declaring it
+twice); `producer` is the failure-only structured feed for the
+translator. No `step` indirection, no cross-config pointing:
+the armed step is known because the check IS the step, and the
+pairing sits side by side. A producer without its check is
+still dead (attribution only downgrades failures, it never
+creates them) — but now that is structurally obvious, since the
+two lines live together or the block is absent entirely.
 
-```yaml
-commands:
-  test: "go test ./... && semgrep scan --error --baseline-commit v1.20.0 --config auto"
-```
-
-The producer is a second, failure-only invocation (`--sarif
---quiet`) whose stdout exists solely for the translator. Yes,
-that is two scans on the failure path — accepted deliberately:
-the failure path is rare, the alternative (one invocation with a
-SARIF sidecar file) trades a cheap re-scan for file-path
-coordination, cleanup, and scan/blame race surface. The two
-invocations are independently understandable and testable, and
-the producer need not even be the same tool as the verdict
-scanner. Note the asymmetry: a producer without a scanner
-verdict step is dead (attribution only ever downgrades failures,
-it never creates them) — the `step` arming key exists to name
-that pairing explicitly.
+Verdict first (`check`: human output, `--error`, blocks on any
+new finding — works standalone), then on failure the producer
+re-scans (`--sarif --quiet`) for the translator. Two scans on the
+failure path — accepted deliberately: the failure path is rare,
+the alternative (one invocation with a SARIF sidecar file) trades
+a cheap re-scan for file-path coordination, cleanup, and
+scan/blame race surface. The two invocations are independently
+understandable and testable, and the producer need not even be
+the same tool as the verdict scanner.
 
 - `src/core/types.ts`: `AttributionConfig` interface
-  (`findings: boolean`, `producer: string`, `format:
-  "sarif" | "semgrep-json"`, `step: string`) + optional
+  (`findings: boolean`, `check: string`, `producer: string`, `format:
+  "sarif" | "semgrep-json"`) + optional
   `GateConfig.attribution`, placed after `baseline`.
 - Schema fields stay `.optional()`; defaults live in
   `resolveConfig` as inline literals next to the baseline block
   (`findings: raw.gate?.attribution?.findings ?? false`,
-  `format: … ?? "sarif"`, `step: … ?? "test"`).
+  `format: … ?? "sarif"`; `check`/`producer` required when
+  `findings: true`).
 - Validation (fail-closed at `resolveConfig`-time throw, next to
   `assertBaselineChecks` — the single choke point):
-  `findings: true` without `producer` → config error naming the
-  missing key.
+  `findings: true` without `check` or without `producer` →
+  config error naming the missing key.
 - Nested-only config (plan-38 precedent): no flat
   `gate_attribution_*` keys; add a test asserting a flat key is
   ignored. No installer scaffold entry (deliberately omitted —
@@ -118,9 +118,9 @@ findings found).
 
 1. Gate fails; baseline did not accept the pair; conjunction
    `gateFailed && !reviewMissing && !preflightOpen && !weakened`
-   holds; the failed-step set includes the `step`-named gate step
-   (else skip — a typecheck failure must not fire a Semgrep
-   producer).
+   holds; the failure includes the `check` step (the check IS the
+   armed step — no other failure can fire the producer, so a
+   typecheck failure never triggers a Semgrep scan).
 2. Run `producer` via `run` in `directory` with the gate timeout
    expression and `deps.signal`; capture stdout. String→argv via
    `splitCommand` (shell-less, same as every config command —
@@ -218,7 +218,7 @@ blame argv assertion (no rev, `-L` spans full region, parsed on
 author-time); tie → session with floored start; multi-line region
 with one session line → session; advisory gate failure →
 producer never invoked; second identical idle → silent via
-dedupe; `findings: true` without `producer` → config load error;
+dedupe; `findings: true` without `check`/`producer` → config load error;
 flat `gate_attribution_*` key ignored.
 Fail-before: canned old/new author-times flipping the verdict
 (the genuine fail-before is rule logic, not a missing module).
@@ -243,8 +243,7 @@ abort/rollback participation).
 
 1. Producer-as-shell-command — confirmed by review
    (`acceptance[].command` precedent); closed unless objected.
-2. `gate.attribution.findings/producer/format/step` key shape —
-   confirm or rename (`step` is new since the last draft: arming
-   key, default `"test"`).
+2. `gate.attribution.findings/check/producer/format` key shape —
+   confirm or rename.
 3. Empty-producer-output → block (fail-closed) — confirm the
    conservative read.
