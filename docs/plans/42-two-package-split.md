@@ -140,6 +140,27 @@ enforcement install and list both plugins; everyone else sees no change.
   Both allowed variants keep registration outside core (user
   composition root → companion → core registry), with "no core
   change" holding either way.
+- Spike results, harness half PROVEN 2026-12-11 (scratch
+  /tmp/odf-spike, driver drives the built dist harness with
+  real semgrep 1.189.0 + real git blame): with-companion gives
+  pass + foreign-finding note naming the blaming commit;
+  without-companion gives blocked on the gate's merits (unknown
+  findings format, fail-closed). The seam holds both directions.
+  Two driver bugs, both spike-harness not product: the producer
+  must be ONE shell-less command (runCommand spawns without a
+  shell, so chained commands fail - companion README must say
+  this); the producer flag must match the translator.
+  Parked risk the spike exposed: core parseSarif is still tested
+  only against assumed-shape fixtures - real sarif output DOES
+  carry ruleId (verified against 1.189.0), but the translator has
+  never ingested real output. Companion-side SARIF tests must use
+  captured real output, not hand-made fixtures.
+- Spike results, boot half PENDING: opencode plugin list in the
+  scratch dir resolves both entries (core + hookless stub) but
+  does NOT execute them (stub ID column shows -, never loaded).
+  True load needs session creation (run/TUI). Open: one tiny live
+  run now for the stub answer, or re-prove at build time with the
+  real package (the stub is throwaway either way).
 
 ## Tooling migration
 
