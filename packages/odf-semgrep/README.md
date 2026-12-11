@@ -37,8 +37,8 @@ findings format"):
 ```
 
 On DSH/Pi the same two entries load through the host's plugin
-mechanism; see the [core DSH](../../../docs/user/dsh.md) and
-[Pi](../../../docs/user/pi.md) references. In CI the gate commands
+mechanism; see the [core DSH](https://github.com/jwitmann/opencode-dev-framework/blob/main/docs/user/dsh.md) and
+[Pi](https://github.com/jwitmann/opencode-dev-framework/blob/main/docs/user/pi.md) references. In CI the gate commands
 below run anywhere — no host plugin needed.
 
 Attribution runs only when you add the `gate.attribution` block to
@@ -97,7 +97,7 @@ path:startLine[:startColumn][-endLine[:endColumn]] — message[ — "snippet"] [
   block.
 
 Full recipes — scan wire-up, `--error` load-bearing, baseline
-gate, ESLint attribution: [`docs/semgrep-recipe.md`](docs/semgrep-recipe.md).
+gate, ESLint attribution: [`docs/semgrep-recipe.md`](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-semgrep/docs/semgrep-recipe.md).
 
 ## Develop
 
