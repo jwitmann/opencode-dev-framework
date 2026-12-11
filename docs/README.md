@@ -20,7 +20,7 @@ Three doors, pick yours:
   [`AGENTS.md`](../AGENTS.md).
 - **Project history** — [`plans/`](plans/00-restart-brief.md) is the
   historical implementation log (master plan, hook mapping, config spec,
-  dogfood receipts, release notes). It records *how the plugin was built*,
+  dogfooding receipts, release notes). It records *how the plugin was built*,
   not how to use it — start above, not here.
 
 ## Map
