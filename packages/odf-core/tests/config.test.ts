@@ -2,10 +2,12 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { parseDocument } from "yaml";
 import {
   checkConfigEnforceable,
   clearConfigCache,
   DEFAULT_PROTECT,
+  docHasNativeKeys,
   findConfigFile,
   hasMeaningfulChecks,
   loadConfig,
@@ -182,6 +184,30 @@ describe("loadConfig (.dev-framework.yml fallback)", () => {
     const config = loadConfig(dir);
     expect(config.commands.test).toBeUndefined();
     expect(config.protect).toEqual(DEFAULT_PROTECT);
+  });
+});
+
+describe("docHasNativeKeys (shared shape sniff)", () => {
+  it.each([["commands"], ["gate"], ["on_edit"], ["update"]])(
+    "counts a live %s key as native",
+    (key) => {
+      expect(docHasNativeKeys(parseDocument(`${key}:\n  x: 1\n`))).toBe(true);
+    },
+  );
+
+  it("counts object-form rules as native", () => {
+    expect(docHasNativeKeys(parseDocument("rules:\n  mode: replace\n"))).toBe(true);
+  });
+
+  it.each([
+    ["empty document", ""],
+    ["scalar-only keys", "profile: strict\n"],
+    ["flat keys", 'test: "npm test"\n'],
+    ["commented-out debris", "gate:\n"],
+    ["string rules", "rules: replace\n"],
+    ["array rules", "rules:\n  - a\n"],
+  ])("does not count %s as native", (_label, text) => {
+    expect(docHasNativeKeys(parseDocument(text))).toBe(false);
   });
 });
 

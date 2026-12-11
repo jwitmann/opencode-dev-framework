@@ -2,7 +2,7 @@ import { promises as fs } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { type Document, isMap, isScalar, isSeq, parseDocument } from "yaml";
+import { isMap, isScalar, isSeq, parseDocument } from "yaml";
 import {
   type BaselineEntry,
   type BaselineFile,
@@ -17,6 +17,7 @@ import { splitCommand } from "./command-utils.js";
 import {
   checkConfigEnforceable,
   DEFAULT_PROTECT,
+  docHasNativeKeys,
   existingConfigPath,
   loadConfig,
   resolveConfig,
@@ -808,15 +809,10 @@ export async function storeGateIgnores(configPath: string, patterns: string[]): 
     }
     return existing;
   };
-  // Same sniffing as `selectConfigRecord`: native-only keys (with
-  // non-null values — the loader filters nulls, so `doc.has` alone would
-  // over-count commented-out debris) or object-form `rules:` mean native
-  // shape, so a new key must not introduce a flat line (which the loader
-  // would reject as mixed-shape).
-  const hasNativeKeys =
-    doc.contents !== null &&
-    (["commands", "gate", "on_edit"].some((key) => hasLiveKey(doc, key)) ||
-      isMap(doc.get("rules", true)));
+  // Native shape per the loader's own sniff (shared — never a local
+  // key list, so the two cannot drift): a new key must not introduce
+  // a flat line (which the loader would reject as mixed-shape).
+  const hasNativeKeys = doc.contents !== null && docHasNativeKeys(doc);
   if (!hasNativeKeys) {
     // Flat shape: values are space-separated on one line, so patterns
     // with spaces cannot round-trip — fail loudly instead of silently
@@ -848,13 +844,6 @@ export async function storeGateIgnores(configPath: string, patterns: string[]): 
   }
   await fs.writeFile(configPath, String(doc), "utf8");
   return added;
-}
-
-/** A key the loader's shape sniffing would count: present with a
- * non-null value (`doc.has` alone counts commented-out `key:` debris). */
-function hasLiveKey(doc: Document, key: string): boolean {
-  const node = doc.get(key, true);
-  return node !== undefined && node !== null && !(isScalar(node) && node.value == null);
 }
 
 async function storeGateIgnoresJson(configPath: string, fresh: string[]): Promise<string[]> {

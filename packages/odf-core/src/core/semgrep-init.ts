@@ -22,7 +22,7 @@ import { join } from "node:path";
 import { isMap, isScalar, Pair, parseDocument, Scalar, YAMLMap } from "yaml";
 import { translateProducerOutput } from "./attribution.js";
 import { splitCommand } from "./command-utils.js";
-import { existingConfigPath } from "./config.js";
+import { docHasNativeKeys, existingConfigPath } from "./config.js";
 import { detectProject } from "./detect.js";
 import { type CommandResult, isAbortedSignal, type RunCommand } from "./host.js";
 import { TRIAL_RUN_TIMEOUT_SECONDS } from "./installer.js";
@@ -249,32 +249,18 @@ export async function writeSemgrepAttribution(
   return { action: existing === undefined ? "created" : "merged", active: opts.active };
 }
 
-/** A key the loader's shape sniffing would count: present with a
- * non-null value. Mirrors `hasLiveKey` (installer.ts) — same rule,
- * kept local so the writer owns its precondition. */
-function hasLiveKey(doc: ReturnType<typeof parseDocument>, key: string): boolean {
-  const node = doc.get(key, true);
-  return node !== undefined && node !== null && !(isScalar(node) && node.value == null);
-}
-
 /**
  * Refuse flat-shape YAML configs: they carry no native keys, so adding
  * a native `gate:` mapping would mix shapes and the loader would
- * reject the file. Empty (new) documents are fine. The key list must
- * match NATIVE_OBJECT_KEYS in config.ts exactly: omitting one (as
- * happened here with `update:` before) hard-blocks valid native configs
- * with a misleading convert-to-native error.
+ * reject the file. Empty (new) documents are fine. Native-ness is the
+ * loader's own sniff (`docHasNativeKeys`, config.ts) — never a local
+ * key list.
  */
 export function assertNativeShape(doc: ReturnType<typeof parseDocument>, configPath: string): void {
   if (doc.contents === null) {
     return;
   }
-  const native =
-    hasLiveKey(doc, "commands") ||
-    hasLiveKey(doc, "gate") ||
-    hasLiveKey(doc, "on_edit") ||
-    hasLiveKey(doc, "update") ||
-    isMap(doc.get("rules", true));
+  const native = docHasNativeKeys(doc);
   if (!native) {
     throw new Error(
       `Cannot wire semgrep attribution in ${configPath}: config uses flat shape — ` +

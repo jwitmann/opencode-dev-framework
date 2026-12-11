@@ -7,7 +7,7 @@
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { parse as parseYaml } from "yaml";
+import { type Document, isMap, isScalar, parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { normalizeCommandMap } from "./command-utils.js";
 import type { Config, Profile, ProtectMode, ResolvedConfig } from "./types.js";
@@ -610,6 +610,25 @@ const configCache = new Map<string, ResolvedConfig>();
  * string/array `rules` (only the `{ mode, files }` object form counts
  * as native here). */
 const NATIVE_OBJECT_KEYS: ReadonlyArray<string> = ["commands", "gate", "on_edit", "update"];
+
+/**
+ * Document-level native-shape sniff, mirroring `selectConfigRecord`
+ * below: a parsed YAML document counts as native when any
+ * NATIVE_OBJECT_KEYS entry is present with a non-null value (the loader
+ * filters nulls, so commented-out `key:` debris must not count) or
+ * `rules:` is the `{ mode, files }` object form. This is the single
+ * source of truth for the shape decision — writers (`installer.ts`
+ * gate ignores, `semgrep-init.ts` attribution) must call this instead
+ * of hand-copying the key list, so a new native key can never drift
+ * one call site into misclassification again.
+ */
+export function docHasNativeKeys(doc: Document): boolean {
+  const live = (key: string): boolean => {
+    const node = doc.get(key, true);
+    return node !== undefined && node !== null && !(isScalar(node) && node.value == null);
+  };
+  return NATIVE_OBJECT_KEYS.some(live) || isMap(doc.get("rules", true));
+}
 
 /** Keys the native schema strips but the flat mapper honors: present
  * alongside a native key, they would be silently dropped. */

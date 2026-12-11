@@ -549,6 +549,20 @@ describe("storeGateIgnores shape edge cases", () => {
     expect(loadConfig(dir).gate.ignore).toEqual(["scratch/**"]);
   });
 
+  it("treats update-only configs as native and grows gate.ignore", async () => {
+    const path = join(dir, ".opencode-dev-framework.yml");
+    await writeFile(path, "profile: standard\nupdate:\n  exclude:\n    - dist/**\n", "utf8");
+    const added = await storeGateIgnores(path, ["scratch/**"]);
+    expect(added).toEqual(["scratch/**"]);
+    const content = await readFile(path, "utf8");
+    expect(content).not.toContain("gate_ignore");
+    expect(content).toContain("scratch/**");
+    // The stored file must still load (the bug this guards: a flat
+    // gate_ignore line in a native-shape file throws mixed-shape).
+    clearConfigCache();
+    expect(loadConfig(dir).gate.ignore).toEqual(["scratch/**"]);
+  });
+
   it("treats null-valued gate as absent instead of throwing", async () => {
     const path = join(dir, ".opencode-dev-framework.yml");
     await writeFile(path, "profile: standard\ncommands:\n  test: npm test\ngate:\n", "utf8");

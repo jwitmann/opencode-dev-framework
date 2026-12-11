@@ -2346,14 +2346,17 @@ pre-refactor live receipts AND the user's installed harness entries:
   harness, not just the build. Docs' past live-verified versions cover
   the old layout only.
 
-## Known follow-up (2026-12-11)
+## Resolved 2026-12-11 (was a known follow-up)
 
-- `installer.ts` gate-ignore sniff omits `update:` from its native-key
-  list (same omission fixed in `semgrep-init.ts` `assertNativeShape`):
-  an update-only config is treated as flat-shape, so appending ignores
-  writes a `gate_ignore:` line into a native file (mixed shape the
-  loader rejects). One-line alignment + test; left out of the
-  `/df-init-semgrep` change as a separate command's behavior.
+- `installer.ts` gate-ignore sniff omitting `update:` is fixed by
+  sharing the loader's sniff: `docHasNativeKeys` (exported from
+  `config.ts`, reads the same `NATIVE_OBJECT_KEYS` as
+  `selectConfigRecord`) is now the single source of truth, called by
+  both `installer.ts` `storeGateIgnores` and `semgrep-init.ts`
+  `assertNativeShape`. Both local `hasLiveKey` copies are deleted.
+  Contract pinned by `docHasNativeKeys` unit tests (config.test.ts);
+  both writers keep their regression tests (update-only configs take
+  the native branch and still load).
 
 ## References
 
