@@ -60,7 +60,7 @@ fixtures and dogfooding, trimmed to the plugin-relevant lines.
 
 **On OpenCode:**
 
-Requires OpenCode `v2.x` (live-verified on `v2.0.26` and `v2.2.0`). V1 agent frontmatter and the V1 plugin API are deprecated upstream and unsupported — agent names come from filenames.
+Requires OpenCode `v2.x` (live-verified on `v2.0.26`, `v2.2.0`, and `v2.5.1`). V1 agent frontmatter and the V1 plugin API are deprecated upstream and unsupported — agent names come from filenames.
 
 ```bash
 opencode plugin add opencode-dev-framework
@@ -90,7 +90,7 @@ Full DSH reference: [`docs/user/dsh.md`](https://github.com/jwitmann/opencode-de
 
 **On Pi:**
 
-Requires Pi `1.7.0` or newer (live-verified on `1.7.0`).
+Requires Pi `1.7.0` or newer (live-verified on `1.7.0` and `1.9.0`).
 
 ```bash
 pi install opencode-dev-framework
