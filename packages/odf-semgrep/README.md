@@ -29,6 +29,24 @@ is import-ordered — the entry imports each translator as a side
 effect, so a gate attribution step running before this plugin
 evaluates fails closed with "unknown findings format".
 
+**On DSH**:
+
+```bash
+dsh plugin --profile <name> add opencode-dev-framework
+dsh plugin --profile <name> add opencode-dev-framework-semgrep
+```
+
+Full DSH reference: [core DSH](https://github.com/jwitmann/opencode-dev-framework/blob/main/docs/user/dsh.md).
+
+**On Pi**:
+
+```bash
+pi install opencode-dev-framework
+pi install opencode-dev-framework-semgrep
+```
+
+Full Pi reference: [core Pi](https://github.com/jwitmann/opencode-dev-framework/blob/main/docs/user/pi.md).
+
 **On OpenCode** — via the v2 plugin manager (core first, then the
 companion):
 
@@ -50,12 +68,12 @@ From a checkout, the `packages/odf-core` and
 `packages/odf-semgrep` directories work as entries (this is the
 spike-proven form).
 
-**On DSH / Pi** — no verified install yet. Co-loading is live-proven
-on OpenCode only (see below); the companion has no DSH/Pi load proof
-in-tree, so this README gives no commands for those hosts. An
-unloaded companion fails closed: `gate.attribution` with a companion
-format blocks on the gate's original merits ("unknown findings
-format") instead of silently passing.
+Coverage: co-loading is live-proven on OpenCode only (see below);
+DSH/Pi entries follow each host's plugin mechanism but have no load
+proof in-tree yet. An unloaded companion fails closed:
+`gate.attribution` with a companion format blocks on the gate's
+original merits ("unknown findings format") instead of silently
+passing.
 
 Verified against: OpenCode v2 (both plugins co-load at real boot plus
 end-to-end attribution through the real harness, 2026-12-11 spike)
