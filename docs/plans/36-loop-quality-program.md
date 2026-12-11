@@ -250,7 +250,7 @@ inference: file lists are never parsed out of argv. Multi-failure
 blocks get no rerun line (ambiguous). Position is rows-then-rerun:
 narrative → extraction → action.
 
-*Semguard bridge (Phase 2, parked).* The sketch asks the schema to
+*Semguard bridge (Phase 2, unblocked 2026-12-10 — no longer waits on semguard; Semgrep is the reference producer).* The sketch asks the schema to
 leave room for structured spans. Three layers here, only the third
 bites. (1) Timing and partner: the sketch names semguard, but that
 integration is contingent on upstream fixing structural bugs (OOM by
@@ -264,6 +264,14 @@ domain opinions). Semguard drops to watch-item for this role. Bridge
 target is the SARIF interchange, not semgrep-JSON (interchange over
 implementation; `semgrep --sarif` is the reference producer) — full
 options survey in `.vcc-brain/guides/findings-landscape.md`.
+Worked proof: `docs/user/sessions/semgrep-baseline-gate.md`
+(2026-12-11) drives `--baseline-commit` against a scratch repo — new
+violations block (exit 1), legacy findings stay silent, pure moves
+stay silent (finding-content matching, not file+line, so the
+move-lights-up-the-gate fear does not occur). Load-bearing caveat
+from the same session: the baseline scope flows through the index —
+stage (`git add`) before scanning or unstaged edits to untouched
+files scan zero files and exit 0.
 Sequencing is unchanged: B ships tool-agnostic first; the bridge is
 a recipe (documented, never bundled — the plugin stays lightweight),
 not a B dependency. Recipe shape when written: semgrep as a gate
@@ -283,6 +291,18 @@ tool's structured output (`--format json`) is a different category
 and is permitted — Phase 2 would define a span detail-suffix
 convention and a translator, adding to the grammar without reshaping
 it. No design is spent on either now.
+
+*Accepted limitation: commit granularity, not turn granularity.*
+`--baseline-commit` attributes to the window since `<base>`, not to
+this turn — findings another author commits inside the window show up
+as yours. Stated plainly: turn-precise attribution is something we
+choose not to build (semguard's `introduced()` showed that precision
+costs structural noise — their count-vs-site tradeoff, issue #3).
+Mitigations, in order: scope paths per team so other authors'
+code rarely shares the scan; rebase the `<base>` tag often so the window stays
+small; the plan-34 foreign-dirty notice covers uncommitted foreign
+dirt (half the problem — committed foreign findings in the window
+remain yours to triage, visibly, never silently).
 
 **Exclusions.** No scraping of unstructured prose (rows render held
 fields only — step names, argv, results, uncovered lists, task names,
