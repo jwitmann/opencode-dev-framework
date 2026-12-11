@@ -292,17 +292,20 @@ and is permitted — Phase 2 would define a span detail-suffix
 convention and a translator, adding to the grammar without reshaping
 it. No design is spent on either now.
 
-*Accepted limitation: commit granularity, not turn granularity.*
-`--baseline-commit` attributes to the window since `<base>`, not to
-this turn — findings another author commits inside the window show up
-as yours. Stated plainly: turn-precise attribution is something we
-choose not to build (semguard's `introduced()` showed that precision
-costs structural noise — their count-vs-site tradeoff, issue #3).
-Mitigations, in order: scope paths per team so other authors'
-code rarely shares the scan; rebase the `<base>` tag often so the window stays
-small; the plan-34 foreign-dirty notice covers uncommitted foreign
-dirt (half the problem — committed foreign findings in the window
-remain yours to triage, visibly, never silently).
+*Baseline-window attribution (gap 1 — solved by Feature F below,
+spec 2026-12-11).* `--baseline-commit` attributes to the window since
+`<base>`, not to this turn — findings another author commits inside
+the window would otherwise show up as the session's own. Turn-precise
+*scanner* attribution is something we choose not to build (semguard's
+`introduced()` showed that precision costs structural noise — their
+count-vs-site tradeoff, issue #3); the attribution layer is ours
+instead (blame line vs session start; foreign = notice, never block).
+Until Feature F is implemented, the mitigations in order: scope paths
+per team so other authors' code rarely shares the scan; rebase the
+`<base>` tag often so the window stays small; the plan-34
+foreign-dirty notice covers uncommitted foreign dirt (half the
+problem — committed foreign findings in the window are the other
+half, and Feature F is its answer).
 
 **Exclusions.** No scraping of unstructured prose (rows render held
 fields only — step names, argv, results, uncovered lists, task names,
@@ -442,6 +445,62 @@ shapes); CI budget numbers; where results live (`bench/`-style dir?).
 
 **Verification sketch.** Suite runs green; deliberately reintroduce a
 redundant-spawn path on a branch and confirm the budget catches it.
+
+## Feature F — Session-scoped finding attribution (spec, 2026-12-11)
+
+**Problem.** Baseline-capable scanners (`--baseline-commit`)
+attribute to the window since `<base>`, not to this turn: findings
+another author commits inside the window show up as the session's own
+and block a loop that never touched them (plan-36 gap 1, recorded
+2026-12-11). Turn-precise scanner attribution is deliberately not
+built (semguard's `introduced()` showed that precision costs
+structural noise — issue #3); the attribution layer is ours instead,
+same pattern as the plan-34 foreign-dirty notice.
+
+**Proposal.** Split baseline findings into *session* (block) vs
+*foreign* (notice, never block) at gate time, using git history the
+scanner already assumes: for each finding, `git blame` the finding
+line; a blame commit older than session start is pre-existing on that
+line regardless of who else committed inside the window. Uncommitted
+lines (`Not Committed Yet`) belong to the working tree and stay
+session-side.
+
+**Concrete shape.**
+
+- Input: the baseline scan's finding list (`path`, `start.line` —
+  present in both `semgrep_output_v1` JSON and SARIF `region`).
+- Rule per finding: blame `path:line`; blame commit time <
+  session start → foreign (notice naming rule, file, line, and
+  committing window — reveal, don't hide); otherwise → session
+  (block as today). Blame failure or non-git repo → uncertain, and
+  uncertain keeps today's gate (blocks), per the plan-34 precedent —
+  absence of attribution evidence is never a pass.
+- Authorship is keyed on *time vs session start*, never author
+  identity: agents commit as the user, so email matching cannot
+  distinguish agent work from the user's own.
+- Blame cost is bounded by construction: only findings in the
+  baseline-new set are blamed (a handful per run), never whole files.
+- No per-file session tracking is required — and none is added:
+  `session-activity` deliberately retains no paths, and this design
+  preserves that (only a session-start timestamp is needed).
+
+**Philosophy check.** Pure revealing: foreign findings stay visible
+every run, they just don't block. No new duties, no judgment about
+user code. Opt-in and inert by default like the rest of the program.
+
+**Open questions.** Session-start timestamp source (confirm
+`runtime-status` snapshot ordering carries it at implementation);
+whether the foreign notice reuses the foreign-dirty notice renderer
+or gets its own row class under Feature B; blame vs session start
+uses commit time — clock-skew across machines is out of scope (local
+repos only, same as the scanner's git assumption).
+
+**Verification sketch.** Scratch repo: baseline commit, foreign
+commit inside the window touching another file, session commit
+adding a violation; gate blocks only on the session's finding while
+naming the foreign one. Adversarial case: session edits a line
+adjacent to a legacy finding — blame predates session → notice, not
+block. Uncertain case (blame failure injected) → blocks, per precedent.
 
 ## Parked candidates (not approved, not sliced)
 
