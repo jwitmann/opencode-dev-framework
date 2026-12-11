@@ -19,20 +19,22 @@ Inspired by
 which supports Copilot CLI, Claude Code, and Codex CLI; this is an
 independent implementation.
 
-## Two editions
+## Core, plus a scanner companion
 
 [**Pure ODF**](packages/odf-core/README.md) — everything above, no scanner involved: committed
 config, `df baseline`, the foreign-dirty notice, the review artifact,
 and your own gate commands (typecheck, tests, lint, plus any checker
-you chain in — exit code is the contract).
+you chain in — exit code is the contract). Install:
+[`opencode-dev-framework` on npm](https://www.npmjs.com/package/opencode-dev-framework),
+per host below.
 
-[**ODF with Semgrep**](packages/odf-semgrep/README.md) — stop failing your agent for findings it didn't introduce. Pure ODF plus scanner-finding attribution: the
-gate blames each Semgrep finding, session-attributed findings block
-(named in the block), foreign ones become a notice and never block.
-
-| | Pure ODF | ODF with Semgrep |
-|---|---|---|
-| Install | [`opencode-dev-framework`](https://www.npmjs.com/package/opencode-dev-framework) | core **plus** [`opencode-dev-framework-semgrep`](packages/odf-semgrep/README.md) (listed after core; not yet on npm) |
+Scanning with a baseline scanner (Semgrep, ESLint, any SARIF
+producer)? Add the [**companion**](packages/odf-semgrep/README.md)
+(`opencode-dev-framework-semgrep`, listed after core; not yet on npm):
+it names the exact lines behind each finding — session-attributed
+findings block (named in the block), foreign ones become a notice and
+never block. Needs a scanner CLI pinned like any dev dependency;
+without a translator, every `gate.attribution` format fails closed.
 
 ## Install
 
@@ -66,7 +68,7 @@ Or declare it in `opencode.json`. Full OpenCode reference: [`docs/user/opencode.
 ## Packages
 
 - [`packages/odf-core`](packages/odf-core/README.md) — pure ODF
-  (`opencode-dev-framework` on npm). Start here.
+  ([`opencode-dev-framework` on npm](https://www.npmjs.com/package/opencode-dev-framework)). Start here.
 - [`packages/odf-semgrep`](packages/odf-semgrep/README.md) — scanner
   translators (Semgrep SARIF/JSON, ESLint JSON;
   `opencode-dev-framework-semgrep` on npm). Needs core.

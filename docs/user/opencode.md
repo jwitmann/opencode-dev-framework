@@ -7,7 +7,7 @@ troubleshooting. The shared [configuration](configuration.md),
 
 ## Mount
 
-Install through the [README](../../README.md#two-editions). Requires OpenCode
+Install through the [README](../../README.md#install). Requires OpenCode
 `v2.x` (live-verified on `v2.0.26` and `v2.2.0`). V1 agent frontmatter and
 the V1 plugin API are deprecated upstream and unsupported.
 
