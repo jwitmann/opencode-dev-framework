@@ -80,9 +80,8 @@ files.
 | Specialist dispatch | reviewer subprocesses at review-blocks | On review-blocks (review missing/stale; commands green or deferred-unknown) the adapter spawns one isolated `pi --mode json` child per kind (`pattern-guardian`, `style-enforcer`, `code-reviewer`) with `--tools` restricted to `read,grep,find,ls`, a session-id + marker role file, an explicit model, and a timeout watchdog; their closing text folds into the continuation exactly once per gate signature. Deferred blocks carry the unknown-command-status caveat into the continuation. Gate-blocks (red tree) dispatch nothing. Live: all three ran, cleanup removed their scratch dirs, one `[should-fix]` (leftover probe comments) resolved by rebuttal with evidence, gate PASS. No model, spawn failure, timeout, or nonzero exit degrades to inline review, loudly. Aborted rounds do not consume the content-aware reuse key; a later live block dispatches fresh reviewers. |
 | Unchanged tree / abort | settle skip | No changed files → gate skips without running checks. Aborted runs never reach the boundary. Live-proven both. |
 
-The adapter comparison lives in the shared
-[README harness matrix](../../README.md#harness-differences); the common
-profile, budget, review, and weakening semantics are in
+The [adapter comparison](enforcement.md#harness-differences) lives alongside
+the common profile, budget, review, and weakening semantics in
 [Enforcement](enforcement.md).
 
 ## Instruction and commands

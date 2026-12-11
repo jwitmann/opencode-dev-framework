@@ -136,9 +136,8 @@ files.
 | Kill switch | profile `off` skips everything; `protect_off` stands down guardrails only | Pre-flight, lint, and the gate still fire under `protect_off`. |
 | Specialist dispatch | `subagents.startActivation` at review-blocks + completion-notice fold | On review-blocks (review missing/stale; commands green or deferred-unknown) the adapter spawns one child per reviewer kind (`odf-pattern-guardian-N`, `odf-style-enforcer-N`, `odf-code-reviewer-N`) via the `spawn` provider with delivery-to-parent; their closing messages fold into the next steer exactly once. Deferred blocks carry the unknown-command-status caveat into the steer. Gate-blocks (red tree) dispatch nothing — reviewing broken code wastes runs. No seam, advisory/off, or child session → inline steer, unchanged. Live 2026-11-17 (headless): all three dispatched, notices folded, a real CommonJS-in-ESM finding fixed, gate PASS. |
 
-The adapter comparison lives in the shared
-[README harness matrix](../../README.md#harness-differences); the common
-profile, budget, review, and weakening semantics are in
+The [adapter comparison](enforcement.md#harness-differences) lives alongside
+the common profile, budget, review, and weakening semantics in
 [Enforcement](enforcement.md).
 
 ## Instruction and commands

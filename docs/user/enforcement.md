@@ -30,6 +30,40 @@ the [OpenCode contracts](opencode.md#contracts),
 [DSH contracts](dsh.md#contracts), and [Pi contracts](pi.md#contracts), not in
 this shared contract.
 
+## Harness differences
+
+Same core, same config, same profiles — different wiring where the hosts
+differ. No harness is the "real" one; each is stronger somewhere:
+
+| Area | OpenCode | DSH | Pi |
+| ---- | -------- | --- | --- |
+| Completion gate | Synthetic continuation at the idle boundary (re-prompt round-trip) | **Blocks termination pre-terminal; failure work continues in the same turn** | **Bounded settlement continuation** (`agent_before_settle` + one `custom_message` entry, exactly one more provider request) |
+| Per-edit lint | Logged against the landed edit | **Fails the tool call (`block`) — agent retries same turn** | Appended to the result as model-facing feedback (`isError` in standard/strict) |
+| Guard `warn` | Logged (advisory never blocks) | Logged, or **prompts the human as `ask`** when the `approval` seam is injected | Logged (advisory never blocks) |
+| Redirect targets (`a > file`) | Not guard-checked | **Guard-checked** (wider than OpenCode) | **Guard-checked** (same core seam as DSH) |
+| denial identity | Reason text | Reason text + structured `{name, code}` | Reason text |
+| Skills | `.opencode/skills` (native) | `.dsh/skills` (installed by `df-init`, kept current by `df-update`) | `.opencode/skills` via the package manifest (declare + enable in `pi config`) |
+| Reviewer agents | `.opencode/agents` specialists run as subagents (least-privilege `permissions` frontmatter: no edits, no shell except test-grounder) | **Adapter-dispatched DSH children on review-blocks** (one per kind; read-only preset where the registry exists; findings fold into the steer; customize via `.dev-framework/agents/`); inline steer when the seam is absent | **Adapter-dispatched `pi` subprocesses on review-blocks** (one per kind; read-only `--tools` allowlist; findings fold into the continuation; customize via `.dev-framework/agents/`); inline review when unavailable |
+| Goals | `/df-goal` wraps native `/goal` | `df-goal` creates the host goal with the same verification contract | `/df-goal` registers when a compatible provider is loaded (verified `@timmyjl12/pi-goal`, checks-only); see [verified goals](verified-goals.md#pi-status) |
+| Install | One command (`opencode plugin add`) | `dsh plugin add` + `df install-dsh` (bundle auto-wires the base entry) | One command (`pi install`, manifest-declared entry) |
+| Review UI | Instant TUI modals, never feed the LLM | Host commands returning text | Host commands returning text |
+
+Bold marks where DSH currently enforces harder — the host exposes
+pre-terminal hooks, tool-call blocking, and human approval, so the
+same verdict bites earlier and louder there. OpenCode keeps the edge
+in install simplicity and instant review UI; Pi matches DSH's install
+simplicity (one manifest-declared command) with OpenCode-style
+post-edit feedback and its own settlement-continuation gate. All three
+run the identical gate contract (typecheck, tests, acceptance, review artifact,
+`max_blocks` budgeting).
+
+Identical on all three: pre-execute deny hardness, pre-flight ordering and
+semantics, block budgeting, `protect_off` scope, and the same command and
+agent-tool contracts. Details:
+[`docs/user/opencode.md`](opencode.md) (OpenCode),
+[`docs/user/dsh.md`](dsh.md) (DSH),
+[`docs/user/pi.md`](pi.md) (Pi).
+
 ## Foreign uncommitted changes (OpenCode)
 
 An automatic blocking idle evaluation does not demand a peer-review battery for
