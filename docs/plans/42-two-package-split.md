@@ -155,12 +155,17 @@ enforcement install and list both plugins; everyone else sees no change.
   carry ruleId (verified against 1.189.0), but the translator has
   never ingested real output. Companion-side SARIF tests must use
   captured real output, not hand-made fixtures.
-- Spike results, boot half PENDING: opencode plugin list in the
-  scratch dir resolves both entries (core + hookless stub) but
-  does NOT execute them (stub ID column shows -, never loaded).
-  True load needs session creation (run/TUI). Open: one tiny live
-  run now for the stub answer, or re-prove at build time with the
-  real package (the stub is throwaway either way).
+- Spike results, boot half PROVEN 2026-12-11: live run in the
+  scratch dir (explicit model, trivial prompt) loads BOTH plugins
+  - server log shows loading plugin for core and for the hookless
+  stub, no failed-to-load warnings, model replied ok. plugin list
+  alone does NOT prove load (it resolves without executing - the
+  stub showed ID - there). Load constraint the spike found: the
+  stub first failed with an absolute-path import of the plugin SDK
+  (host rejects it - plugins must use the host's effect and
+  @opencode/plugin modules). Companion build rule: its dist must
+  import the bare @opencode/plugin specifier, never bundle or
+  absolute-path the SDK.
 
 ## Tooling migration
 
