@@ -457,50 +457,111 @@ built (semguard's `introduced()` showed that precision costs
 structural noise — issue #3); the attribution layer is ours instead,
 same pattern as the plan-34 foreign-dirty notice.
 
-**Proposal.** Split baseline findings into *session* (block) vs
-*foreign* (notice, never block) at gate time, using git history the
-scanner already assumes: for each finding, `git blame` the finding
-line; a blame commit older than session start is pre-existing on that
-line regardless of who else committed inside the window. Uncommitted
-lines (`Not Committed Yet`) belong to the working tree and stay
-session-side.
+**Proposal.** Split baseline findings into session-attributed
+(block) vs foreign (notice, never block) at gate time, using git
+history the scanner already assumes: for each finding, `git blame`
+the finding line; a blame commit older than session start is
+pre-existing on that line regardless of who else committed inside the
+window. Uncommitted lines (`Not Committed Yet`) belong to the working
+tree and stay session-attributed.
 
 **Concrete shape.**
 
 - Input: the baseline scan's finding list (`path`, `start.line` —
   present in both `semgrep_output_v1` JSON and SARIF `region`).
-- Rule per finding: blame `path:line`; blame commit time <
-  session start → foreign (notice naming rule, file, line, and
-  committing window — reveal, don't hide); otherwise → session
-  (block as today). Blame failure or non-git repo → uncertain, and
-  uncertain keeps today's gate (blocks), per the plan-34 precedent —
-  absence of attribution evidence is never a pass.
-- Authorship is keyed on *time vs session start*, never author
-  identity: agents commit as the user, so email matching cannot
-  distinguish agent work from the user's own.
+  Sequencing: this consumes the Phase-2 boundary translator output
+  (Feature B §(3)) — F implements after or together with the
+  translator, never before it. The scan recipe stages before
+  scanning (`git add`, per the worked session's caveat 2 — unstaged
+  edits to untouched files scan zero files and exit 0, a silent pass
+  blame can never see); blame targets the same revision that was
+  scanned so scan/blame skew cannot shift the blamed line.
+- Rule per finding: blame `path:line` with default flags — no `-C`,
+  `-M`, or `-w`, pinned. Default blame is the safe choice: a
+  session-committed cut-paste of a legacy finding into another file
+  blames the session's commit (lines are new to that file) →
+  session-attributed → block. Follow flags are forbidden: they would
+  trace the same move to the old commit → foreign → notice, a
+  laundering hole (downgrade any finding by moving it). Pure `git
+  mv` needs no decision — the worked session proves the scanner
+  stays silent on content-identical moves, so blame never sees them.
+- Timestamp field: author-time, not committer-time. Rebases are
+  routine (committer-time would false-block rebased foreign lines);
+  amend-introduced findings are rare and stay visible as notices
+  even when misclassified. Boundary ties (blame time == session
+  start) → session-attributed (fail-safe; normalize precision at
+  implementation by truncating session start to seconds).
+- Span rule: blame every line in the finding region (start through
+  end), not just `start.line` — a session appending lines to a
+  legacy block must not hide behind the legacy start line. Any
+  session-attributed line → session-attributed finding.
+- Blame failure or non-git repo → uncertain, and uncertain keeps
+  today's gate (blocks) — same fail-closed resolution as plan 34,
+  different uncertainty source (plan 34: missing live coverage; F:
+  missing git evidence). Absence of attribution evidence is never a
+  pass. Missing/untrustworthy session start → all findings
+  session-attributed (block), mirroring plan 34's
+  uncertain-keeps-old-gate.
+- Authorship is keyed on *commit time vs session start*, never
+  author identity: agents commit as the user, so email matching
+  cannot distinguish agent work from the user's own.
+- Accepted over-blocking, named: a session reformat touching a
+  finding line blames the session commit → blocks on pre-existing
+  debt (direct consequence of no `-w`; toil, not a safety hole).
+  Merged/cherry-picked foreign lines blame to old foreign commits →
+  foreign notice — blocking on all merged-in legacy findings would
+  make merging unblockable, so reveal-without-block is the coherent
+  posture; a future implementer must not "fix" this into blocking
+  merges.
+- Relation to plan 34: different evidence, same resolution family.
+  Plan 34 classifies by live tool-effect observation (uncommitted
+  dirt + clean attribution → foreign notice); F classifies by
+  blame-commit time (uncommitted lines → session-attributed). Both
+  can be correct because the evidence differs. Evaluation order:
+  the plan-34 notice precedes F attribution, so mixed dirt
+  (session mutations + foreign uncommitted findings) over-blocks in
+  the fail-safe direction — accepted.
 - Blame cost is bounded by construction: only findings in the
   baseline-new set are blamed (a handful per run), never whole files.
-- No per-file session tracking is required — and none is added:
-  `session-activity` deliberately retains no paths, and this design
-  preserves that (only a session-start timestamp is needed).
+- State: no per-file session tracking — `session-activity`
+  deliberately retains no paths, and this design preserves that. But
+  "only a timestamp is needed" understated the change: no
+  session-start clock exists anywhere today (registry's
+  `sessionStartSeen` is a seen-id set, not a timestamp;
+  `runtime-status` `updatedAt` is snapshot write time). The
+  implementation plan must name where the timestamp lives (extend
+  `session-activity` vs new store) — it is new state, just not new
+  retained paths.
+- Adoption: `gate.attribution: { findings: false }` (default off —
+  absent section = feature off, same explicitness as
+  `gate.baseline`). Delivery reuses the foreign-dirty notice
+  contract (warn log with outcome marker, `gate-counters` entry,
+  once-per-session-per-pathset dedupe, no continuation) rather than
+  inventing a second notify path; the blame-window fields (rule,
+  file, line, blaming commit/time) render inside that notice.
 
 **Philosophy check.** Pure revealing: foreign findings stay visible
 every run, they just don't block. No new duties, no judgment about
 user code. Opt-in and inert by default like the rest of the program.
 
-**Open questions.** Session-start timestamp source (confirm
-`runtime-status` snapshot ordering carries it at implementation);
-whether the foreign notice reuses the foreign-dirty notice renderer
-or gets its own row class under Feature B; blame vs session start
-uses commit time — clock-skew across machines is out of scope (local
-repos only, same as the scanner's git assumption).
+**Open questions.** Session-start timestamp store (extend
+`session-activity` vs new — decision, not discovery); whether the
+foreign notice needs its own row class under Feature B or rides the
+existing notice renderer. Clock skew stays out of scope because the
+failure direction is fail-safe: session-authored lines share the
+local clock with session start so skew cancels; only ahead-running
+foreign clocks misclassify, and they over-block, never silent-pass.
 
 **Verification sketch.** Scratch repo: baseline commit, foreign
 commit inside the window touching another file, session commit
 adding a violation; gate blocks only on the session's finding while
-naming the foreign one. Adversarial case: session edits a line
-adjacent to a legacy finding — blame predates session → notice, not
-block. Uncertain case (blame failure injected) → blocks, per precedent.
+naming the foreign one. Adversarial cases: session edits adjacent to
+a legacy finding → notice; session reformats the finding line
+itself → blocks (accepted over-blocking, recorded above); session
+cut-pastes a legacy finding into a new file → blocks (no follow
+flags); session merges a foreign branch carrying findings → notice,
+merging stays unblockable. Uncertain case (blame failure injected,
+session start missing) → blocks, per precedent.
 
 ## Parked candidates (not approved, not sliced)
 
