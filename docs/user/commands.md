@@ -1,10 +1,9 @@
 # Commands
 
-Nine command names expose the same behavioral contracts on OpenCode, DSH, and
-Pi: `df-status`, `df-runtime`, `df-help`, `df-profile`, `df-verify`, `df-init`,
-`df-update`, `df-ignore`, and `df-goal`.
-
-This page describes command names without host-specific invocation or rendering.
+The [nine commands](../README.md#commands) expose the same behavioral
+contracts on OpenCode, DSH, and Pi. This page gives each family's full
+contract; host-specific invocation and rendering live in the
+[OpenCode](opencode.md), [DSH](dsh.md), and [Pi](pi.md) manuals.
 Those details, along with registration and host-only setup behavior, live in the
 [OpenCode](opencode.md), [DSH](dsh.md), and [Pi](pi.md) manuals.
 
