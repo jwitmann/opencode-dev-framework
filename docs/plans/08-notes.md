@@ -2319,6 +2319,33 @@ those native UI instead. No action now — tracked here so it survives.
 Pinned dep stays `@opencode/plugin ^2.4.4`; 2.4.5 flows in on a fresh
 install with no changes on our side.
 
+## Post-refactor harness entries drift (2026-12-11)
+
+The plan-42 monorepo move (code into `packages/odf-core/`) invalidated
+pre-refactor live receipts AND the user's installed harness entries:
+
+- Pi settings pointed at the repo root, which cannot resolve as an
+  extension (`Cannot find module`, broke every `pi` invocation). Fixed
+  by removing the root entry and installing `packages/odf-core`;
+  live-proven after the fix (extension session lifecycle + model answer).
+- The `dsh-tui` profile's `odf-gates` layer pointed at the stale
+  pre-refactor root `dist/`. Repointed 2026-12-11 via `df install-dsh
+  --dist <packages/odf-core/dist/adapters/dsh/index.js>` (one path line,
+  seams untouched); `dsh-tui` composes clean. Live-proven headless the
+  same day: `opencode-go` provider overlay (`muse-spark-1.3-contributor`,
+  key from env, nothing secret on disk) + `odf-gates` at the new path →
+  boot clean, no load error, probe answered `ODFLOAD_OK`. Sole warning
+  `pending (waiting for service: agentPresets)` is by-design headless
+  degradation — the adapter skips the reviewer preset with a log when
+  that seam is absent ("reviewer preset skipped (no agentPresets seam)"),
+  not a refactor regression. Correction: the "no API keys" claim from
+  this session's first probe was a broken grep (literal space never
+  matches `NAME=value`); `OPENCODE_GO_API_KEY` et al were present all
+  along — past headless receipts ran on env-held keys the same way.
+- Lesson: after any layout move, re-verify installed entries on every
+  harness, not just the build. Docs' past live-verified versions cover
+  the old layout only.
+
 ## References
 
 - OpenCode plugin docs: <https://opencode.ai/docs/plugins>
