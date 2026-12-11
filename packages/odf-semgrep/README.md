@@ -42,22 +42,37 @@ evaluates fails closed with "unknown findings format".
 
 **On DSH:**
 
-Requires DSH `0.2.2-rc.3` or newer. Not yet loadable: the companion
-exports an OpenCode plugin object (`{id, setup}`), which a DSH layer
-entry cannot import (proven 2026-12-11: `failed to import` on a
-headless mount of the built `dist`), and no DSH registration entry
-exists yet. Until one does, `gate.attribution` with a companion
-format fails closed on the gate's original merits ("unknown findings
-format") instead of silently passing — safe, but unattributed.
+Requires DSH `0.2.2-rc.3` or newer (companion layer live-verified on `0.2.2-rc.5`, 2026-12-11).
+
+```bash
+dsh plugin --profile <name> add opencode-dev-framework
+dsh plugin --profile <name> add opencode-dev-framework-semgrep
+```
+
+The package declares a `dsh.bundle` layer, so no hand-written patch
+is needed — the `odf-semgrep` layer mounts after core's `odf-gates`
+and injects no seams (registration-only: translators register at
+import). A layer entry pointing at the OpenCode plugin object instead
+fails at import (`failed to import`); the bundle entry is the
+supported path.
 
 Full DSH reference: [core DSH](https://github.com/jwitmann/opencode-dev-framework/blob/main/docs/user/dsh.md).
 
 **On Pi:**
 
-Requires Pi `1.7.0` or newer. Not yet loadable: the companion
-exports an OpenCode plugin object, not a Pi extension factory, and
-no Pi entry point exists yet. Same fail-closed behavior as DSH
-until one does.
+Requires Pi `1.7.0` or newer (companion factory live-verified on `1.9.0`, 2026-12-11).
+
+```bash
+pi install opencode-dev-framework
+pi install opencode-dev-framework-semgrep
+```
+
+Then run `pi` from the project directory. The package declares the
+`pi.extensions` entry (`dist/adapters/pi.js`, a factory Pi loads
+with its API — registration itself needs nothing from it). Loading
+the OpenCode plugin object as an extension fails instead
+(`does not export a valid factory function`); the declared entry is
+the supported path.
 
 Full Pi reference: [core Pi](https://github.com/jwitmann/opencode-dev-framework/blob/main/docs/user/pi.md).
 
@@ -84,16 +99,19 @@ From a checkout, the `packages/odf-core` and
 `packages/odf-semgrep` directories work as entries (this is the
 spike-proven form).
 
-Coverage: only OpenCode co-loading has load proof in-tree (above).
-DSH layer-mount of the companion fails at import (proven 2026-12-11);
-Pi has no entry point either. An unloaded companion fails closed:
+Coverage: all three hosts load-proofed in-tree (OpenCode
+co-load, DSH bundle layer, Pi factory). An unloaded companion fails closed:
 `gate.attribution` with a companion format blocks on the gate's
 original merits ("unknown findings format") instead of silently
 passing.
 
 Verified against: OpenCode `v2.5.1` (both plugins co-load at real
 boot plus end-to-end attribution through the real harness,
-2026-12-11 spike) and semgrep 1.189.0.
+2026-12-11 spike), DSH `0.2.2-rc.5` (bundle layer mounts clean,
+`inject: []` accepted, probe answered, 2026-12-11), Pi `1.9.0`
+(factory loads clean, probe answered, 2026-12-11 — mounting the
+OpenCode object instead fails with `does not export a valid factory
+function`), and semgrep 1.189.0.
 
 In CI the gate commands below run anywhere — no host plugin needed.
 

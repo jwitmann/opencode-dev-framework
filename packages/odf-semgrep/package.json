@@ -10,6 +10,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./dsh": {
+      "types": "./dist/adapters/dsh.d.ts",
+      "import": "./dist/adapters/dsh.js"
     }
   },
   "repository": {
@@ -18,7 +22,8 @@
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "cordis.patch.yml"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
@@ -52,5 +57,15 @@
   },
   "peerDependencies": {
     "@opencode/plugin": "^2"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "pi": {
+    "extensions": [
+      "./dist/adapters/pi.js"
+    ]
   }
 }
