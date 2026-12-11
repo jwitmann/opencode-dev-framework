@@ -35,12 +35,21 @@ both plugins; everyone else sees no change.
 
 ## What moves to the companion (everything semgrep)
 
-- `src/scanners/semgrep.ts` → `packages/odf-semgrep/src/semgrep.ts`
-  (imports core ports only — seam unchanged, new address).
-- Semgrep translator unit tests → companion suite (split out of
-  `tests/attribution.test.ts`; core keeps translator-registry,
-  SARIF, split, blame, and harness integration tests, which stub
-  SARIF only).
+- `src/scanners/` (whole directory) →
+  `packages/odf-semgrep/src/scanners/`. The only scanner code in the
+  tree today is semgrep; the companion is the scanner side, full stop.
+- The SARIF translator (`parseSarif` + `SARIF_FORMAT` in
+  `src/core/attribution.ts`) → companion alongside it. Rationale
+  (user, 2026-12-11): core carries no parser its base config never
+  uses — the registry ships empty, translators are all
+  companion-provided. SARIF is generic, but its only consumer is
+  scanner-side; if a second scanner arrives, its home gets
+  revisited then, not now.
+- Semgrep + SARIF translator unit tests → companion suite (split out
+  of `tests/attribution.test.ts`; core keeps registry mechanics
+  tests — register/unknown-format/empty — plus split, blame, and
+  harness integration tests, which stub SARIF-shaped input through
+  a test-registered translator, never the moved one).
 - The three adapter side-effect imports (`../../scanners/semgrep.js`)
   are DELETED from core adapter entries. Registration moves to the
   companion entry point (below) — core adapter entries must not name
@@ -56,16 +65,19 @@ both plugins; everyone else sees no change.
 
 ## What stays generic in core
 
-- `src/core/attribution.ts` (ports, registry with built-in SARIF,
-  split rule, git blame runner, notice builder), the harness
+- `src/core/attribution.ts`: the translator *registry* (empty by
+  default — no built-in formats), the `Finding` shape, the split
+  rule, the git blame runner, the notice builder. Plus the harness
   attribution block, the gate `attribution` check step,
   `gate.attribution` config (producer/format are tool-agnostic —
-  any baseline-capable SARIF producer works), `sessionStartedAt`
-  plumbing, `ATTRIBUTION_STEP_NAME`.
+  keys, not values), `sessionStartedAt` plumbing,
+  `ATTRIBUTION_STEP_NAME`.
 - Core behavior without the companion is unchanged and complete:
-  `format: "sarif"` works standalone; `format: "semgrep-json"`
-  fails closed ("unknown findings format" → block), which is the
-  documented degraded posture, not an error.
+  with no translators registered every format fails closed
+  ("unknown findings format" → block on the gate's original
+  merits), which is the documented degraded posture — and pure ODF
+  never enables the feature at all, so nothing is carried for
+  nothing.
 
 ## Companion entry (plugin loading — verify first)
 
