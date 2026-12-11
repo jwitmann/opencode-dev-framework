@@ -55,12 +55,20 @@ review artifact, and reached `DEV_FRAMEWORK_VERDICT: PASS` — so both
 directions went through the real gate in one transcript: exit 1 →
 FAIL, exit 0 → PASS.
 
-The silent-pass half is composed, not separately run: without
-`--error` the scan exits 0 with the finding on screen (observed
-above), and exit 0 passes the gate (observed post-fix in the same
-transcript, and unit-covered). No live session was spent watching an
-agent declare done over an invisible finding — the two legs it stands
-on were both observed.
+The silent-pass half was then observed in its own session, not
+composed: with `--error` removed from the gate command (violating
+`app.py` restored, `rules.yml` untouched), the agent wrote a fresh
+review, changed nothing else, and the gate returned:
+
+```text
+DEV_FRAMEWORK_VERDICT: PASS
+completion gate passed
+typecheck: skipped (no typecheck command configured)
+test: passed
+```
+
+— while the scan kept reporting the `no-eval` finding on screen. The
+footgun is end-to-end real: finding present, exit 0, gate green.
 
 ## Two caveats, both load-bearing
 
