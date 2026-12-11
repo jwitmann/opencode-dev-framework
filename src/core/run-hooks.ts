@@ -37,7 +37,11 @@ import {
   type TemplateState,
   writeRuntimeStatus,
 } from "./runtime-status.js";
-import { attributionForSession, type SessionActivityMap } from "./session-activity.js";
+import {
+  attributionForSession,
+  type SessionActivityMap,
+  startedAtForSession,
+} from "./session-activity.js";
 import type { HostSeams, ResolvedConfig } from "./types.js";
 import { checkTemplateUpdates, summarizeDrift } from "./update.js";
 import type { EnforceableSnapshot } from "./weakening.js";
@@ -395,6 +399,7 @@ export async function runCompletion(
     passCache: state.passCache,
     baseline: state.initialEnforceable,
     sessionAttribution: () => attributionForSession(state.sessionActivity, sessionID),
+    sessionStartedAt: () => startedAtForSession(state.sessionActivity, sessionID),
     noticeKeys: state.noticeKeys,
     failureMemo: state.failureMemo,
     signal,

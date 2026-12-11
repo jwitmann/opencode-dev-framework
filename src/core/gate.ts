@@ -20,6 +20,11 @@ import type { ResolvedConfig } from "./types.js";
 /** Fallback per-command timeout (seconds) when `gate.timeout` is unset. */
 export const DEFAULT_GATE_TIMEOUT_SECONDS = 300;
 
+/** Gate step name for the finding-attribution scanner check (plan 41): the
+ * producer (gate.ts) and the trigger (harness.ts) share this const so a
+ * rename cannot silently disarm attribution. */
+export const ATTRIBUTION_STEP_NAME = "attribution";
+
 /** Tracks files edited during a session so the gate can scope work. */
 export interface ChangedFileTracker {
   /**
@@ -109,7 +114,7 @@ export function createChangedFileTracker(): ChangedFileTracker {
 }
 
 export interface GateStep {
-  /** `typecheck`, `test`, `lint:<file>`, or `acceptance:<name>`. */
+  /** `typecheck`, `test`, `attribution`, `lint:<file>`, or `acceptance:<name>`. */
   name: string;
   command?: string[];
   skipped: boolean;
@@ -310,6 +315,23 @@ export async function runGate(
     }
   }
 
+  // Finding attribution (plan 41): the scanner check runs as a gate
+  // step when enabled. Always full-tree — scanners scope themselves
+  // (baseline-commit); `{files}` is rejected at config load. Runs with
+  // test/typecheck in the independent set; a failure arms the
+  // attribution producer in the harness. Collected into an array (not
+  // a closure-assigned local) so control-flow narrowing stays sound.
+  const attributionSteps: GateStep[] = [];
+  const attributionCheck = config.gate.attribution;
+  if (attributionCheck?.findings === true && attributionCheck.check !== undefined) {
+    const command = splitCommand(attributionCheck.check);
+    independent.push(
+      run(command, runOptions).then((result) => {
+        attributionSteps.push({ name: ATTRIBUTION_STEP_NAME, command, skipped: false, result });
+      }),
+    );
+  }
+
   await Promise.all(independent);
   if (typecheckStep !== null) {
     steps.push(typecheckStep);
@@ -317,13 +339,15 @@ export async function runGate(
   if (testStep !== null) {
     steps.push(testStep);
   }
+  steps.push(...attributionSteps);
 
   // Cancellation outranks aggregation: an aborted test/typecheck run
   // resolves through the `cancelled` flag (exit 0, never a failure), so
   // the report must carry it explicitly instead of reading as a pass.
   const stepCancelled =
     isAbortedSignal(options?.signal) ||
-    [typecheckStep?.result, testStep?.result].some((result) => result?.cancelled === true);
+    [typecheckStep?.result, testStep?.result].some((result) => result?.cancelled === true) ||
+    attributionSteps.some((step) => step.result?.cancelled === true);
   if (stepCancelled) {
     return {
       ran: true,

@@ -14,7 +14,7 @@ The framework needs no checker to serve a team: committed config,
 `df baseline`, the foreign-dirty notice, and the review artifact
 are the team machinery, and none of them involve a scanner. The
 recipes below add a checker to the loop for teams that want
-one; the Semgrep recipe's attribution pointer is a further
+one; the Semgrep recipe's attribution follow-up is a further
 optional layer — for teams whose *scanner window* contains other
 authors' commits — not a prerequisite for team use.
 
@@ -113,6 +113,39 @@ including the stage-before-you-scan caveat, is worked in
 commands:
   test: "git add -A && semgrep scan --error --baseline-commit <release-tag> --config auto --config .semgrep/"
 ```
+
+#### Attribution: session blocks, foreign notifies (team layer)
+
+When the gate first blocks you on someone else's commit, add the
+`gate.attribution` block. The `check` command runs as a gate step;
+on its failure the `producer` re-scans for machine parsing, and the
+gate blames each finding: session-attributed findings block (named
+in the block), foreign ones become a notice and never block. One
+block, one tool, both functions side by side:
+
+```yaml
+# .dev-framework.yml
+gate:
+  attribution:
+    findings: true
+    check: "semgrep scan --error --baseline-commit <release-tag> --config auto"
+    producer: "git add -A && semgrep scan --sarif --quiet --baseline-commit <release-tag> --config auto"
+    format: sarif # sarif (built in) or semgrep-json
+```
+
+Rules — all fail-closed (unattributable output blocks on the gate's
+original merits):
+
+- `findings: true` needs `check` and `producer` (load-time error otherwise).
+- `{files}` is rejected in both (scanners scope themselves — per-file
+  substitution would silently narrow the scan).
+- The producer runs only on the check step's failure and its exit code
+  is ignored (0 and 1 both carry findings — only spawn/timeout/empty/
+  unparseable output blocks).
+- Blame targets the worktree with an mtime race guard; missing session
+  start, non-git repos, and blame failures all block.
+- SARIF is the interchange — any baseline-capable producer emitting it
+  works, not just Semgrep.
 
 ### semguard (whole-program domain rules)
 

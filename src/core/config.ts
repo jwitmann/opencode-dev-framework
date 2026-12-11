@@ -107,6 +107,14 @@ const configSchema = z.object({
           prune: z.enum(["manual", "auto"]).optional(),
         })
         .optional(),
+      attribution: z
+        .object({
+          findings: z.boolean().optional(),
+          check: z.string().min(1).optional(),
+          producer: z.string().min(1).optional(),
+          format: z.enum(["sarif", "semgrep-json"]).optional(),
+        })
+        .optional(),
     })
     .optional(),
   preflight: z.union([z.array(z.string()), z.string()]).optional(),
@@ -421,6 +429,15 @@ export function resolveConfig(raw: Config, configPath?: string): ResolvedConfig 
               stale: raw.gate.baseline.stale ?? "notify",
               prune: raw.gate.baseline.prune ?? "manual",
             },
+      attribution:
+        raw.gate?.attribution === undefined
+          ? undefined
+          : {
+              findings: raw.gate.attribution.findings ?? false,
+              check: raw.gate.attribution.check,
+              producer: raw.gate.attribution.producer,
+              format: raw.gate.attribution.format ?? "sarif",
+            },
     },
     on_edit: {
       format: raw.on_edit?.format ?? defaults.on_edit_format,
@@ -436,6 +453,7 @@ export function resolveConfig(raw: Config, configPath?: string): ResolvedConfig 
     preflight: raw.preflight ?? [],
   };
   assertBaselineChecks(resolved);
+  assertAttributionConfig(resolved);
   return resolved;
 }
 
@@ -446,6 +464,27 @@ function assertBaselineChecks(config: ResolvedConfig): void {
       'gate.baseline.checks: only "lint" is supported in v1 ' +
         "(test/typecheck baselining needs separate approval — plan 36).",
     );
+  }
+}
+
+function assertAttributionConfig(config: ResolvedConfig): void {
+  const attribution = config.gate.attribution;
+  if (attribution === undefined || attribution.findings !== true) return;
+  for (const key of ["check", "producer"] as const) {
+    if (attribution[key] === undefined) {
+      throw new Error(
+        `gate.attribution.${key} is required when gate.attribution.findings is true. ` +
+          `Declare the verdict command (${key === "check" ? "check" : "structured feed"}) or set findings: false.`,
+      );
+    }
+  }
+  for (const key of ["check", "producer"] as const) {
+    if (attribution[key]?.includes("{files}") === true) {
+      throw new Error(
+        `gate.attribution.${key} must not contain {files} — scanners scope themselves ` +
+          `(baseline-commit); per-file substitution would silently narrow the scan.`,
+      );
+    }
   }
 }
 
@@ -481,6 +520,11 @@ export function hasMeaningfulChecks(config: ResolvedConfig): boolean {
     if (defaultLint !== undefined || Object.keys(byExtension).length > 0) {
       return true;
     }
+  }
+  // Finding attribution (plan 41): the check step runs a real command,
+  // so it counts — but only when enabled (disabled runs nothing).
+  if (gate.attribution?.findings === true && gate.attribution.check !== undefined) {
+    return true;
   }
   return false;
 }
@@ -522,7 +566,7 @@ export function checkConfigEnforceable(config: ResolvedConfig): ConfigEnforceabi
       error:
         "Cannot start a verified goal: the resolved configuration provides no meaningful " +
         "completion check (no typecheck/test command, no changed-file lint, no acceptance " +
-        "commands, and no review requirement). Configure at least one check, or use native " +
+        "commands, no attribution check, and no review requirement). Configure at least one check, or use native " +
         "/goal directly for a purely semantic objective.",
     };
   }

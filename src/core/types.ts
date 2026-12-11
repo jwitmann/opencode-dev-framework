@@ -71,6 +71,37 @@ export interface BaselineConfig {
   prune?: "manual" | "auto";
 }
 
+/**
+ * Session-scoped finding attribution (plan 41): blame-gated split of
+ * baseline-scanner findings into session-attributed (block) vs foreign
+ * (notice). Optional throughout; `resolveConfig` fills `format` default.
+ */
+export interface AttributionConfig {
+  /**
+   * Master switch. Absent section or false = feature off (inert by
+   * default). When true, `check` runs as a gate step and `producer`
+   * feeds the translator on that step's failure. `resolveConfig`
+   * defaults it to false; `findings: true` without `check` and
+   * `producer` is a load-time error.
+   */
+  findings?: boolean;
+  /**
+   * Verdict command (human output, exit code = verdict). Runs as the
+   * `attribution` gate step when `findings` is true. `{files}` is
+   * rejected — scanners scope themselves (baseline-commit).
+   * Required when `findings` is true (enforced at resolve time).
+   */
+  check?: string;
+  /**
+   * Failure-only structured feed for the translator (typically the
+   * same scanner with `--sarif --quiet`). `{files}` is rejected.
+   * Required when `findings` is true (enforced at resolve time).
+   */
+  producer?: string;
+  /** Producer output format. */
+  format?: "sarif" | "semgrep-json";
+}
+
 export interface GateConfig {
   run_typecheck: boolean;
   run_tests: boolean;
@@ -108,6 +139,8 @@ export interface GateConfig {
   ignore: string[];
   /** Failure baseline (plan 38); absent = feature off (inert by default). */
   baseline?: BaselineConfig;
+  /** Session-scoped finding attribution (plan 41); absent = feature off. */
+  attribution?: AttributionConfig;
 }
 
 export interface OnEditConfig {

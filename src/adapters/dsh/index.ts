@@ -21,6 +21,9 @@ import { randomUUID } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { createBlockStore, createStuckSnapshotStore } from "../../core/block-store.js";
+// Scanner translator registration (plan 41 seam): side-effect import —
+// core never imports scanners, so each composition root registers them.
+import "../../scanners/semgrep.js";
 
 import {
   type BaselineAction,
@@ -2286,7 +2289,7 @@ export function apply(ctx: DshContext): () => void {
   ctx.commands.register({
     name: "df-goal",
     description:
-      "Start a verified native goal: appends a dev_framework_verify contract to the objective and creates the host goal exactly once. Requires native /goal and a blocking profile.",
+      "Start a verified native goal: appends a dev_framework_verify contract to the objective and creates the host goal exactly once. Requires native /goal, a blocking profile, and at least one configured completion check.",
     input: { hint: "<objective>" },
     handler: async (invocation) => {
       try {

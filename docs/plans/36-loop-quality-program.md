@@ -446,7 +446,7 @@ shapes); CI budget numbers; where results live (`bench/`-style dir?).
 **Verification sketch.** Suite runs green; deliberately reintroduce a
 redundant-spawn path on a branch and confirm the budget catches it.
 
-## Feature F — Session-scoped finding attribution (spec, 2026-12-11)
+## Feature F — Session-scoped finding attribution (IMPLEMENTED — plan 41, this commit)
 
 **Problem.** Baseline-capable scanners (`--baseline-commit`)
 attribute to the window since `<base>`, not to this turn: findings

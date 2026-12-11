@@ -10,6 +10,14 @@ export type SessionAttribution = "clean" | "uncertain" | "mutated";
 export interface SessionActivity {
   coverage: "complete" | "unknown";
   effect: "none" | "mutating" | "unknown";
+  /**
+   * Wall-clock ms of first observation (plan 41: finding attribution
+   * compares blame author-times against session start). Set once —
+   * first observation wins, mirroring markSessionCreated's
+   * duplicate-never-erases semantics. Absent when the session was
+   * never observed (fail-closed: unattributed).
+   */
+  startedAt?: number;
 }
 
 export type SessionActivityMap = Map<string, SessionActivity>;
@@ -17,8 +25,17 @@ export type SessionActivityMap = Map<string, SessionActivity>;
 /** A duplicate/replayed creation event never erases earlier tool evidence. */
 export function markSessionCreated(activities: SessionActivityMap, sessionID: string): void {
   if (!activities.has(sessionID)) {
-    activities.set(sessionID, { coverage: "complete", effect: "none" });
+    activities.set(sessionID, {
+      coverage: "complete",
+      effect: "none",
+      startedAt: Date.now(),
+    });
   }
+}
+
+/** First observation wins: a session start timestamp, once set, never moves. */
+function stampStartedAt(activity: SessionActivity): void {
+  activity.startedAt ??= Date.now();
 }
 
 /** Record at live tool-hook entry, before the first await or profile check. */
@@ -33,7 +50,16 @@ export function markSessionToolStarted(
   } else if (effect === "unknown" && activity.effect === "none") {
     activity.effect = "unknown";
   }
+  stampStartedAt(activity);
   activities.set(sessionID, activity);
+}
+
+/** Session-start wall-clock ms, or undefined when never observed (fail-closed). */
+export function startedAtForSession(
+  activities: SessionActivityMap,
+  sessionID: string,
+): number | undefined {
+  return activities.get(sessionID)?.startedAt;
 }
 
 /** Absence or incomplete coverage is never affirmative evidence of no edits. */

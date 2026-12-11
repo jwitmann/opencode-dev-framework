@@ -22,6 +22,17 @@ import type { Stats } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, normalize, relative, resolve } from "node:path";
 import {
+  AttributionError,
+  type BlameInfo,
+  blameFindings,
+  blameLineKey,
+  type FindingSplit,
+  findingKey,
+  formatForeignFinding,
+  splitFindings,
+  translateProducerOutput,
+} from "./attribution.js";
+import {
   type BaselineEntry,
   checkIdentity,
   entryChecks,
@@ -34,9 +45,11 @@ import {
   writeBaselineFile,
 } from "./baseline.js";
 import type { BlockStore, StuckSnapshot, StuckSnapshotStore } from "./block-store.js";
-import { compileGlobMatchers } from "./command-utils.js";
+import { compileGlobMatchers, splitCommand } from "./command-utils.js";
 import {
+  ATTRIBUTION_STEP_NAME,
   type ChangedFileTracker,
+  DEFAULT_GATE_TIMEOUT_SECONDS,
   describeStepOutcome,
   type GateReport,
   runGate,
@@ -555,6 +568,12 @@ export interface CompletionDeps {
   baseline?: EnforceableSnapshot;
   /** Live session attribution; absent or uncertain retains the existing gate. */
   sessionAttribution?: () => SessionAttribution;
+  /**
+   * Session-start wall-clock ms (plan 41). Feeds finding attribution;
+   * absent (session never observed — e.g. DSH/Pi without session
+   * tracking) fails closed: unattributable findings block.
+   */
+  sessionStartedAt?: () => number | undefined;
   /** Last delivered foreign-dirt path-set key per session (delivery dedupe only). */
   noticeKeys?: Map<string, string>;
   /**
@@ -1895,7 +1914,7 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
   const emitCounters = (
     decision: "pass" | "blocked" | "standdown" | "notice",
     counterReason: string,
-    extra?: { baselined?: true },
+    extra?: { baselined?: true; attributed?: true },
   ): Promise<void> =>
     deps.log("info", "gate-counters", {
       outcome: decision,
@@ -1906,10 +1925,17 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
       review: inspection.reviewRequired ? inspection.reviewState : "not-required",
       ...(inspection.replayed === true ? { replayed: true as const } : {}),
       ...(extra?.baselined === true ? { baselined: true as const } : {}),
+      ...(extra?.attributed === true ? { attributed: true as const } : {}),
     });
 
-  if (inspection.notice === true) {
-    const noticeKey = [...changedFiles].sort().join("\n");
+  /**
+   * Shared notice-dedupe helper (plan 41 seam fix): read the previous
+   * key for this session, compare, conditionally set, and return a
+   * restore closure for stale/cancelled paths. Both notice domains
+   * (foreign-dirty, foreign-findings) share one `noticeKeys` map with
+   * namespaced key domains — one helper, never a copied block.
+   */
+  const dedupeNoticeKey = (noticeKey: string): { emit: boolean; restoreNoticeKey: () => void } => {
     const previousNoticeKey = deps.noticeKeys?.get(sessionID);
     const emit = previousNoticeKey !== noticeKey;
     if (emit) deps.noticeKeys?.set(sessionID, noticeKey);
@@ -1918,6 +1944,12 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
       if (previousNoticeKey === undefined) deps.noticeKeys.delete(sessionID);
       else deps.noticeKeys.set(sessionID, previousNoticeKey);
     };
+    return { emit, restoreNoticeKey };
+  };
+
+  if (inspection.notice === true) {
+    const noticeKey = [...changedFiles].sort().join("\n");
+    const { emit, restoreNoticeKey } = dedupeNoticeKey(noticeKey);
     await emitCounters("notice", "foreign-dirty-tree");
     if (isAbortedSignal(deps.signal)) {
       restoreNoticeKey();
@@ -2073,6 +2105,42 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
       note: `completion gate (advisory — not blocking) saw problems:\n${advisorySummary}`,
     };
   }
+  // Shared pass-with-note finalizer (plan 41 seam): the baselined
+  // pass and the all-foreign attribution pass run the SAME state
+  // ops — one code path, parameterized by note text + marker, never
+  // a copied parallel implementation. The tree is still red, so the
+  // pass cache is invalidated, never populated: every idle re-verifies
+  // live.
+  const finalizeNotedPass = async (
+    note: string,
+    extra: { baselined?: true; attributed?: true },
+  ): Promise<CompletionVerdict> => {
+    const trackedBefore = tracker.getChangedFiles();
+    tracker.removeFiles(changedFiles, directory);
+    await blockCounts.clear(sessionID);
+    if (isAbortedSignal(deps.signal)) {
+      return cancelPolicyMutation(policyBlockCountBefore, policySnapshotBefore, trackedBefore);
+    }
+    await stuckSnapshots.clear(sessionID);
+    if (isAbortedSignal(deps.signal)) {
+      return cancelPolicyMutation(policyBlockCountBefore, policySnapshotBefore, trackedBefore);
+    }
+    if (deps.failureMemo !== undefined) {
+      deps.failureMemo.fingerprint = null;
+      deps.failureMemo.report = null;
+      deps.failureMemo.reuses = 0;
+    }
+    if (deps.passCache !== undefined) {
+      deps.passCache.key = null;
+      deps.passCache.summary = null;
+    }
+    await emitCounters("pass", reason, extra);
+    if (isAbortedSignal(deps.signal)) {
+      return cancelPolicyMutation(policyBlockCountBefore, policySnapshotBefore, trackedBefore);
+    }
+    return { decision: "pass", changedFiles, note };
+  };
+
   // Failure baseline (plan 38 §4): accept configured (check × file)
   // pairs that failed before, block on anything new. Blocking-path only —
   // advisory/off returned above. Non-gate failures never consult it.
@@ -2109,36 +2177,18 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
     if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
     const inScope =
       entries.length > 0 &&
-      report.failedSteps.every((step) => baselineConfig.checks.includes(checkIdentity(step.name)));
+      report.failedSteps.every(
+        (step) =>
+          // The attribution check is evidence input, not a verdict: its
+          // failure must always flow through the session/foreign split.
+          // Blanket-accepting it here would waive session-attributed
+          // findings sight-unseen, defeating plan 41's core guarantee.
+          step.name !== ATTRIBUTION_STEP_NAME &&
+          baselineConfig.checks.includes(checkIdentity(step.name)),
+      );
     const matched = inScope ? matchBaselinePair(entries, signature, files) : undefined;
     if (matched !== undefined) {
-      // Baselined pass: mirror the real pass state ops exactly. The tree
-      // is still red, so the pass cache is invalidated, never populated —
-      // every idle re-verifies live.
-      const trackedBefore = tracker.getChangedFiles();
-      tracker.removeFiles(changedFiles, directory);
-      await blockCounts.clear(sessionID);
-      if (isAbortedSignal(deps.signal)) {
-        return cancelPolicyMutation(policyBlockCountBefore, policySnapshotBefore, trackedBefore);
-      }
-      await stuckSnapshots.clear(sessionID);
-      if (isAbortedSignal(deps.signal)) {
-        return cancelPolicyMutation(policyBlockCountBefore, policySnapshotBefore, trackedBefore);
-      }
-      if (deps.failureMemo !== undefined) {
-        deps.failureMemo.fingerprint = null;
-        deps.failureMemo.report = null;
-        deps.failureMemo.reuses = 0;
-      }
-      if (deps.passCache !== undefined) {
-        deps.passCache.key = null;
-        deps.passCache.summary = null;
-      }
-      await emitCounters("pass", reason, { baselined: true });
-      if (isAbortedSignal(deps.signal)) {
-        return cancelPolicyMutation(policyBlockCountBefore, policySnapshotBefore, trackedBefore);
-      }
-      return { decision: "pass", changedFiles, note: formatAcceptanceNote(matched) };
+      return finalizeNotedPass(formatAcceptanceNote(matched), { baselined: true });
     }
     // No match: staleness on the current run's evidence, then fall through
     // to the normal block path below (the appendix rides `summary`).
@@ -2171,6 +2221,116 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
         (sharesCheck ? "narrow the entry, or fix the failure." : "accept it, or fix the failure.");
     }
   }
+  // Session-scoped finding attribution (plan 41): on a still-blocking
+  // gate failure that includes the attribution check step, run the
+  // producer, translate, blame, and split. All foreign → pass with
+  // note (shared finalizer); any session-attributed → fall through
+  // to the normal block path with an appendix naming both groups.
+  // Blocking-path only, same conjunction as the baseline guard —
+  // attribution must never waive review/preflight duties.
+  let attributionAppendix = "";
+  const attribution = config.gate.attribution;
+  const attributionArmed =
+    attribution !== undefined &&
+    attribution.findings === true &&
+    attribution.check !== undefined &&
+    attribution.producer !== undefined &&
+    config.gate.block_on_failure === true &&
+    gateFailed &&
+    !reviewMissing &&
+    !preflightOpen &&
+    !weakened &&
+    report.failedSteps.some((step) => step.name === ATTRIBUTION_STEP_NAME);
+  if (attributionArmed && attribution.producer !== undefined) {
+    const producer = attribution.producer;
+    const sessionStart = deps.sessionStartedAt?.();
+    if (sessionStart !== undefined) {
+      const timeout = config.gate.timeout ?? DEFAULT_GATE_TIMEOUT_SECONDS;
+      let split: FindingSplit | undefined;
+      let blameByLine = new Map<string, BlameInfo>();
+      try {
+        const producerResult = await deps.run(splitCommand(producer), {
+          cwd: directory,
+          timeout,
+          signal: deps.signal,
+        });
+        if (isAbortedSignal(deps.signal) || producerResult.cancelled === true) {
+          return cancelled(changedFiles);
+        }
+        if (!producerResult.timedOut) {
+          // Exit code is ignored (0 and 1 both carry findings) — parse
+          // regardless. Timeout skips attribution: parsing partial
+          // output could under-report and wrongly clear a session
+          // finding (that skip is what keeps this fail-closed).
+          const findings = translateProducerOutput(
+            producerResult.stdout,
+            attribution.format ?? "sarif",
+          );
+          const blamed = await blameFindings(deps.run, directory, findings, timeout, deps.signal);
+          if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
+          blameByLine = blamed.blame;
+          split = splitFindings(
+            findings,
+            blamed.blame,
+            blamed.raced,
+            Math.floor(sessionStart / 1000),
+          );
+        }
+      } catch (error) {
+        if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
+        // Unattributable (unknown format, unparseable/empty output,
+        // blame failure, non-git): fall through to block on the gate's
+        // original merits. Unknown errors still throw.
+        if (!(error instanceof AttributionError)) throw error;
+        split = undefined;
+      }
+      if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
+      if (split !== undefined && split.session.length === 0) {
+        const foreignLines = split.foreign.map((finding) =>
+          formatForeignFinding(
+            finding,
+            blameByLine.get(blameLineKey(finding.path, finding.startLine)),
+          ),
+        );
+        const note =
+          `opencode-dev-framework finding attribution — ${split.foreign.length} ` +
+          `foreign findings below predate this session and do not block:\n${foreignLines.join("\n")}`;
+        const noticeKey = `attribution:\n${split.foreign
+          .map((f) => findingKey(f))
+          .sort()
+          .join("\n")}`;
+        const { emit, restoreNoticeKey } = dedupeNoticeKey(noticeKey);
+        if (emit) {
+          await deps.log("warn", note, { outcome: "foreign-findings", reason, sessionID });
+        }
+        const verdict = await finalizeNotedPass(note, { attributed: true });
+        if (verdict.decision === "cancelled") restoreNoticeKey();
+        return verdict;
+      }
+      if (split !== undefined && split.session.length > 0) {
+        // Both groups render through the shared finding formatter so the
+        // line shape cannot diverge (plan 40 rows grammar: greppable).
+        const sessionLines = split.session.map((finding) =>
+          formatForeignFinding(
+            finding,
+            blameByLine.get(blameLineKey(finding.path, finding.startLine)),
+          ),
+        );
+        const foreignLines =
+          split.foreign.length === 0
+            ? ""
+            : `\n\nForeign findings (shown for context, not blocking):\n${split.foreign
+                .map((finding) =>
+                  formatForeignFinding(
+                    finding,
+                    blameByLine.get(blameLineKey(finding.path, finding.startLine)),
+                  ),
+                )
+                .join("\n")}`;
+        attributionAppendix = `\n\nSession-attributed findings (blocking):\n${sessionLines.join("\n")}${foreignLines}`;
+      }
+    }
+  }
   // Proposal A (plan 31): review-reason blocks carry the prefilled skeleton.
   // Blocking-verdict boundary only — the advisory pass-through above and the
   // manual `verifyGate` path (raw `inspectCompletion`) never see this text.
@@ -2178,7 +2338,7 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
     reason === "review"
       ? `\n\n${reviewSkeletonPrefill(coverableChangedFiles(directory, changedFiles))}`
       : "";
-  const summary = `${inspection.summary}${prefill}${baselineAppendix}`;
+  const summary = `${inspection.summary}${prefill}${baselineAppendix}${attributionAppendix}`;
   const maxBlocks = config.gate.max_blocks ?? 3;
 
   // No-progress early stand-down (docs/plans/14-stuck-detection.md): consecutive blocked

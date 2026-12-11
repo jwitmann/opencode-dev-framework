@@ -34,6 +34,9 @@ import { createBlockStore, createStuckSnapshotStore } from "../../core/block-sto
 import { CONFIG_FILE_PRECEDENCE, loadConfig } from "../../core/config.js";
 import { createChangedFileTracker } from "../../core/gate.js";
 import type { GoalDelegate } from "../../core/goal.js";
+// Scanner translator registration (plan 41 seam): side-effect import —
+// core never imports scanners, so each composition root registers them.
+import "../../scanners/semgrep.js";
 import {
   artifactStateFirst,
   type CompletionVerdict,

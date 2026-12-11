@@ -38,6 +38,9 @@ import { existsSync, promises as fsPromises } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { createBlockStore, createStuckSnapshotStore } from "../../core/block-store.js";
+// Scanner translator registration (plan 41 seam): side-effect import —
+// core never imports scanners, so each composition root registers them.
+import "../../scanners/semgrep.js";
 import {
   type BaselineAction,
   changeProfile,

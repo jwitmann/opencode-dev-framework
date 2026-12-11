@@ -495,6 +495,62 @@ describe("gate.baseline (plan 38)", () => {
   });
 });
 
+describe("gate attribution (plan 41)", () => {
+  it("is absent by default (inert)", () => {
+    expect(resolveConfig({ profile: "standard" }).gate.attribution).toBeUndefined();
+  });
+
+  it("reads a nested attribution section with the sarif default", () => {
+    write(
+      ".dev-framework.yml",
+      [
+        "profile: standard",
+        "gate:",
+        "  attribution:",
+        "    findings: true",
+        "    check: semgrep scan --error",
+        "    producer: git add -A && semgrep scan --sarif --quiet",
+        "",
+      ].join("\n"),
+    );
+    expect(loadConfig(dir).gate.attribution).toEqual({
+      findings: true,
+      check: "semgrep scan --error",
+      producer: "git add -A && semgrep scan --sarif --quiet",
+      format: "sarif",
+    });
+  });
+
+  it("ignores flat gate_attribution_* keys (nested-only)", () => {
+    write(
+      ".dev-framework.yml",
+      ["profile: standard", "gate_attribution_findings: true", ""].join("\n"),
+    );
+    expect(loadConfig(dir).gate.attribution).toBeUndefined();
+  });
+
+  it("rejects findings without check and producer", () => {
+    expect(() =>
+      resolveConfig({ profile: "standard", gate: { attribution: { findings: true } } }),
+    ).toThrowError(/gate\.attribution\.check is required/);
+  });
+
+  it("rejects {files} in check and producer", () => {
+    expect(() =>
+      resolveConfig({
+        profile: "standard",
+        gate: { attribution: { findings: true, check: "scan {files}", producer: "produce" } },
+      }),
+    ).toThrowError(/must not contain \{files\}/);
+    expect(() =>
+      resolveConfig({
+        profile: "standard",
+        gate: { attribution: { findings: true, check: "scan", producer: "produce {files}" } },
+      }),
+    ).toThrowError(/must not contain \{files\}/);
+  });
+});
+
 describe("gate acceptance checks", () => {
   it("defaults to an empty list", () => {
     expect(resolveConfig({ profile: "standard" }).gate.acceptance).toEqual([]);
