@@ -4,22 +4,13 @@ Best fit where security rules or dataflow (taint) analysis justify the
 weight. 5,000+ registry rules plus custom YAML; local CLI scans are
 free, platform features (history, triage) need a token.
 
-Requires **both** plugins, companion listed after core (registration
-is import-ordered; the gate runs at idle, long after boot, so the
-order only matters at load):
-
-```json
-{
-  "$schema": "https://opencode.ai/config.json",
-  "plugins": ["opencode-dev-framework", "opencode-dev-framework-semgrep"]
-}
-```
-
-A gate attribution step running before this plugin evaluates fails
-closed ("unknown findings format") — safe, but load order is the
-contract. On DSH/Pi the same two entries load through the host's
-plugin mechanism; see the [core DSH](../../../docs/user/dsh.md) and
-[Pi](../../../docs/user/pi.md) references.
+Install both plugins per the [companion README](../README.md#install):
+on OpenCode via the manager CLI or the explicit array, companion
+listed after core (registration is import-ordered). A gate
+attribution step running before this plugin evaluates fails closed
+("unknown findings format") — safe, but load order is the contract.
+DSH/Pi co-loading has no load proof in-tree; the README names the
+verified coverage.
 
 ## The check
 

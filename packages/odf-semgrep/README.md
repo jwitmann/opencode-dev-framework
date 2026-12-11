@@ -27,29 +27,17 @@ translator), every `format` value fails closed.
 Requires **both** plugins, companion listed after core. Registration
 is import-ordered — the entry imports each translator as a side
 effect, so a gate attribution step running before this plugin
-evaluates fails closed with "unknown findings format". On every host:
-core first, companion second.
+evaluates fails closed with "unknown findings format".
 
-**On DSH** — the same two entries through the host's plugin
-mechanism:
-
-```bash
-dsh plugin --profile <name> add opencode-dev-framework
-dsh plugin --profile <name> add opencode-dev-framework-semgrep
-```
-
-Full DSH reference: [core DSH](https://github.com/jwitmann/opencode-dev-framework/blob/main/docs/user/dsh.md).
-
-**On Pi**:
+**On OpenCode** — via the v2 plugin manager (core first, then the
+companion):
 
 ```bash
-pi install opencode-dev-framework
-pi install opencode-dev-framework-semgrep
+opencode plugin add opencode-dev-framework
+opencode plugin add opencode-dev-framework-semgrep
 ```
 
-Full Pi reference: [core Pi](https://github.com/jwitmann/opencode-dev-framework/blob/main/docs/user/pi.md).
-
-**On OpenCode** — array order in `opencode.json` is the contract:
+Or pin both explicitly — array order is the contract:
 
 ```json
 {
@@ -57,6 +45,21 @@ Full Pi reference: [core Pi](https://github.com/jwitmann/opencode-dev-framework/
   "plugins": ["opencode-dev-framework", "opencode-dev-framework-semgrep"]
 }
 ```
+
+From a checkout, the `packages/odf-core` and
+`packages/odf-semgrep` directories work as entries (this is the
+spike-proven form).
+
+**On DSH / Pi** — no verified install yet. Co-loading is live-proven
+on OpenCode only (see below); the companion has no DSH/Pi load proof
+in-tree, so this README gives no commands for those hosts. An
+unloaded companion fails closed: `gate.attribution` with a companion
+format blocks on the gate's original merits ("unknown findings
+format") instead of silently passing.
+
+Verified against: OpenCode v2 (both plugins co-load at real boot plus
+end-to-end attribution through the real harness, 2026-12-11 spike)
+and semgrep 1.189.0.
 
 In CI the gate commands below run anywhere — no host plugin needed.
 
