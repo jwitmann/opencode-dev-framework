@@ -20,6 +20,25 @@ Inspired by
 which supports Copilot CLI, Claude Code, and Codex CLI; this is an independent
 implementation.
 
+## Core and the scanner companion
+
+**Core** — everything above, no scanner involved: committed
+config, `df baseline`, the foreign-dirty notice, the review artifact,
+and your own gate commands (typecheck, tests, lint, plus any checker
+you chain in — exit code is the contract). Install:
+[`opencode-dev-framework` on npm](https://www.npmjs.com/package/opencode-dev-framework),
+per host below.
+
+**Core with the scanner companion** — stop failing your agent for findings it didn't introduce. Core plus scanner-finding attribution: the
+gate blames each Semgrep finding, session-attributed findings block
+(named in the block), foreign ones become a notice and never block.
+
+| | Core | Core with companion |
+|---|---|---|
+| Install | [`opencode-dev-framework`](https://www.npmjs.com/package/opencode-dev-framework) | core **plus** [`opencode-dev-framework-semgrep`](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-semgrep/README.md) (listed after core; not yet on npm) |
+| Scanner | none required | Semgrep CLI, pinned like any dev dependency |
+| Attribution (`gate.attribution`) | fails closed (registry ships empty) | `sarif` / `semgrep-json` / `eslint-json` resolve through the companion |
+
 ## Principles
 
 These principles guide every mechanism in this plugin:
