@@ -75,10 +75,12 @@ flowchart TD
     C --> D["per-edit lint\n+ change tracker"]
     D --> V["agent runs\ndev_framework_verify"]
     V --> R{"verdict"}
-    R -- PASS --> OK["gate green"]
+    R -- PASS --> OK["verify green"]
     R -- FAIL --> A
     D --> S{"session idle"}
     S --> GT["completion gate\nsame full contract"]
+    S -. "boundary the\nhook skips" .-> EN["event-subscribe\nidle net"]
+    EN -. "prompt fallback,\ndeduped" .-> GT
     GT -- PASS --> DONE["done"]
     GT -- "FAIL, within max_blocks" --> SYN["synthetic continuation"]
     SYN --> A
