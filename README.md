@@ -34,14 +34,15 @@ gate blames each Semgrep finding, session-attributed findings block
 |---|---|---|
 | Install | [`opencode-dev-framework`](https://www.npmjs.com/package/opencode-dev-framework) | core **plus** [`opencode-dev-framework-semgrep`](https://www.npmjs.com/package/opencode-dev-framework-semgrep) (listed after core) |
 | Scanner | none required | Semgrep CLI, pinned like any dev dependency |
-| Attribution (`gate.attribution`) | fails closed (registry ships empty) | `sarif` / `semgrep-json` resolve through the companion |
+| Attribution (`gate.attribution`) | fails closed (registry ships empty) | `sarif` / `semgrep-json` / `eslint-json` resolve through the companion |
 
 ## Packages
 
 - [`packages/odf-core`](packages/odf-core/README.md) — pure ODF
   (`opencode-dev-framework` on npm). Start here.
-- [`packages/odf-semgrep`](packages/odf-semgrep/README.md) — Semgrep
-  translators (`opencode-dev-framework-semgrep` on npm). Needs core.
+- [`packages/odf-semgrep`](packages/odf-semgrep/README.md) — scanner
+  translators (Semgrep SARIF/JSON, ESLint JSON;
+  `opencode-dev-framework-semgrep` on npm). Needs core.
 
 User docs live in [`docs/user/`](docs/user/) (per-host references,
 configuration, enforcement, the worked sessions). Contributor loop:

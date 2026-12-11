@@ -49,10 +49,10 @@ story. Core `v1.20.0` ships independently on its own payload
   consumer needs spans. No code until the user approves the design;
   on approval the resolution is recorded here and this plan (or its
   implementation half) goes APPROVED/gospel.
-- **52.2 Worked recipe.** Write up the loop↔scanner proof as a
-  session receipt under companion docs; re-run against current
-  semgrep if the `/tmp` scratch is gone (likely). Independent of
-  52.1 — may go first as a quick win.
+- **52.2 Worked recipe (DONE 2026-12-11).** Wrote up the loop↔scanner
+  proof as session receipts under companion docs (exit-code half
+  re-proven headlessly, block half observed live, silent-pass half
+  fully observed); re-ran against current semgrep as planned.
 - **52.3 Companion README + recipe polish (DONE 2026-12-11).** Real
   README (positioning, formats table, row grammar, contract, host
   matrix — structure informed by the semguard README survey, recorded

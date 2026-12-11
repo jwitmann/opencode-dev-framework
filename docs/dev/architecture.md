@@ -27,8 +27,9 @@ see [plan 42](../plans/42-two-package-split.md).
   `packages/odf-core/src/adapters/pi/extract.ts` is the pure
   Pi-envelope extraction boundary.
 - `packages/odf-semgrep/src/index.ts` — hookless companion entry:
-  importing it registers the `sarif` / `semgrep-json` translators
-  with the core registry (side-effect imports). List it after core.
+  importing it registers the `sarif` / `semgrep-json` / `eslint-json`
+  translators with the core registry (side-effect imports). List it
+  after core.
 - `packages/odf-core/tui.tsx` — **OpenCode-only** TUI companion (Solid): `/df-status`, `/df-help`,
   `/df-profile`, `/df-verify`, and runtime modals. Resolved through
   the core `package.json` `exports` map; one OpenCode `plugins` entry loads
