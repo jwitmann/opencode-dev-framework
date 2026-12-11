@@ -1,16 +1,20 @@
 # Plan 42 — Two-package split (odf-core + odf-semgrep)
 
-Kind: detailed implementation plan (DRAFT — awaiting user approval;
-not gospel until approved). Direction ordered by user 2026-12-11
+Kind: detailed implementation plan (APPROVED 2026-12-11 — user
+sign-off on the family-name recommendation; items 1–5 all decided).
+Direction ordered by user 2026-12-11
 (plan 36, Phase 2 packaging note): the two-package layout lands now;
 new semgrep work (recipes polish, companion README, span bridge)
 stays parked. Details what moves, what stays generic, and the
 tooling migration. Plan 41 stays the implementation reference for
 the attribution behavior itself — this plan only re-homes it.
+Reviewed 2026-12-11 (pattern-guardian + code-reviewer, reconciled)
+plus lead thorough read. Gospel for implementation.
 
 ## Status
 
-DRAFT 2026-12-11. No implementation until sign-off.
+APPROVED 2026-12-11. Implementation order: load spike first
+(falsifiable), then the moves, then tooling, then verification.
 
 ## Goal
 
