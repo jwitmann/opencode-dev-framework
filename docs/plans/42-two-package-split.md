@@ -152,6 +152,12 @@ enforcement install and list both plugins; everyone else sees no change.
   `opencode-dev-framework`, version `1.19.0`, description,
   keywords, `files`, `bin`, `dsh`/`pi` blocks, all current
   dependencies; scripts unchanged (build/typecheck/test/lint…).
+  (Directory name and published name are independent in npm
+  workspaces — `packages/odf-core` publishes as
+  `opencode-dev-framework`, no alias mechanism involved. Existing
+  installs, plugin resolution, and the `df` bin name all key on
+  the package name, never the repo path, so consumers see no
+  change.)
 - `packages/odf-semgrep/package.json`: name
   `opencode-dev-framework-semgrep`, version `0.1.0`, dependency on
   `opencode-dev-framework: "workspace:^1.19.0"` (+ `@opencode/plugin`
