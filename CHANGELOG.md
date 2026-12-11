@@ -6,6 +6,50 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [v1.20.0] - 2026-12-11
+
+### Features
+
+- mutation-hardened baseline tests and scoped pre-release check ([`049ac40`](https://github.com/jwitmann/opencode-dev-framework/commit/049ac4070ce36d6eb02470b5dca9b05b0ed8b6a6))
+- /df-baseline slash command on all harnesses ([`1863795`](https://github.com/jwitmann/opencode-dev-framework/commit/1863795e0cc249ae946708a0e6227db20f9ee1da))
+- session-scoped finding attribution (plan 41) ([`bc93248`](https://github.com/jwitmann/opencode-dev-framework/commit/bc932484aa1b8b811708448c0aeee65660c5db3d))
+- split monorepo into odf-core + odf-semgrep companion (phase 51) ([`50c4d94`](https://github.com/jwitmann/opencode-dev-framework/commit/50c4d941b4b092a377af3bd936ea8509c0eed06e))
+
+### Documentation
+
+- README use-cases section mapping jobs to mechanisms ([`2d934e6`](https://github.com/jwitmann/opencode-dev-framework/commit/2d934e62e5eb6f76abe2738497d7c8bec6eef042))
+- record mutation calibration spike result ([`94a8c09`](https://github.com/jwitmann/opencode-dev-framework/commit/94a8c097a993453d596586b11d2d32f98ca31770))
+- record semgrep-as-gate loop proof and --error requirement ([`306f81f`](https://github.com/jwitmann/opencode-dev-framework/commit/306f81f8b4cd07520ec04b0c1fd58c2c5341e083))
+- phase 2 unblocked, semguard wait dropped ([`0b1a521`](https://github.com/jwitmann/opencode-dev-framework/commit/0b1a521cedaf88b4b0c57863fc0a4ff36cdfc5b0))
+- semgrep baseline-commit gate worked session ([`9541dee`](https://github.com/jwitmann/opencode-dev-framework/commit/9541dee59b1661b6cc5861fe2ceb4c6ae7aac717))
+- record semgrep attribution gaps in plan 36 ([`f1ce0ef`](https://github.com/jwitmann/opencode-dev-framework/commit/f1ce0efc535dfb2211e3e8148781d607b7f88559))
+- spec session-scoped finding attribution (feature F) ([`d04426c`](https://github.com/jwitmann/opencode-dev-framework/commit/d04426c50abd1a527555c9940ad0d87006bd453d))
+- reconcile reviewer findings into feature F spec ([`245edf1`](https://github.com/jwitmann/opencode-dev-framework/commit/245edf19221432a4450d69177e7b49f1449fc3cb))
+- disambiguate author-time in feature F ([`50ce2cc`](https://github.com/jwitmann/opencode-dev-framework/commit/50ce2cc2c8c5c102b7fa6169da1e1966326f888b))
+- draft plan 41 finding attribution implementation ([`7b3ac01`](https://github.com/jwitmann/opencode-dev-framework/commit/7b3ac01d8bd75bc9682c0a46fc4eac2359341409))
+- reconcile reviewer findings into plan 41 ([`ac5e20e`](https://github.com/jwitmann/opencode-dev-framework/commit/ac5e20e97fb0dec2a48411827a9a5efec4875d70))
+- fix plan 41 heading lint ([`654749c`](https://github.com/jwitmann/opencode-dev-framework/commit/654749cd934fb0bf35c863b6b6a3de8934014d7e))
+- state verdict-producer pairing in plan 41 ([`ffc5ed9`](https://github.com/jwitmann/opencode-dev-framework/commit/ffc5ed9ced3ca5d62f945d587abb60ae61d51b04))
+- co-locate check and producer in plan 41 ([`479827d`](https://github.com/jwitmann/opencode-dev-framework/commit/479827dc58f6e96edd679ebe9e24689b10b1c131))
+- personal vs team tier positioning ([`9897528`](https://github.com/jwitmann/opencode-dev-framework/commit/9897528831896c83abbe41db307ea5b1afe2f451))
+- scanner layer optional, framework team-ready alone ([`0062ecc`](https://github.com/jwitmann/opencode-dev-framework/commit/0062ecc554377b27df0a6d47b34509d632fec084))
+- two-edition positioning in plan 36 ([`8751b48`](https://github.com/jwitmann/opencode-dev-framework/commit/8751b48bfc81c1c31cdf6e46dff68c1988bbf562))
+- two-package seam in plans 36 and 41 ([`ce1d40c`](https://github.com/jwitmann/opencode-dev-framework/commit/ce1d40c07bbd68e3d5217ef37de650396ab7fd5d))
+- fix plan 41 list lint ([`fdd5d97`](https://github.com/jwitmann/opencode-dev-framework/commit/fdd5d9744312ff5d9db2b53cd399f015f38c3515))
+- approve plan 41 for implementation ([`1b92c66`](https://github.com/jwitmann/opencode-dev-framework/commit/1b92c663d8e45e22fbc0fae9c4be55fabe546aa7))
+- draft plan 42 two-package split ([`1759996`](https://github.com/jwitmann/opencode-dev-framework/commit/1759996c12940ed63319397835e7e6f01f3825ed))
+- split-now sequencing override in plan 36 ([`d685d39`](https://github.com/jwitmann/opencode-dev-framework/commit/d685d39d84fb51e59b7878795e395d317e52f22b))
+- sarif translator moves scanner-side in plan 42 ([`b18cabc`](https://github.com/jwitmann/opencode-dev-framework/commit/b18cabcd91651a7712bee5ae9287a896cd557e73))
+- baseline stays core in plan 42 ([`b0ca86c`](https://github.com/jwitmann/opencode-dev-framework/commit/b0ca86c037a22d92b70dbbfb07bb6b857980adc4))
+- reconcile reviewer findings into plan 42 ([`069395b`](https://github.com/jwitmann/opencode-dev-framework/commit/069395b55de2a24f4c27caf244e9608460362899))
+- thorough-read fixes in plan 42 ([`c43d6e0`](https://github.com/jwitmann/opencode-dev-framework/commit/c43d6e060824dbd5063503e8d527234be1e82868))
+- name continuity in plan 42 ([`3a71871`](https://github.com/jwitmann/opencode-dev-framework/commit/3a71871855570ff070f74df3fc0779fbb3569c3d))
+- record sign-off decisions in plan 42 ([`a9a02e1`](https://github.com/jwitmann/opencode-dev-framework/commit/a9a02e174a67e62b672df0caaeb45ceae604ec85))
+- approve plan 42 for implementation ([`2474727`](https://github.com/jwitmann/opencode-dev-framework/commit/24747272b93a244f0247b1f4d7ccc890fee5cf60))
+- record plan-42 spike results (harness proven, boot pending) ([`97a159d`](https://github.com/jwitmann/opencode-dev-framework/commit/97a159d2334c20259aa835c5105baf9308fda305))
+- record plan-42 boot spike proven (hookless stub loads) ([`85359ef`](https://github.com/jwitmann/opencode-dev-framework/commit/85359efc6d9e9758f110dc306c68459ba31861ac))
+- mark Phase 50 DONE (all items ticked) ([`66d814b`](https://github.com/jwitmann/opencode-dev-framework/commit/66d814bbfe23e01415b3283a42576798e50855cb))
+
 ## [v1.19.0] - 2026-12-10
 
 ### Features
