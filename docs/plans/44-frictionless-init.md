@@ -87,15 +87,20 @@ Before: 1 handoff + unbounded exploration + 2–4 suite re-runs +
 After: 1 handoff + one bounded verify-and-draft pass + 1 review
 round-trip, questions only when truly blocked (batched, UI).
 
-## Open questions
+## Decisions (all open questions resolved)
 
-- Command-execution cap for the agent pass (fixed N, then present
-  with needs-confirmation flags?) vs. trust-the-brief with no cap.
-- Whether the hardening draft stays in the same review or becomes an
-  opt-in second pass (one review today argues same pass, smaller
-  generation surface argues split).
-- DSH/Pi question seams: confirm what exists before promising the
-  batched prompt there.
+- No command-execution cap: it was never the ask. Commands are cheap;
+  round-trips are the cost, and the bounded verify-and-draft pass already
+  bounds the work.
+- Hardening draft stays in the same review diff: an opt-in second pass
+  would itself be another turn, against this plan's direction.
+- Blocker questions use each harness's native seam (df-init already ships
+  on all three): OpenCode in-session re-prompt / question tool; DSH
+  brief worded for host-native `skill` + `ask_user_question`, handoff via
+  `agent.followup`; Pi brief delivered as session handoff
+  (`deliverHandoff("odf-init-brief")`). Fallback for seamless hosts (DSH
+  without `followup`, headless CLI): machine answers its own questions,
+  brief records defaults + review flags.
 
 ## Implementation sketch (gated on approval)
 
@@ -107,6 +112,7 @@ round-trip, questions only when truly blocked (batched, UI).
   assumptions-in-diff default, single batched host-rendered prompt
   for blockers only.
 - Per-adapter: OpenCode question-tool rendering; CLI flags/defaults;
-  DSH/Pi seam check.
+  DSH `ask_user_question` wording (already the brief's assumption);
+  Pi handoff wording.
 - Tests: brief-content contracts over fixtures (no real shells),
   skill-behavior pins where testable, enforceability bar unchanged.
