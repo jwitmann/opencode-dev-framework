@@ -1220,7 +1220,7 @@ the safety net; `update.exclude` keeps self-maintained trees out.
 - [x] 49.6 Peer-review battery (pattern/correctness/style/evidence) and final
   commit. Local commits only; no push or release without the user.
 
-## Phase 50 — Gate trigger/verification efficiency (IN PROGRESS 2026-12-10)
+## Phase 50 — Gate trigger/verification efficiency (DONE 2026-12-11)
 
 Week-49 production-log review (189 real sessions): standdown-refire loops and
 repeated identical command suites. Plan: `docs/plans/35-gate-efficiency.md`.
