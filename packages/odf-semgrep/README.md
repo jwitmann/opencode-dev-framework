@@ -2,19 +2,32 @@
 
 [![npm version](https://img.shields.io/npm/v/opencode-dev-framework-semgrep.svg)](https://www.npmjs.com/package/opencode-dev-framework-semgrep) [![License: MIT](https://img.shields.io/npm/l/opencode-dev-framework-semgrep.svg)](https://github.com/jwitmann/opencode-dev-framework/blob/main/LICENSE)
 
-Semgrep finding translators for
-[`opencode-dev-framework`](https://www.npmjs.com/package/opencode-dev-framework):
-the `sarif` and `semgrep-json` translators the core attribution gate
-resolves producer output through. The core registry ships empty; this
-companion registers both formats on import. No hooks, no config of its
-own — install it alongside core and add `gate.attribution` to your
-project config.
+**Name the exact lines behind a scanner finding.**
 
-Requires `opencode-dev-framework` (`^1.19.0`), installed automatically.
+When the gate blocks on someone else's commit, this companion tells
+the agent which findings are its own and which are foreign — down to
+the line and column:
+
+```text
+- no-eval at app.py:5:12-19 — eval() is banned here — "return eval(x)" [blaming commit def456 (author-time 500)]
+- no-eval at legacy.py:40-48 — eval() is banned here [blaming commit abc123 (author-time 100)]
+```
+
+Session-attributed findings block (named in the block);
+foreign ones become a notice and never block. Install it when a
+baseline scanner (Semgrep, ESLint, any SARIF producer) should stop
+punishing the agent for the team's old findings.
+
+Requires `opencode-dev-framework` (`^1.20.0`), installed automatically.
+The core registry ships empty — without this companion (or another
+translator), every `format` value fails closed.
 
 ## Install
 
-List it **after** core (registration is import-ordered):
+List it **after** core (registration is import-ordered — the entry
+imports each translator as a side effect; a gate attribution step
+running before this plugin evaluates fails closed with "unknown
+findings format"):
 
 ```json
 {
@@ -23,10 +36,74 @@ List it **after** core (registration is import-ordered):
 }
 ```
 
-## Use
+On DSH/Pi the same two entries load through the host's plugin
+mechanism; see the [core DSH](../../../docs/user/dsh.md) and
+[Pi](../../../docs/user/pi.md) references. In CI the gate commands
+below run anywhere — no host plugin needed.
 
-Scan recipe, attribution wire-up, and the worked baseline session:
-[`docs/semgrep-recipe.md`](docs/semgrep-recipe.md).
+Attribution runs only when you add the `gate.attribution` block to
+`.dev-framework.yml`:
+
+```yaml
+gate:
+  attribution:
+    findings: true
+    check: "semgrep scan --error --baseline-commit <release-tag> --config auto"
+    producer: "semgrep scan --sarif --quiet --baseline-commit <release-tag> --config auto"
+    format: sarif # companion-provided (see the table below)
+```
+
+## Formats
+
+| Producer flag | `format` | Carries |
+| --- | --- | --- |
+| `semgrep scan --sarif` | `sarif` | `region` span, columns, `snippet` text (reference interchange) |
+| `semgrep scan --json` | `semgrep-json` | `start`/`end` line and `col`, `extra.lines` snippet |
+| `eslint --format json` | `eslint-json` | `line`/`column`/`endLine`/`endColumn` |
+
+The producer flag must match the translator. `format` is this
+package's registration contract — the closed set of values above.
+Core accepts an open string; an unregistered value fails closed.
+
+## Row grammar
+
+One finding per line, greppable by the `path:startLine` prefix:
+
+```text
+path:startLine[:startColumn][-endLine[:endColumn]] — message[ — "snippet"] [blame]
+```
+
+- Lines and columns start at 1; the end is **inclusive**. A
+  line-only finding has no columns (`legacy.py:40-48`).
+- The suffix appears only when span data is present — a span-less
+  finding renders exactly as before.
+- Columns and snippets are render-only: blame and notice-dedup
+  are line-granular, and a multi-line region cites its start
+  line's commit.
+
+## Contract
+
+- The producer runs only on the check step's failure. Its exit
+  code is ignored — 0 and 1 both carry findings. Spawn failure,
+  timeout, empty, or unparseable output blocks on the gate's
+  original merits.
+- The producer must be ONE shell-less command (no chaining —
+  use a wrapper script when chaining is unavoidable), and
+  `{files}` is rejected in both halves (scanners scope
+  themselves; per-file substitution would silently narrow the scan).
+- A finding whose lines blame to before the session start is
+  foreign (notice); at or after is session (block). Raced files,
+  missing session start, non-git repos, and blame failures all
+  block.
+
+Full recipes — scan wire-up, `--error` load-bearing, baseline
+gate, ESLint attribution: [`docs/semgrep-recipe.md`](docs/semgrep-recipe.md).
+
+## Develop
+
+From the repo root: `npm run check`, `npm run test`, `npm run build`
+(all workspace-scoped; the companion suite resolves the built core
+`dist` through the workspace symlink).
 
 ## License
 

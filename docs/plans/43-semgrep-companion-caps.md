@@ -53,11 +53,11 @@ story. Core `v1.20.0` ships independently on its own payload
   session receipt under companion docs; re-run against current
   semgrep if the `/tmp` scratch is gone (likely). Independent of
   52.1 — may go first as a quick win.
-- **52.3 Companion README + recipe polish.** Real README
-  (positioning: when the companion earns its install; load-order
-  contract; config reference) and polished recipes. Blocked on 52.1
-  for the config reference (can't document the bridge before
-  designing it).
+- **52.3 Companion README + recipe polish (DONE 2026-12-11).** Real
+  README (positioning, formats table, row grammar, contract, host
+  matrix — structure informed by the semguard README survey, recorded
+  in the session); recipe gained its span section under 52.1. Blocked
+  on 52.1 for the config reference — unblocked and done.
 - **52.4 Companion release.** First real companion release
   (`odf-semgrep-v*`), version per caps (0.2.0 vs 1.0 decided at
   release time). Deliberate user action per repo rules, as with core.
