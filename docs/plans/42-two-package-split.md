@@ -120,11 +120,13 @@ enforcement install and list both plugins; everyone else sees no change.
   the `semgrep-json` translator through the real harness — a bare
   import proving nothing about plugin loading does not count.
   Registration is import-order-dependent side effects, so the plan
-  states the ordering guarantee explicitly: OpenCode evaluates
-  plugin entries in config order, and the companion must be listed
-  after core — a gate attribution step running before the companion
-  evaluates fails closed ("unknown findings format"), which is
-  safe but must be documented, not discovered. Fallback, recorded
+  states the convention explicitly: list the companion after core
+  (spike-verified co-loading; the fail-closed design carries the
+  rest — the gate runs at idle, long after boot, so runtime order
+  is nearly irrelevant and no host ordering semantic is asserted).
+  A gate attribution step running before the companion evaluates
+  fails closed ("unknown findings format"), which is safe but must
+  be documented, not discovered. Fallback, recorded
   now: if a hookless stub does not load cleanly, the companion
   documents a one-line re-export the user adds to their own
   opencode plugin list instead of a standalone entry. The forbidden
@@ -190,7 +192,11 @@ enforcement install and list both plugins; everyone else sees no change.
   Test-churn inventory (beyond seams rewrite + import paths):
   installer path-resolution tests, `smoke`/`teardown` wiring, and
   `dev:clean` all assume the single-package layout and move with
-  their subjects.
+  their subjects. Stay-root, stated so nobody improvises:
+  `examples/` (four services), `scripts/` beyond `release.sh`
+  (`changelog.sh`, `live-check-setup.sh`, `mutation-check.sh`),
+  `docs/plans/` (frozen history), `.dev-framework/` (gitignored
+  runtime state).
 - `tests/seams.test.ts` → rewritten per package: core suite asserts
   no `scanners` imports anywhere in core `src`; companion suite
   asserts its `src` imports only the core package, node builtins,
@@ -213,8 +219,16 @@ enforcement install and list both plugins; everyone else sees no change.
   two-tag operation, never an accident.
 - Root `README.md`: becomes the editions fork (pure ODF vs ODF
   with Semgrep — the communication shape from plan 36), linking to
-  per-package READMEs. Core README keeps today's content minus the
-  scanner recipe (replaced by the companion pointer).
+  per-package READMEs. README moves, stated exactly (no implied
+  locations): today's root content moves to
+  `packages/odf-core/README.md` (minus the scanner recipe, replaced
+  by the companion pointer); `packages/odf-semgrep/README.md` is
+  created minimal (npm-required minimum only); root `README.md` is
+  rewritten as the fork. `docs/` is not shipped in any tarball
+  (verified against the `files` list), so companion docs are pure
+  repo layout: `packages/odf-semgrep/docs/` receives the moved
+  recipe + worked session, and the `docs/user/sessions/README.md`
+  index link points there.
 
 ## Verification before done
 
@@ -223,7 +237,7 @@ invocations per above), `typecheck`, `test`, `build`, all green;
 root aggregator green; build-artifact smoke test green (built
 companion `dist` resolves `semgrep-json` through the real registry);
 packed-files assertions green in CI; load spike evidence (boot log
-showing both plugins in config order + end-to-end `semgrep-json`
+showing both plugins co-loaded in listed order + end-to-end `semgrep-json`
 resolution through the real harness); fresh
 `.dev-framework/review.md`; reviewer battery on the moved diff
 (pattern-guardian: seam intact across the move, no scanner naming
@@ -234,6 +248,14 @@ behavior — moves only, except the seams-test rewrite and import
 path updates.
 
 ## Open items for sign-off
+
+Supersedes (plan 41 sections that die on landing — annotated here
+so 41's text is never followed to moved files): module paths
+(`src/core/attribution.ts` split, `src/scanners/` relocation),
+the `format` closed enum (generalized to string), the adapter
+side-effect imports (deleted), the `#### Attribution` docs split.
+Plan 41 remains the behavior reference; this list is the
+re-homing delta.
 
 1. Companion package name `opencode-dev-framework-semgrep` —
    confirm or rename.
