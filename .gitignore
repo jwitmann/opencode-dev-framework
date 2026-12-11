@@ -18,3 +18,6 @@ packages/odf-core/README.md
 # Brain private partition (also in global Git ignore; belt and braces)
 /.vcc-brain/
 /.operator/
+
+# Stryker mutation sandbox (scripts/mutation-check.sh runs from /tmp, leftovers stay out of the tree)
+.stryker-tmp/

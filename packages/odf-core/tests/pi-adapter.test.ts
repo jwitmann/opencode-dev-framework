@@ -2816,6 +2816,26 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
   });
 
   /** Isolated directory with its own config (avoids the per-dir config cache). */
+  // The tmpdir snapshots below assume no other process creates
+  // `odf-pi-child-*` entries mid-test — false under concurrent
+  // runners (the mutation sandbox runs the suite in N processes
+  // against one shared tmpdir). Scope TMPDIR to a private root for
+  // the duration so the snapshots observe only this test.
+  // os.tmpdir() reads the env dynamically; vitest runs files in
+  // separate processes and tests within a file sequentially.
+  async function withPrivateTmpDir<T>(fn: () => Promise<T>): Promise<T> {
+    const root = mkdtempSync(join(tmpdir(), "odf-pi-tmp-"));
+    const prev = process.env.TMPDIR;
+    process.env.TMPDIR = root;
+    try {
+      return await fn();
+    } finally {
+      if (prev === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = prev;
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
   function isolatedDir(body: string): string {
     const dir = mkdtempSync(join(tmpdir(), "odf-pi-"));
     extraDirs.push(dir);
@@ -3122,47 +3142,53 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
   });
 
   it("cleans the scratch dir on settled nonzero/unparseable failures (plan 33 WP-15)", async () => {
-    const before = new Set(readdirSync(tmpdir()));
-    const leaked = () =>
-      readdirSync(tmpdir()).filter((name) => name.startsWith("odf-pi-child-") && !before.has(name));
-    // Nonzero exit: the child reaped, so its disposable dir goes too.
-    const failingDir = isolatedDir("profile: standard\n");
-    const failing = await mountSlice6(failingDir, "s-1", {
-      model: { provider: "kimi-coding", id: "kimi-for-coding" },
-      piResult: { stdout: "", stderr: "boom", code: 1, killed: false },
+    await withPrivateTmpDir(async () => {
+      const before = new Set(readdirSync(tmpdir()));
+      const leaked = () =>
+        readdirSync(tmpdir()).filter(
+          (name) => name.startsWith("odf-pi-child-") && !before.has(name),
+        );
+      // Nonzero exit: the child reaped, so its disposable dir goes too.
+      const failingDir = isolatedDir("profile: standard\n");
+      const failing = await mountSlice6(failingDir, "s-1", {
+        model: { provider: "kimi-coding", id: "kimi-for-coding" },
+        piResult: { stdout: "", stderr: "boom", code: 1, killed: false },
+      });
+      trackFile("a.ts", failingDir);
+      expect((await failing.settle(settleEvent()))?.continue).toBe(true);
+      expect(leaked()).toEqual([]);
+      // Unparseable output: settled (nothing to wait for), so clean too.
+      const garbledDir = isolatedDir("profile: standard\n");
+      const garbled = await mountSlice6(garbledDir, "s-1", {
+        model: { provider: "kimi-coding", id: "kimi-for-coding" },
+        piResult: { stdout: "not json\n", stderr: "", code: 0, killed: false },
+      });
+      trackFile("a.ts", garbledDir);
+      expect((await garbled.settle(settleEvent()))?.continue).toBe(true);
+      expect(leaked()).toEqual([]);
     });
-    trackFile("a.ts", failingDir);
-    expect((await failing.settle(settleEvent()))?.continue).toBe(true);
-    expect(leaked()).toEqual([]);
-    // Unparseable output: settled (nothing to wait for), so clean too.
-    const garbledDir = isolatedDir("profile: standard\n");
-    const garbled = await mountSlice6(garbledDir, "s-1", {
-      model: { provider: "kimi-coding", id: "kimi-for-coding" },
-      piResult: { stdout: "not json\n", stderr: "", code: 0, killed: false },
-    });
-    trackFile("a.ts", garbledDir);
-    expect((await garbled.settle(settleEvent()))?.continue).toBe(true);
-    expect(leaked()).toEqual([]);
   });
 
   it("keeps the scratch dir on killed runs (watchdog may outrun a live child)", async () => {
-    const before = new Set(readdirSync(tmpdir()));
-    const dir = isolatedDir("profile: standard\n");
-    const harness = await mountSlice6(dir, "s-1", {
-      model: { provider: "kimi-coding", id: "kimi-for-coding" },
-      piResult: { stdout: "", stderr: "", code: 0, killed: true },
+    await withPrivateTmpDir(async () => {
+      const before = new Set(readdirSync(tmpdir()));
+      const dir = isolatedDir("profile: standard\n");
+      const harness = await mountSlice6(dir, "s-1", {
+        model: { provider: "kimi-coding", id: "kimi-for-coding" },
+        piResult: { stdout: "", stderr: "", code: 0, killed: true },
+      });
+      trackFile("a.ts", dir);
+      await harness.settle(settleEvent());
+      const leaked = readdirSync(tmpdir()).filter(
+        (name) => name.startsWith("odf-pi-child-") && !before.has(name),
+      );
+      // Pinned constraint: a kill may be the watchdog firing while the
+      // host-owned child is still alive — never remove a live child's dir.
+      expect(leaked).toHaveLength(3);
+      for (const name of leaked) {
+        rmSync(join(tmpdir(), name), { recursive: true, force: true });
+      }
     });
-    trackFile("a.ts", dir);
-    await harness.settle(settleEvent());
-    const leaked = readdirSync(tmpdir()).filter(
-      (name) => name.startsWith("odf-pi-child-") && !before.has(name),
-    );
-    // Pinned constraint: a kill may be the watchdog firing while the
-    // host-owned child is still alive — never remove a live child's dir.
-    expect(leaked).toHaveLength(3);
-    for (const name of leaked) {
-      rmSync(join(tmpdir(), name), { recursive: true, force: true });
-    }
   });
 
   it("releases ownership when specialist dispatch fails, so the next block retries", async () => {

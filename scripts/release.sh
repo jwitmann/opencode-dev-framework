@@ -84,6 +84,13 @@ if [[ "$WS" == "opencode-dev-framework" ]]; then
     fs.writeFileSync(path, JSON.stringify(pkg, null, 2) + '\n');
   "
 
+  # The floor edit above bypasses npm, leaving package-lock.json stale
+  # (v1.20.0 shipped ^1.19.0 in the lock against ^1.20.0 in package.json).
+  # Re-sync the lock before committing so `npm ci` stays honest.
+  echo ""
+  echo "==> Re-syncing package-lock.json with the new floor..."
+  npm install --package-lock-only
+
   echo ""
   echo "==> Generating changelog..."
   PREV_TAG=$(git describe --tags --abbrev=0 --match 'v[0-9]*')

@@ -36,24 +36,46 @@ if [ ! -x "$SANDBOX/node_modules/.bin/stryker" ]; then
     @stryker-mutator/core@10.1.1 @stryker-mutator/vitest-runner@10.1.1 typescript@5.9.3)
 fi
 
-CONFIG="/tmp/stryker.release.json"
-REPORT_DIR="/tmp/stryker.release"
-mkdir -p "$REPORT_DIR"
-node -e '
-const files = process.argv.slice(1);
+CONFIG_BASE="/tmp/stryker.release"
+REPORT_BASE="/tmp/stryker.release"
+mkdir -p "$REPORT_BASE"
+
+# Tests assume the package directory as cwd (e.g. relative
+# `src/...` reads), and each package owns its vitest run — so run
+# Stryker once per affected package with cwd set to it. Running from
+# the repo root breaks cwd-relative tests in the dry run, which fails
+# the whole check (tooling failure, not product signal).
+declare -A SEEN_PKGS=()
+for f in "${CHANGED[@]}"; do
+  # f looks like packages/<dir>/src/... — the workspace root is the
+  # first two segments.
+  pkgdir="$(echo "$f" | cut -d/ -f1-2)"
+  if [[ -z "${SEEN_PKGS[$pkgdir]:-}" ]]; then
+    SEEN_PKGS[$pkgdir]=1
+    rel_files=()
+    for g in "${CHANGED[@]}"; do
+      if [[ "$g" == "$pkgdir/"* ]]; then
+        rel_files+=("${g#$pkgdir/}")
+      fi
+    done
+    pkgname="$(basename "$pkgdir")"
+    echo "Mutating ${#rel_files[@]} file(s) in $pkgdir:"
+    printf '  %s\n' "${rel_files[@]}"
+    node -e '
+const files = process.argv.slice(2);
 process.stdout.write(JSON.stringify({
   "$schema": "https://stryker-mutator.io/schema/stryker-schema.json",
   mutate: files,
   testRunner: "vitest",
   reporters: ["clear-text", "json"],
-  jsonReporter: { fileName: "/tmp/stryker.release/mutation.json" },
+  jsonReporter: { fileName: process.argv[1] },
   fileLogLevel: "off",
   coverageAnalysis: "all",
   timeoutMS: 180000,
   cleanTempDir: true,
 }, null, 2));
-' "${CHANGED[@]}" >"$CONFIG"
-
-echo "Mutating ${#CHANGED[@]} file(s) since $BASE:"
-printf '  %s\n' "${CHANGED[@]}"
-OPENCODE_DEV_FRAMEWORK_LOG_FILE="" "$SANDBOX/node_modules/.bin/stryker" run "$CONFIG"
+' "$REPORT_BASE/$pkgname/mutation.json" "${rel_files[@]}" >"$CONFIG_BASE.$pkgname.json"
+    mkdir -p "$REPORT_BASE/$pkgname"
+    (cd "$pkgdir" && OPENCODE_DEV_FRAMEWORK_LOG_FILE="" "$SANDBOX/node_modules/.bin/stryker" run "$CONFIG_BASE.$pkgname.json")
+  fi
+done
