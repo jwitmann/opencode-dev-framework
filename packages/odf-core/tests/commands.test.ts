@@ -9,6 +9,7 @@ import {
   parseBaselineArgs,
   parseIgnoreArgs,
   parseIgnoreToolInput,
+  parseSemgrepInitArgs,
   runBaselineCommand,
   verifyGate,
 } from "../src/core/commands";
@@ -436,6 +437,25 @@ describe("parseBaselineArgs", () => {
   it("rejects unknown arguments", () => {
     expect(() => parseBaselineArgs("--force")).toThrowError("Unexpected /df-baseline argument");
     expect(() => parseBaselineArgs("some-dir")).toThrowError("Unexpected /df-baseline argument");
+  });
+});
+
+describe("parseSemgrepInitArgs", () => {
+  it.each([[""], ["df-init-semgrep"], ["  "]])("leaves refresh off on %j", (raw) => {
+    expect(parseSemgrepInitArgs(raw)).toEqual({ refresh: false });
+  });
+
+  it.each([["--refresh"], ["df-init-semgrep --refresh"]])("refreshes on %j", (raw) => {
+    expect(parseSemgrepInitArgs(raw)).toEqual({ refresh: true });
+  });
+
+  it("rejects unknown arguments", () => {
+    expect(() => parseSemgrepInitArgs("--force")).toThrowError(
+      "Unexpected /df-init-semgrep argument",
+    );
+    expect(() => parseSemgrepInitArgs("some-dir")).toThrowError(
+      "Unexpected /df-init-semgrep argument",
+    );
   });
 });
 

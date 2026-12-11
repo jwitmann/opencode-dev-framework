@@ -130,6 +130,8 @@ than displaying a modal:
 - `/df-init-semgrep` wires a Semgrep findings producer (preconditions,
   trial-run, attribution block) and hands the report to the agent; an
   already-wired project reports status instead of touching anything.
+  `--refresh` re-syncs a wired block after tagging a release or adding
+  local rules.
 - `/df-update` backs up, applies all template drift, and hands the
   report to the agent through `session.prompt`; it stays silent when
   everything matches because the server command API has no result

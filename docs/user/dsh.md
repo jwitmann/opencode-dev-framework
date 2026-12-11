@@ -166,7 +166,8 @@ following covers DSH registration, host services, and rendering only.
   code, the update report handed to the agent via `followup`. DSH-native:
   the scaffold also mirrors the shipped skills into `.dsh/skills/`,
   the host's scanned project root. Safe to re-run; overwritten files
-  land in `.dev-framework/backup/` first.
+  land in `.dev-framework/backup/` first. `df-init-semgrep --refresh`
+  re-syncs a wired block (see [commands](commands.md)).
 - **`df-status`**: live gate status (profile, config, level) plus host
   seam availability (tools/goals/approval/subagents/presets/sessionQuery)
   and who runs the formatter — a degraded mount reads as degraded,

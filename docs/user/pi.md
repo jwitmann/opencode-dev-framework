@@ -109,7 +109,8 @@ following covers Pi registration and rendering only.
   code. An agent-tool call during a running turn returns the report as
   the tool result (never recursively starts another run); a human
   command delivers the report via the spike-proven `nextTurn` path only
-  when needed — a clean rerun stays silent. Live: `df_init` scaffolded
+  when needed — a clean rerun stays silent. `/df-init-semgrep --refresh`
+  re-syncs a wired block (see [commands](commands.md)). Live: `df_init` scaffolded
   10 template files and returned text; `df_update` reported
   `templates current`.
 - **`/df-goal`** registers only when a compatible third-party goal

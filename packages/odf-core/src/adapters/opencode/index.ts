@@ -1354,7 +1354,7 @@ const plugin = Plugin.define({
           editor.add({
             name: "df-init-semgrep",
             description:
-              "Wire a Semgrep findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired.",
+              "Wire a Semgrep findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect tag/rules, rewrite check/producer in place).",
             execute: async (invocation) => {
               if (getActiveState() !== state) {
                 throw new Error(
@@ -1362,11 +1362,21 @@ const plugin = Plugin.define({
                     "(teardown or reload raced the command); retry /df-init-semgrep.",
                 );
               }
-              const { runSemgrepInitCommand } = await import("../../core/semgrep-init.js");
+              const [
+                { runSemgrepInitCommand },
+                { extractObjectiveText },
+                { parseSemgrepInitArgs },
+              ] = await Promise.all([
+                import("../../core/semgrep-init.js"),
+                import("../../core/goal.js"),
+                import("../../core/commands.js"),
+              ]);
+              const { refresh } = parseSemgrepInitArgs(extractObjectiveText(invocation.prompt));
               const delivered = await runSemgrepInitCommand({
                 directory: state.directory,
                 run: state.run,
                 delivery: invocation.delivery,
+                refresh,
                 checkAlive: () => {
                   if (getActiveState() !== state) {
                     throw new Error(

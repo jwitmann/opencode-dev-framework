@@ -269,6 +269,193 @@ export function assertNativeShape(doc: ReturnType<typeof parseDocument>, configP
   }
 }
 
+export interface SemgrepAttributionState {
+  configPath: string;
+  json: boolean;
+  findings: boolean;
+  check: string;
+  producer: string;
+  format: string;
+}
+
+/**
+ * Read the wired attribution block, if any. Undefined when no config
+ * file or no block exists — the caller falls through to the init
+ * write path. Throws the same readable shape errors as the writers so
+ * a broken file fails before the trial in both flows.
+ */
+export async function readSemgrepAttribution(
+  directory: string,
+): Promise<SemgrepAttributionState | undefined> {
+  const existing = existingConfigPath(directory);
+  if (existing === undefined) {
+    return undefined;
+  }
+  if (existing.endsWith(".json")) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(await fs.readFile(existing, "utf8"));
+    } catch (error) {
+      throw new Error(
+        `Cannot refresh semgrep attribution in ${existing}: invalid JSON (${error instanceof Error ? error.message : String(error)}).`,
+      );
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      throw new Error(`Cannot refresh semgrep attribution in ${existing}: root is not an object.`);
+    }
+    const gate = (parsed as Record<string, unknown>).gate;
+    if (gate === undefined || gate === null) {
+      return undefined;
+    }
+    if (typeof gate !== "object" || Array.isArray(gate)) {
+      throw new Error(`Cannot refresh semgrep attribution in ${existing}: gate: is not a mapping.`);
+    }
+    const attribution = (gate as Record<string, unknown>).attribution;
+    if (attribution === undefined || attribution === null) {
+      return undefined;
+    }
+    return { configPath: existing, json: true, ...attributionFields(existing, attribution) };
+  }
+  const doc = parseDocument(await fs.readFile(existing, "utf8"));
+  if (doc.contents !== null && !isMap(doc.contents)) {
+    throw new Error(`Cannot refresh semgrep attribution in ${existing}: root is not a mapping.`);
+  }
+  const gateValue = doc.contents === null ? undefined : doc.get("gate", true);
+  if (
+    gateValue === undefined ||
+    gateValue === null ||
+    (isScalar(gateValue) && gateValue.value == null)
+  ) {
+    return undefined;
+  }
+  if (!isMap(gateValue)) {
+    throw new Error(`Cannot refresh semgrep attribution in ${existing}: gate: is not a mapping.`);
+  }
+  const attribution = gateValue.get("attribution", true);
+  if (
+    attribution === undefined ||
+    attribution === null ||
+    (isScalar(attribution) && attribution.value == null)
+  ) {
+    return undefined;
+  }
+  return { configPath: existing, json: false, ...attributionFields(existing, attribution) };
+}
+
+/**
+ * Normalize a wired attribution value (YAMLMap or plain JSON object)
+ * to its four fields. Anything else — or wrong field types — is a
+ * malformed block the loader would reject, so refresh refuses loudly
+ * instead of writing around it.
+ */
+function attributionFields(
+  configPath: string,
+  attribution: unknown,
+): { findings: boolean; check: string; producer: string; format: string } {
+  // NB: YAML Scalar nodes are objects — exclude them explicitly so a
+  // scalar block reads as not-a-mapping (parity with the JSON branch),
+  // not as a record of undefined fields.
+  if (isScalar(attribution)) {
+    throw new Error(
+      `Cannot refresh semgrep attribution in ${configPath}: gate.attribution is not a mapping.`,
+    );
+  }
+  const record: Record<string, unknown> | undefined = isMap(attribution)
+    ? {
+        findings: attribution.get("findings"),
+        check: attribution.get("check"),
+        producer: attribution.get("producer"),
+        format: attribution.get("format"),
+      }
+    : typeof attribution === "object" && attribution !== null && !Array.isArray(attribution)
+      ? (attribution as Record<string, unknown>)
+      : undefined;
+  if (record === undefined) {
+    throw new Error(
+      `Cannot refresh semgrep attribution in ${configPath}: gate.attribution is not a mapping.`,
+    );
+  }
+  const { findings, check, producer, format } = record;
+  if (
+    typeof findings !== "boolean" ||
+    typeof check !== "string" ||
+    typeof producer !== "string" ||
+    typeof format !== "string"
+  ) {
+    throw new Error(
+      `Cannot refresh semgrep attribution in ${configPath}: gate.attribution is malformed (want findings/check/producer/format).`,
+    );
+  }
+  return { findings, check, producer, format };
+}
+
+export type SemgrepRefreshResult = { action: "current" } | { action: "updated"; changes: string[] };
+
+/**
+ * Rewrite a wired block's check/producer/format in place when fresh
+ * detection disagrees. Findings and comments are never touched — the
+ * operator owns activation, refresh only re-syncs the generated
+ * lines — and the changed field names come back for the report.
+ */
+export async function refreshSemgrepAttribution(
+  state: SemgrepAttributionState,
+  plan: SemgrepAttributionPlan,
+): Promise<SemgrepRefreshResult> {
+  const changes: string[] = [];
+  if (state.check !== plan.check) changes.push("check");
+  if (state.producer !== plan.producer) changes.push("producer");
+  if (state.format !== plan.format) changes.push("format");
+  if (changes.length === 0) {
+    return { action: "current" };
+  }
+  if (state.json) {
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(await fs.readFile(state.configPath, "utf8"));
+    } catch (error) {
+      throw new Error(
+        `Cannot refresh semgrep attribution in ${state.configPath}: invalid JSON (${error instanceof Error ? error.message : String(error)}).`,
+      );
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      throw new Error(
+        `Cannot refresh semgrep attribution in ${state.configPath}: root is not an object.`,
+      );
+    }
+    const gate = parsed.gate as Record<string, unknown> | undefined;
+    const attribution = gate?.attribution as Record<string, unknown> | undefined;
+    if (
+      typeof gate !== "object" ||
+      gate === null ||
+      typeof attribution !== "object" ||
+      attribution === null ||
+      Array.isArray(attribution)
+    ) {
+      throw new Error(
+        `Cannot refresh semgrep attribution in ${state.configPath}: gate.attribution is not a mapping.`,
+      );
+    }
+    if (changes.includes("check")) attribution.check = plan.check;
+    if (changes.includes("producer")) attribution.producer = plan.producer;
+    if (changes.includes("format")) attribution.format = plan.format;
+    await fs.writeFile(state.configPath, `${JSON.stringify(parsed, null, 2)}\n`, "utf8");
+  } else {
+    const doc = parseDocument(await fs.readFile(state.configPath, "utf8"));
+    const gateValue = doc.get("gate", true);
+    const attribution = isMap(gateValue) ? gateValue.get("attribution", true) : undefined;
+    if (!isMap(attribution)) {
+      throw new Error(
+        `Cannot refresh semgrep attribution in ${state.configPath}: gate.attribution is not a mapping.`,
+      );
+    }
+    if (changes.includes("check")) attribution.set("check", plan.check);
+    if (changes.includes("producer")) attribution.set("producer", plan.producer);
+    if (changes.includes("format")) attribution.set("format", plan.format);
+    await fs.writeFile(state.configPath, String(doc), "utf8");
+  }
+  return { action: "updated", changes };
+}
+
 async function writeSemgrepAttributionJson(
   configPath: string,
   plan: SemgrepAttributionPlan,
@@ -405,11 +592,19 @@ export interface SemgrepInitOutcome {
  * throws on a failed trial — that is the inert-write path, not an
  * error. Shape failures throw a readable error (fix the config,
  * then re-run).
+ *
+ * With `refresh`, a wired block is re-synced instead of refused:
+ * fresh detection is compared field-by-field and differing
+ * check/producer/format lines are rewritten in place (findings and
+ * comments untouched). A block already matching detection reports
+ * current without a trial or a write; a failed trial leaves the
+ * existing block untouched (fail closed — refresh never disarms an
+ * active gate). Refresh on an unwired directory is plain init.
  */
 export async function runSemgrepInit(
   directory: string,
   run: RunCommand,
-  opts: { signal?: AbortSignal } = {},
+  opts: { signal?: AbortSignal; refresh?: boolean } = {},
 ): Promise<SemgrepInitOutcome> {
   const lines: string[] = [];
   const questions: string[] = [];
@@ -457,6 +652,9 @@ export async function runSemgrepInit(
   // Shape check before the trial: a flat-shape or JSON-broken config
   // would fail at the write anyway — fail before spending the trial.
   await checkSemgrepWirable(directory);
+  // Refresh reads the wired block up front (same readable errors as
+  // the writers); absent means this refresh is plain init.
+  const wired = opts.refresh ? await readSemgrepAttribution(directory) : undefined;
   const trial = await trialRunSemgrepProducer(directory, run, plan.producer, {
     signal: opts.signal,
   });
@@ -470,6 +668,32 @@ export async function runSemgrepInit(
       lines: ["Trial cancelled — nothing written."],
       questions,
     };
+  }
+  if (wired !== undefined) {
+    if (!trial.ok) {
+      lines.push(
+        `Trial-run: FAIL (${trial.error ?? `producer exit ${trial.exitCode}`}) — existing block left untouched.`,
+      );
+      return { clean: true, handoff: true, lines, questions };
+    }
+    lines.push(
+      `Trial-run: PASS (${trial.findings ?? 0} finding(s) through the ${SEMGREP_FORMAT} translator).`,
+    );
+    const refreshed = await refreshSemgrepAttribution(wired, plan);
+    if (refreshed.action === "current") {
+      lines.push(
+        "Config: gate.attribution already current (matches fresh detection) — nothing written.",
+      );
+      return { clean: true, handoff: false, lines, questions };
+    }
+    lines.push(
+      `Config: gate.attribution refreshed (${refreshed.changes.join(", ")}) — findings preserved (${wired.findings ? "stays active" : "stays inert"})` +
+        (wired.findings ? "." : " (trial passes now — flip findings: true when ready)."),
+    );
+    if (rulesSource === null && trial.ok) {
+      lines.push(...(await scaffoldStarter(directory, language)));
+    }
+    return { clean: false, handoff: true, lines, questions };
   }
   const active = trial.ok;
   if (trial.ok) {
@@ -569,6 +793,8 @@ export interface SemgrepInitCommandDeps {
   directory: string;
   run: RunCommand;
   delivery: unknown;
+  /** Re-sync a wired block (re-detect tag/rules, rewrite check/producer in place). */
+  refresh: boolean;
   /** Abort signal for the trial run, where the host exposes one. */
   signal?: AbortSignal;
   /** Throws when the owning setup/state went stale mid-run. */
@@ -583,7 +809,10 @@ export interface SemgrepInitCommandDeps {
 
 /** Command executor: run the flow, reload, deliver unless clean and unneeded. */
 export async function runSemgrepInitCommand(deps: SemgrepInitCommandDeps): Promise<boolean> {
-  const outcome = await runSemgrepInit(deps.directory, deps.run, { signal: deps.signal });
+  const outcome = await runSemgrepInit(deps.directory, deps.run, {
+    signal: deps.signal,
+    refresh: deps.refresh,
+  });
   deps.checkAlive();
   const warnings: string[] = [];
   if (!outcome.clean) {

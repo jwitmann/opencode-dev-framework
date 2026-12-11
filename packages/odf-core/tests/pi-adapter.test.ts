@@ -2589,6 +2589,25 @@ describe("pi adapter slice 5: tools and human commands", () => {
     expect(harness.sent).toHaveLength(1);
   });
 
+  it("df-init-semgrep --refresh parses through and --bogus is rejected", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const harness = await mountSlice5(dir, "s-1");
+    await harness.command("df-init-semgrep --refresh");
+    expect(harness.sent).toHaveLength(1);
+    // Parse errors surface locally (no session handoff): capture console.
+    const logged: string[] = [];
+    const errSpy = vi.spyOn(console, "error").mockImplementation((text: unknown) => {
+      logged.push(String(text));
+    });
+    try {
+      await harness.command("df-init-semgrep --bogus");
+    } finally {
+      errSpy.mockRestore();
+    }
+    expect(harness.sent).toHaveLength(1);
+    expect(logged.join("\n")).toContain("Unexpected /df-init-semgrep argument");
+  });
+
   it("hands the update report off on drift and stays silent when current", async () => {
     const dir = isolatedDir("profile: standard\n");
     const harness = await mountSlice5(dir, "s-1");

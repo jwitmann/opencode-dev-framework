@@ -272,6 +272,35 @@ export async function dfIgnore(
   };
 }
 
+export interface DfInitSemgrepArgs {
+  refresh: boolean;
+}
+
+/**
+ * Parse `/df-init-semgrep` raw input (shared by all harnesses — each
+ * passes its own argument shape). Bare wires when unwired and reports
+ * when already wired; `--refresh` re-detects (tag, local rules) and
+ * rewrites the check/producer lines of a wired block in place.
+ * Quote-aware via `splitCommand`, same as `parseBaselineArgs`. The
+ * bare command name is tolerated (some hosts include it in the raw
+ * input); anything else throws a readable error.
+ */
+export function parseSemgrepInitArgs(rawInput: string): DfInitSemgrepArgs {
+  const tokens = splitCommand(rawInput);
+  if (tokens[0] === "df-init-semgrep") tokens.shift();
+  const args: DfInitSemgrepArgs = { refresh: false };
+  for (const token of tokens) {
+    if (token === "--refresh") {
+      args.refresh = true;
+    } else {
+      throw new Error(
+        `Unexpected /df-init-semgrep argument "${token}". Usage: /df-init-semgrep [--refresh]`,
+      );
+    }
+  }
+  return args;
+}
+
 export type BaselineAction = "print" | "write" | "prune";
 
 /**

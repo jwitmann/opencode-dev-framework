@@ -46,6 +46,7 @@ import {
   parseBaselineArgs,
   parseIgnoreArgs,
   parseIgnoreToolInput,
+  parseSemgrepInitArgs,
   runBaselineCommand,
   verifyGate,
 } from "../../core/commands.js";
@@ -2831,10 +2832,11 @@ export default function (pi: PiApi): void {
   // -- df-init-semgrep ------------------------------------------------------
   pi.registerCommand("df-init-semgrep", {
     description:
-      "Wire a Semgrep findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired.",
-    handler: async (_args, ctx) => {
+      "Wire a Semgrep findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect tag/rules, rewrite check/producer in place).",
+    handler: async (args, ctx) => {
       try {
         ctx.signal?.throwIfAborted();
+        const { refresh } = parseSemgrepInitArgs(args);
         const current = hook !== null && hook.directory === ctx.cwd ? hook : null;
         if (current !== null) {
           await reloadConfigIfChanged(current);
@@ -2845,6 +2847,7 @@ export default function (pi: PiApi): void {
           run: runOverExec(ctx, ctx.cwd),
           delivery: undefined,
           signal: ctx.signal,
+          refresh,
           checkAlive: () => ctx.signal?.throwIfAborted(),
           reload: async () => {
             const live = hook !== null && hook.directory === ctx.cwd ? hook : null;

@@ -30,6 +30,7 @@ import {
   parseBaselineArgs,
   parseIgnoreArgs,
   parseIgnoreToolInput,
+  parseSemgrepInitArgs,
   runBaselineCommand,
   verifyGate,
 } from "../../core/commands.js";
@@ -2511,17 +2512,19 @@ export function apply(ctx: DshContext): () => void {
   ctx.commands.register({
     name: "df-init-semgrep",
     description:
-      "Wire a Semgrep findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired.",
+      "Wire a Semgrep findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect tag/rules, rewrite check/producer in place).",
     handler: async (invocation) => {
       try {
         invocation.signal?.throwIfAborted();
         await reloadConfigIfChanged(state);
+        const { refresh } = parseSemgrepInitArgs(invocation.rawInput);
         const { runSemgrepInitCommand } = await import("../../core/semgrep-init.js");
         const delivered = await runSemgrepInitCommand({
           directory: state.directory,
           run,
           delivery: undefined,
           signal: invocation.signal,
+          refresh,
           checkAlive: () => invocation.signal?.throwIfAborted(),
           reload: () => forceReloadHookConfig(state),
           deliver: async (text) => {

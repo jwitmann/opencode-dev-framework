@@ -85,7 +85,12 @@ merges the attribution block into the project config — active on pass,
 inert (`findings: false` with the reason as a comment) on failure. A
 starter example rule is scaffolded only when the project has no local
 rules and the trial passed. Safe to rerun: an already-wired project
-receives status rather than an unrequested rewrite. `df init-semgrep`
+receives status rather than an unrequested rewrite. `/df-init-semgrep
+--refresh` (any host, or `df init-semgrep --refresh` from a shell)
+re-detects (release tag, local rules) and rewrites the check/producer
+lines of a wired block in place — findings and comments untouched —
+so tagging a release re-scopes the producer without rewiring; a
+failed trial leaves the existing block intact. `df init-semgrep`
 from a shell is the scripted equivalent.
 
 ## Ignore scratch files

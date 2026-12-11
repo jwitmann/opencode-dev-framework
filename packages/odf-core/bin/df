@@ -54,6 +54,9 @@ Usage:
                        open questions) for the project-config skill.
   df init-semgrep [dir]  Wire a Semgrep findings producer (preconditions,
                        trial-run, attribution block) into a project
+  df init-semgrep --refresh [dir]
+                       Re-sync a wired block (re-detect tag/rules,
+                       rewrite check/producer in place)
 
 Options:
   --wizard              Print the wizard brief after init (agent-led handoff)
@@ -263,7 +266,9 @@ async function main() {
 
   if (command === "init-semgrep") {
     await preloadSemgrepTranslators(targetDir);
-    const outcome = await runSemgrepInit(targetDir, runCommand);
+    const outcome = await runSemgrepInit(targetDir, runCommand, {
+      refresh: flags.has("--refresh"),
+    });
     for (const line of outcome.lines) {
       console.log(line);
     }

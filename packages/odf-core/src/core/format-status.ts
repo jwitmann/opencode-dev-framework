@@ -169,7 +169,7 @@ export function renderHelp(options?: { includeGoal?: boolean }): string {
   }
   lines.push("/df-init      Set up this project (scaffold, detected config, trial-run, brief)");
   lines.push(
-    "/df-init-semgrep  Wire a Semgrep findings producer (attribution block, trial-run, brief)",
+    "/df-init-semgrep  Wire a Semgrep findings producer (attribution block, trial-run, brief; --refresh re-syncs)",
   );
   lines.push(
     "/df-update    Apply installed-template drift now (invocation is the consent; single backup)",
