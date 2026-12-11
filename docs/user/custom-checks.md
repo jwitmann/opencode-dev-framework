@@ -87,6 +87,17 @@ environment, never in the repo. The official MCP server
 (`semgrep mcp`) is the interactive path for agents that support MCP;
 the gate command above is the enforcement path on every host.
 
+On repos with legacy findings, add `--baseline-commit` so only new
+findings block (grandfathering built in — the full behavior matrix,
+including the stage-before-you-scan caveat, is worked in
+[sessions/semgrep-baseline-gate.md](sessions/semgrep-baseline-gate.md)):
+
+```yaml
+# .dev-framework.yml
+commands:
+  test: "git add -A && semgrep scan --error --baseline-commit <release-tag> --config auto --config .semgrep/"
+```
+
 ### semguard (whole-program domain rules)
 
 Best fit for rules about the resolved program — call graphs, layer
