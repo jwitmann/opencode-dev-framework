@@ -182,8 +182,7 @@ per-adapter (step 7): OpenCode, DSH, and Pi each need the
 in scope for this plan, not a follow-up — the §Adapters section
 may not claim inheritance until those tests exist.
 
-## Tests (`tests/attribution.test.ts` — new; NOT `findings.test.ts`,
-## which plan 40 owns)
+## Tests (`tests/attribution.test.ts` — new, not `findings.test.ts` which plan 40 owns)
 
 Translator unit tests (SARIF sample from the worked session,
 semgrep-JSON sample, malformed → error, multi-line region →
