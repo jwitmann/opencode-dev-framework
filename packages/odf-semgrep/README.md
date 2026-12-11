@@ -137,7 +137,9 @@ untouched; a failed trial leaves the existing block intact.
 Live-proven 2026-12-11 (semgrep 1.189.0): clean-tree trial passed
 with 0 findings through the real `sarif` translator, tag re-sync
 kept the gate active with the baseline pinned — worked end to end
-in the [quiet-gate session](https://github.com/jwitmann/opencode-dev-framework/blob/main/docs/user/sessions/semgrep-quiet-gate.md).
+in the [quiet-gate session](https://github.com/jwitmann/opencode-dev-framework/blob/main/docs/user/sessions/semgrep-quiet-gate.md),
+and the same flow triaged 281 findings to zero before tagging in the
+[loaded-triage session](https://github.com/jwitmann/opencode-dev-framework/blob/main/docs/user/sessions/semgrep-loaded-triage.md).
 
 ## Configuration
 
