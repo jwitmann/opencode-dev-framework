@@ -24,3 +24,8 @@ removed; prompts and outcomes verbatim.
   block, legacy findings and pure moves stay silent,
   stage-before-you-scan caveat. (Lives with the companion package,
   which provides the Semgrep translators.)
+- [Semgrep quiet gate on a live project](semgrep-quiet-gate.md) — 20
+  registry findings audited and dispositioned on a real Go service,
+  `make release-tag` baseline process, `--refresh` re-proving the pipe,
+  and the clean-tree trial PASS that proves the empty-findings
+  contract.
