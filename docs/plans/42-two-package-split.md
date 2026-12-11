@@ -263,16 +263,17 @@ side-effect imports (deleted), the `#### Attribution` docs split.
 Plan 41 remains the behavior reference; this list is the
 re-homing delta.
 
-1. Companion package name `opencode-dev-framework-semgrep` —
-   confirm or rename.
-2. Companion version `0.1.0` (new product line) vs `1.19.0`
-   (lockstep) — confirm. Companion range policy on core release
-   follows this choice (minor-tracks-minor vs lockstep).
-3. Docs placement: semgrep recipe + worked session move to
-   companion docs now (generic interchange bullets stay core), vs
-   stay in core docs with pointers until the companion README
-   lands — confirm the move.
-4. Root README as editions fork in this change, vs core README
-   untouched until release — confirm.
-5. Core `format` generalization (`z.string()`, `"sarif"` default
-   kept as documented convention) — confirm the schema loosening.
+1. Companion package name — OPEN (user torn, 2026-12-11).
+   Recommendation: keep the family (`opencode-dev-framework`
+   core, `opencode-dev-framework-semgrep` companion). The
+   misnomer is real (dsh/pi already ship under it) but predates
+   the split; renaming the published package breaks every
+   existing install and splits npm history, and a rebrand
+   deserves its own decision with a deprecation path — not to be
+   smuggled into the split. Decide before build (tag namespace
+   and package files key on it).
+2. Companion version `0.1.0` — DECIDED (new product line).
+3. Docs placement: move now (generic interchange bullets stay
+   core) — DECIDED.
+4. Root README fork in this change — DECIDED.
+5. Core `format` generalization — DECIDED.
