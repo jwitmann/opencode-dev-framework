@@ -2,7 +2,7 @@
 
 [![npm version](https://img.shields.io/npm/v/opencode-dev-framework-semgrep.svg)](https://www.npmjs.com/package/opencode-dev-framework-semgrep) [![License: MIT](https://img.shields.io/npm/l/opencode-dev-framework-semgrep.svg)](https://github.com/jwitmann/opencode-dev-framework/blob/main/LICENSE)
 
-**Name the exact lines behind a scanner finding.**
+**Stop failing your agent for findings it didn't introduce.**
 
 When the gate blocks on someone else's commit, this companion tells
 the agent which findings are its own and which are foreign — down to
