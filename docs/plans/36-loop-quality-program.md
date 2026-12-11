@@ -460,7 +460,8 @@ same pattern as the plan-34 foreign-dirty notice.
 **Proposal.** Split baseline findings into session-attributed
 (block) vs foreign (notice, never block) at gate time, using git
 history the scanner already assumes: for each finding, `git blame`
-the finding line; a blame commit older than session start is
+the finding line; a blame commit with author-time older than
+session start (timestamp field — see rule below) is
 pre-existing on that line regardless of who else committed inside the
 window. Uncommitted lines (`Not Committed Yet`) belong to the working
 tree and stay session-attributed.
@@ -502,7 +503,7 @@ tree and stay session-attributed.
   pass. Missing/untrustworthy session start → all findings
   session-attributed (block), mirroring plan 34's
   uncertain-keeps-old-gate.
-- Authorship is keyed on *commit time vs session start*, never
+- Authorship is keyed on *author-time vs session start*, never
   author identity: agents commit as the user, so email matching
   cannot distinguish agent work from the user's own.
 - Accepted over-blocking, named: a session reformat touching a
