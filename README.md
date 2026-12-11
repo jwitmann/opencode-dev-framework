@@ -32,7 +32,7 @@ gate blames each Semgrep finding, session-attributed findings block
 
 | | Pure ODF | ODF with Semgrep |
 |---|---|---|
-| Install | [`opencode-dev-framework`](https://www.npmjs.com/package/opencode-dev-framework) | core **plus** [`opencode-dev-framework-semgrep`](https://www.npmjs.com/package/opencode-dev-framework-semgrep) (listed after core) |
+| Install | [`opencode-dev-framework`](https://www.npmjs.com/package/opencode-dev-framework) | core **plus** [`opencode-dev-framework-semgrep`](packages/odf-semgrep/README.md) (listed after core; not yet on npm) |
 | Scanner | none required | Semgrep CLI, pinned like any dev dependency |
 | Attribution (`gate.attribution`) | fails closed (registry ships empty) | `sarif` / `semgrep-json` / `eslint-json` resolve through the companion |
 

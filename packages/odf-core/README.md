@@ -99,8 +99,8 @@ compatible third-party goal provider is loaded (verified with
 Full Pi reference: [`docs/user/pi.md`](https://github.com/jwitmann/opencode-dev-framework/blob/main/docs/user/pi.md).
 
 **With Semgrep findings:** add the
-[`opencode-dev-framework-semgrep`](https://www.npmjs.com/package/opencode-dev-framework-semgrep)
-companion plugin (listed after core) and the gate blames each scanner
+[`opencode-dev-framework-semgrep`](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-semgrep/README.md)
+companion plugin (listed after core; not yet on npm) and the gate blames each scanner
 finding — session-attributed findings block, foreign ones notify.
 [Recipe](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-semgrep/docs/semgrep-recipe.md).
 
