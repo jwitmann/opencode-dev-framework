@@ -44,6 +44,7 @@
     "agents",
     "semgrep",
     "sarif",
+    "eslint",
     "quality-gates"
   ],
   "dependencies": {
