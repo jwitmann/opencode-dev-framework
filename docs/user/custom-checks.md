@@ -8,6 +8,23 @@ to it unchanged. The plugin ships no project rules and bundles no
 checkers; teams bring their own, installed as project dependencies
 like any other tool.
 
+## Two tiers: personal recipe vs team setup
+
+- **Personal (hobbyist) tier.** Chain the checker into the gate
+  command and stop there — one line, blocks on everything. Correct
+  on a repo where every finding is yours by definition:
+  attribution would be machinery with no problem to solve.
+- **Team tier.** When the gate first blocks you on someone else's
+  commit, graduate: pin a baseline tag and add the
+  `gate.attribution` block (plan 41), so foreign findings become
+  notices instead of blocks. The recipes below are tier 1; the
+  Semgrep recipe carries the tier-2 pointer.
+
+Graduate when the window contains other authors — not before.
+Running team machinery on a personal repo is cost without a
+problem; running the personal recipe on a team repo is blame
+without attribution.
+
 ## The pattern
 
 Chain the checker into the gate command whose failure should block.
