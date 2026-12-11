@@ -60,6 +60,13 @@ Thicken the machine brief, thin the agent loop. Five moves:
    their seams. No OpenCode-only mechanism in shared code; where no UI
    seam exists the fallback is today's behavior (defaults + review
    flags). The skill is written seam-first, widget-second.
+6. **Semgrep init rides the same flow.** Neither the installer brief
+   nor the skill mentions semgrep today, so companion setup is fully
+   manual. Init detects semgrep in the project (config file, CI job,
+   or binary present) and the brief proposes the companion wiring
+   (translator + gate step) with trial evidence — one more option in
+   the same batched UI prompt, one more section in the same review
+   diff. No second flow, no extra round-trip.
 
 ## What stays
 
@@ -93,7 +100,9 @@ round-trip, questions only when truly blocked (batched, UI).
 ## Implementation sketch (gated on approval)
 
 - `installer.ts`: evidence-rich brief (CI verdict, scripts verbatim,
-  wrapper recipes, timestamped trials, wrapper trial-run compare).
+  wrapper recipes, timestamped trials, wrapper trial-run compare)
+  plus semgrep detection (config/CI/binary) with proposed companion
+  wiring in-brief.
 - `project-config/SKILL.md`: verify-semantics-don't-rerun contract,
   assumptions-in-diff default, single batched host-rendered prompt
   for blockers only.
