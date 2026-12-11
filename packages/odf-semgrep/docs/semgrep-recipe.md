@@ -123,6 +123,12 @@ present:
 The row is still one finding per line, still greppable by the
 `path:startLine` prefix — the suffix only narrows the location.
 
+Snippet availability differs by producer format (live-observed with
+semgrep 1.189.0, 2026-12-11): `--sarif` embeds the matched region
+text with no login, while `--json` redacts `extra.lines` as
+`requires login` on logged-out runs and the translator passes that
+through verbatim. Prefer `sarif` when snippet content matters.
+
 Any producer speaking file/line/columns can ride the same ports.
 ESLint's JSON formatter is the second registered interchange
 format (`format: eslint-json`):
