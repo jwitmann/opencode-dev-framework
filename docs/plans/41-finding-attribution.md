@@ -135,8 +135,8 @@ findings found).
    parsed regardless; producer *failure* is defined as
    spawn-failure / timeout / empty stdout / unparseable stdout,
    any of which → block.
-3. Ports first (two-package seam, plan-36 direction): translator
-   + runners live in `src/scanners/semgrep.ts`, implementing core
+3. Ports first (two-package seam, plan-36 direction): the translator
+   and runners live in `src/scanners/semgrep.ts`, implementing core
    ports — `FindingsProducer` (→ finding list) and `BlameRunner`
    (lines → author-times), both declared in `src/core/attribution.ts`
    alongside the pure split rule. The harness programs to the ports
