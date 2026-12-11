@@ -29,3 +29,7 @@ removed; prompts and outcomes verbatim.
   `make release-tag` baseline process, `--refresh` re-proving the pipe,
   and the clean-tree trial PASS that proves the empty-findings
   contract.
+- [Semgrep loaded triage on a live project](semgrep-loaded-triage.md) —
+  281 registry findings on a real Go service grouped, fixture-excluded,
+  second-opinioned, and dispositioned with reasoned suppressions before
+  tagging `v0.1.0`; the loaded complement to the quiet-gate session.
