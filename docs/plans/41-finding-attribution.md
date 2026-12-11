@@ -2,7 +2,8 @@
 
 Kind: detailed implementation plan (DRAFT — awaiting user approval;
 not gospel until approved). Details plan-36 Feature F (PROPOSAL
-spec, 2026-12-11, reviewer-reconciled).
+spec, 2026-12-11, reviewer-reconciled). Plan reviewed 2026-12-11
+(code-reviewer + pattern-guardian); all findings reconciled below.
 
 ## Status
 
@@ -33,98 +34,173 @@ findings, foreign listed as non-blocking context.
    session start, producer failure/timeout → today's behavior
    (block). Attribution can only downgrade block → notice when it
    affirmatively proves all blocking findings foreign.
-2. Ordering: baseline (plan 38) evaluates first; attribution runs
-   only on still-blocking failures. Advisory never blocks
-   (downgrades to notice regardless).
+2. Ordering: baseline (plan 38) evaluates first, then the plan-34
+   notice precedes F attribution; attribution runs only when
+   `gateFailed && !reviewMissing && !preflightOpen && !weakened`
+   (mirroring the baseline guard — a foreign-findings pass must
+   never waive review/preflight duties) and only on the blocking
+   path (`block_on_failure` true; advisory/off never invoke the
+   producer — same consultation rule as baseline, no new code).
 3. Foreign is always named (rule, file, line, blaming commit/time) —
    never silent.
 4. Abort-safety: producer and blame runs thread `deps.signal` and
    participate in the existing failure-memo rollback (no cache
    advancement on abort).
 
-## Config (`src/core/config.ts`)
+## Config (`src/core/config.ts`, `src/core/types.ts`)
 
 ```yaml
 gate:
   attribution:
     findings: false        # default off; absent section = off
-    producer: "semgrep scan --sarif --quiet --baseline-commit <tag> --config auto"
+    producer: "git add -A && semgrep scan --sarif --quiet --baseline-commit v1.20.0 --config auto"
     format: sarif          # sarif | semgrep-json, default sarif
+    step: test             # gate step whose failure arms the producer, default test
 ```
 
-- Zod: `attribution` object optional; `findings` boolean default
-  `false`; `format` enum default `"sarif"`.
-- Validation (fail-closed at load, same posture as
-  `gate.baseline.checks` lint): `findings: true` without `producer`
-  → config error naming the missing key. Unknown `format` → zod
-  error as today.
-- Timeout: reuse `gate.timeout`. Profiles: standard/strict split;
-  advisory → notice-only (existing profile contract, no new code).
+- `src/core/types.ts`: `AttributionConfig` interface
+  (`findings: boolean`, `producer: string`, `format:
+  "sarif" | "semgrep-json"`, `step: string`) + optional
+  `GateConfig.attribution`, placed after `baseline`.
+- Schema fields stay `.optional()`; defaults live in
+  `resolveConfig` as inline literals next to the baseline block
+  (`findings: raw.gate?.attribution?.findings ?? false`,
+  `format: … ?? "sarif"`, `step: … ?? "test"`).
+- Validation (fail-closed at `resolveConfig`-time throw, next to
+  `assertBaselineChecks` — the single choke point):
+  `findings: true` without `producer` → config error naming the
+  missing key.
+- Nested-only config (plan-38 precedent): no flat
+  `gate_attribution_*` keys; add a test asserting a flat key is
+  ignored. No installer scaffold entry (deliberately omitted —
+  unlike `findings_budget`, this needs a team-specific producer
+  string no scaffold can guess); `configuration.md` entry yes.
+- Timeout: reuse the exact `gate.ts` expression (falls back to
+  `DEFAULT_GATE_TIMEOUT_SECONDS` when `gate.timeout` is unset —
+  never bare `gate.timeout`, which is `undefined` = wait forever).
+
+**Why a separate key (recorded decision).** `producer` is not a
+second way to declare a command — raw shell strings through `run`
+are how this codebase declares all commands
+(`gate.acceptance[].command` precedent). It is a separate key
+because `commands.*` cannot express its contract: (1) structured
+stdout for machine parsing, not human prose (parsing SARIF out of
+mixed test output would be scraping); (2) failure-only timing (a
+scan costs seconds–minutes; verdict commands run every idle);
+(3) distinct failure semantics (producer failure → block for
+*unattributable*, vs verdict failure → block for *failed* —
+merging them makes a broken scanner indistinguishable from
+findings found).
 
 ## Algorithm (harness, `evaluateCompletion` failure path)
 
-1. Gate fails and baseline did not accept the pair (existing code
-   untouched up to this point).
-2. If `gate.attribution?.findings !== true` → today's block. Else
-   run `producer` via `run` in `directory` with `gate.timeout` and
-   `deps.signal`; capture stdout.
-3. Translator (new, `src/core/findings.ts`): parse stdout per
-   `format` → finding list `{ path, startLine, endLine, ruleId,
-   message }`. Parse failure → block (contract 1). Empty list →
+1. Gate fails; baseline did not accept the pair; conjunction
+   `gateFailed && !reviewMissing && !preflightOpen && !weakened`
+   holds; the failed-step set includes the `step`-named gate step
+   (else skip — a typecheck failure must not fire a Semgrep
+   producer).
+2. Run `producer` via `run` in `directory` with the gate timeout
+   expression and `deps.signal`; capture stdout. String→argv via
+   `splitCommand` (shell-less, same as every config command —
+   no shell, no pipes/redirects/globs); `{files}` and all
+   substitution tokens are rejected in `producer` (blame needs
+   full-tree scans; `<tag>`-style text is literal user config).
+   Exit code is ignored (accept 0 and 1 at minimum) — stdout is
+   parsed regardless; producer *failure* is defined as
+   spawn-failure / timeout / empty stdout / unparseable stdout,
+   any of which → block.
+3. Translator (new, `src/core/attribution.ts` — attribution-input
+   only, explicitly not the Phase-2 span-display bridge): parse
+   stdout per `format` → finding list `{ path, startLine,
+   endLine, ruleId, message }`. Parse failure or empty list →
    block (the gate failed for a reason; unattributed output proves
    nothing — fail-closed).
-4. For each finding, `git blame --porcelain -L <line>,+<lines>
-   HEAD -- <path>` (porcelain carries `author-time` directly —
-   pins the spec's author-time rule at the command level).
-   Same-revision invariant: blame `HEAD` after the recipe's
-   `git add` (the producer command itself stages, per the worked
-   session); document that producer commands must stage-then-scan.
-   Blame failure for a finding → that finding session-attributed.
-5. Compare author-time < sessionStart (seconds precision, ties →
-   session): older → foreign, else session-attributed.
-   `Not Committed Yet` lines → session-attributed.
-6. All foreign → pass-with-note: summary names each foreign finding
-   (rule, file:line, blaming commit/time) + `gate-counters` marker
-   (e.g. `attributed: "foreign"`, mirroring `baselined`).
+4. For each finding, `git blame --porcelain -L
+   <start>,+<lines> -- <path>` against the **worktree** (no
+   revision argument — pinned). Rationale: `blame HEAD` reads the
+   commit, not the scanned tree — staged-but-uncommitted session
+   lines would blame to old commits → foreign → fail-open. The
+   worktree blame covers session-committed lines too, so it
+   strictly dominates. Porcelain carries `author-time` directly
+   (pins the spec's author-time rule at the command level).
+   Same-tree guard: stat blamed files at scan time; re-stat before
+   blame; changed mtime → that finding session-attributed
+   (fail-closed over the scan/blame race — a session edit landing
+   between scan and blame could otherwise shift `-L` windows onto
+   old foreign lines, the fail-open direction).
+5. Compare author-time < sessionStart with seconds precision:
+   floor the session start (`Math.floor(startMs/1000)` — floor,
+   never round/ceil, which would flip ties); ties → session.
+   Older → foreign, else session-attributed. `Not Committed Yet`
+   lines → session-attributed.
+6. All foreign → pass-with-note through the SAME finalizer
+   code path as the baselined pass (shared helper parameterized
+   by note text + `extra` marker — not a copied parallel
+   implementation; any future change to pass-state ops lands once
+   and covers both): tracker file removal, `blockCounts.clear`,
+   failure-memo reset, pass-cache invalidation (the tree is still
+   red so the cache must not populate), per-await abort checks
+   routing through `cancelled()`/`cancelPolicyMutation`,
+   `emitCounters` with the extended `extra` param below.
+   Summary names each foreign finding (rule, file:line, blaming
+   commit/time). Marker: extend the existing `emitCounters`
+   `extra` param (`attributed?: true`, set only on the all-foreign
+   pass — mixed-case counters stay unchanged, mirroring how
+   `baselined?: true` keeps non-baselined lines byte-identical).
    Any session-attributed → block naming exactly the session
    findings; foreign listed below as non-blocking context.
 7. Session start: extend `SessionActivity` with `startedAt: number`
-   (set at `markSessionCreated`, never overwritten; first
-   observation wins). Missing map entry or missing timestamp →
+   (set at `markSessionCreated`, never overwritten —
+   first-observation-wins, mirroring its existing duplicate-never-
+   erases semantics). Missing map entry or missing timestamp →
    all session-attributed (contract 1). This is new state but not
-   new retained paths (spec §State holds).
+   new retained paths (spec §State holds). Plumbing: new
+   `CompletionDeps.sessionStartedAt` accessor, populated per
+   adapter — OpenCode from the `session.created` boundary;
+   DSH/Pi from their session-start boundaries (same
+   first-observation-wins). Adapters without a start boundary
+   record first observation; until wired, they fail closed
+   (missing → block), and the plan must not claim they inherit
+   until their wiring tests land.
 
 ## Notice delivery
 
-New outcome string (e.g. `foreign-findings`) + new message builder
+New outcome string `foreign-findings` + new message builder
 (rule/file/line/commit), delivered through the existing
-foreign-dirty-notice contract: warn log with outcome marker,
-`gate-counters` entry, once-per-session-per-finding-set dedupe, no
-continuation/prompt/steer. No second notify path (pattern-guardian
-finding 2).
+foreign-dirty-notice contract (warn log with outcome marker,
+`gate-counters` entry, no continuation/prompt/steer) — a new enum
+value, not a new notify path. Dedupe reuses the shared
+`noticeKeys` map with a namespaced key domain (`attribution:…`
+prefix vs the existing path-set keys — one map, two non-colliding
+domains, stated explicitly).
 
 ## Adapters
 
-Harness-level change → OpenCode/DSH/Pi inherit. Each adapter's
-existing attribution/notice tests extended with one F case (all
-harness logic stays in core; adapters only carry the verdict).
+Harness-level verdict logic is shared, but startedAt wiring is
+per-adapter (step 7): OpenCode, DSH, and Pi each need the
+`sessionStartedAt` population plus one wiring test. DSH/Pi are
+in scope for this plan, not a follow-up — the §Adapters section
+may not claim inheritance until those tests exist.
 
-## Tests (stubbed `HostContext`, no real git — same as all harness tests)
+## Tests (`tests/attribution.test.ts` — new; NOT `findings.test.ts`,
+## which plan 40 owns)
 
-- `findings.test.ts` (new): translator unit tests — SARIF sample
-  (from the worked session), semgrep-JSON sample, malformed input
-  → error; multi-line region → start..end lines.
-- `harness` attribution tests (extend existing file): all-foreign
-  → pass-with-note (stub producer stdout + blame porcelain with
-  old author-times); mixed → block names session findings only;
-  blame failure → block; empty producer output → block; producer
-  timeout → block; missing session start → block; `findings: true`
-  without `producer` → config load error.
-- Fail-before: write translator + rule tests first against stubs
-  returning the worked-session SARIF; they fail (no module), then
-  pass.
-- No live-git tests (the worked session is the live evidence for
-  scanner semantics; unit tests pin our logic).
+Translator unit tests (SARIF sample from the worked session,
+semgrep-JSON sample, malformed → error, multi-line region →
+start..end). Harness integration (stubbed `run` multi-dispatch,
+no real git): all-foreign → pass-with-note with state-ops parity
+(block counts cleared, tracker files removed, memo cleared,
+cache invalidated, counters marker present); mixed → block names
+session findings only; blame failure → block; empty producer
+output → block; exit-1-with-valid-SARIF → still attributes;
+blame argv assertion (no rev, `-L` spans full region, parsed on
+author-time); tie → session with floored start; multi-line region
+with one session line → session; advisory gate failure →
+producer never invoked; second identical idle → silent via
+dedupe; `findings: true` without `producer` → config load error;
+flat `gate_attribution_*` key ignored.
+Fail-before: canned old/new author-times flipping the verdict
+(the genuine fail-before is rule logic, not a missing module).
 
 ## Docs
 
@@ -144,10 +220,10 @@ abort/rollback participation).
 
 ## Open items for sign-off
 
-1. Producer-as-shell-command (chosen) vs structured producer
-   plugin API — shell keeps the gate core untouched and matches
-   every other gate input; confirm.
-2. `gate.attribution.findings/producer/format` key shape — confirm
-   or rename.
-3. Empty-producer-output → block (chosen, fail-closed) vs notice —
-   confirm the conservative read.
+1. Producer-as-shell-command — confirmed by review
+   (`acceptance[].command` precedent); closed unless objected.
+2. `gate.attribution.findings/producer/format/step` key shape —
+   confirm or rename (`step` is new since the last draft: arming
+   key, default `"test"`).
+3. Empty-producer-output → block (fail-closed) — confirm the
+   conservative read.
