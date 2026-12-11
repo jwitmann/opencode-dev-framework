@@ -6,6 +6,69 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [v1.21.0] - 2026-12-11
+
+### Features
+
+- span-bridge attribution rows plus eslint-json interchange translator ([`2e86d50`](https://github.com/jwitmann/opencode-dev-framework/commit/2e86d50a7eb9dd7111ceee4b060b0864f90caa95))
+- df-init trials stamp ranAt; fresh PASS is evidence, don't re-run ([`dbf2c2d`](https://github.com/jwitmann/opencode-dev-framework/commit/dbf2c2dee3e939f686f7a325bd3dd5189df3b257))
+- add companion DSH/Pi entries with three-host install docs ([`b8e4c1c`](https://github.com/jwitmann/opencode-dev-framework/commit/b8e4c1c80bb5257f572f0e71f94bc71533c47bf5))
+- add /df-init-semgrep semgrep attribution bootstrap ([`5dd1baf`](https://github.com/jwitmann/opencode-dev-framework/commit/5dd1bafd7b28cb6a861f193ec1d2dec7c6c227ea))
+- add --refresh to df-init-semgrep for tag/rule re-sync ([`9a5183c`](https://github.com/jwitmann/opencode-dev-framework/commit/9a5183c09ce262d1a74e5e68fe8c918e6487a4d1))
+
+### Fixes
+
+- preload companion translators in df init-semgrep CLI ([`b148c63`](https://github.com/jwitmann/opencode-dev-framework/commit/b148c63ebac77db0bbad44b98ad1557c1adcca6a))
+- honor SARIF suppressions in sarif translator ([`a155d07`](https://github.com/jwitmann/opencode-dev-framework/commit/a155d07c560c548cddec3abca6162296b736ba79))
+- valid-but-empty findings output is success-with-zero, not an error ([`09477e4`](https://github.com/jwitmann/opencode-dev-framework/commit/09477e4052cdfe651f9dee7253746cb8a72281da))
+
+### Documentation
+
+- propose Phase 52 semgrep companion capabilities (plan 43) ([`3ce738e`](https://github.com/jwitmann/opencode-dev-framework/commit/3ce738e7e71820d672df9b9d9eaad36b7f57bb9c))
+- 52.2 worked recipe, semgrep --error enforcement re-proven on 1.20.0 tree ([`3e77fa9`](https://github.com/jwitmann/opencode-dev-framework/commit/3e77fa966772da3e6c95c625c7a2bbe94365458e))
+- 52.2 silent-pass half fully observed (PASS with finding on screen) ([`4cc715f`](https://github.com/jwitmann/opencode-dev-framework/commit/4cc715f5be0871bcb9fc6f6107c0eeedeb26a533))
+- companion README front door plus formats table and row grammar ([`287550a`](https://github.com/jwitmann/opencode-dev-framework/commit/287550abfdbfe66a8e7a3e822461a1b2cc7189af))
+- 52.2 DONE marker plus three-format enumeration hygiene ([`81d0724`](https://github.com/jwitmann/opencode-dev-framework/commit/81d0724b73b215eb60805dabc27d93c5f29e8738))
+- link edition names to their detailed READMEs ([`2b4f57a`](https://github.com/jwitmann/opencode-dev-framework/commit/2b4f57a74f00bf730dd24b05ba6b9ec0a1e84054))
+- point companion links at GitHub README until npm publish ([`2aed6a3`](https://github.com/jwitmann/opencode-dev-framework/commit/2aed6a3ee93acbd26f8d59ce1f05f1b262e777ef))
+- npm-safe absolute links in companion README ([`f2a103d`](https://github.com/jwitmann/opencode-dev-framework/commit/f2a103de974c07419f193157c2ef09abb276a152))
+- host-neutral install in companion README, DSH first ([`859b6d6`](https://github.com/jwitmann/opencode-dev-framework/commit/859b6d632de3a8f47120343d9d874024873a0a5c))
+- per-host install with equal detail on front page ([`cf2f303`](https://github.com/jwitmann/opencode-dev-framework/commit/cf2f303cdececa0a0ef4eec40793f5366509b956))
+- honest companion install, OpenCode manager CLI plus verified coverage ([`15c649b`](https://github.com/jwitmann/opencode-dev-framework/commit/15c649b96a5fd58b586b1ac808c8707f0c3374f7))
+- attribution block out of Install into its own Configuration section ([`4c5d71c`](https://github.com/jwitmann/opencode-dev-framework/commit/4c5d71c2e3baaf6edc0be7e60cbdfa6531afa16f))
+- restore DSH/Pi install subsections with coverage note ([`94fc393`](https://github.com/jwitmann/opencode-dev-framework/commit/94fc39357f2c5281deba0ee3660e16fcf57da450))
+- companion install blocks match core Requires-commands-ref pattern ([`0c942d9`](https://github.com/jwitmann/opencode-dev-framework/commit/0c942d91a38def6c2a8a7ea960bec279cd90c6da))
+- per-host live-verification status in companion install ([`c7afe8f`](https://github.com/jwitmann/opencode-dev-framework/commit/c7afe8f30afbfd58b54ae70e4e0d8da741c7626e))
+- pin v2.5.1 in companion verification claims ([`79932b1`](https://github.com/jwitmann/opencode-dev-framework/commit/79932b1b6399350fed59ec73bdaf26cc0c177d39))
+- pain-first hook line in companion README ([`22fac8e`](https://github.com/jwitmann/opencode-dev-framework/commit/22fac8e141f41bb8c02c9ce0721cda6857c042d6))
+- hook line on the Semgrep edition row ([`1de7aa7`](https://github.com/jwitmann/opencode-dev-framework/commit/1de7aa71d492e203d2a89e7ddcd2c8d3303e6210))
+- core plus scanner companion instead of peer editions ([`0f3718f`](https://github.com/jwitmann/opencode-dev-framework/commit/0f3718fe98b0f474f2fc5576dbbf37865dd459db))
+- single core README at root, shipped to npm via prepack ([`0492401`](https://github.com/jwitmann/opencode-dev-framework/commit/0492401af21ed4c7f61cf1bcf68b33498db4834c))
+- restore core/companion overview table with core-first framing ([`29e9866`](https://github.com/jwitmann/opencode-dev-framework/commit/29e98661adf5f4bae0b382a07795b58554da6a7e))
+- link the companion hook line to its README ([`619d8cf`](https://github.com/jwitmann/opencode-dev-framework/commit/619d8cf1d4a125c75082672f53bd036887bb8c46))
+- dogfood -> dogfooding in docs index ([`e08c8cf`](https://github.com/jwitmann/opencode-dev-framework/commit/e08c8cf60ea4c9abbbd7b1770930dc9749290d05))
+- doors as sections in docs index ([`8d842e5`](https://github.com/jwitmann/opencode-dev-framework/commit/8d842e568f7e434f3cc0e68d521b4332163799b8))
+- commands page defers to README table ([`0cbfb4d`](https://github.com/jwitmann/opencode-dev-framework/commit/0cbfb4dd5f182ccb6ea384804d338ebf3e463e7b))
+- general front README, harness table homed in enforcement ([`73b4e3a`](https://github.com/jwitmann/opencode-dev-framework/commit/73b4e3a90d0d010a078369f73bb2c058b052614d))
+- graph fallback path and verify label ([`73e832f`](https://github.com/jwitmann/opencode-dev-framework/commit/73e832f0746e46207b7c740bebaa0597cba025e9))
+- companion attribution graph with SVG ([`4af10f5`](https://github.com/jwitmann/opencode-dev-framework/commit/4af10f5d5afdacd3192d4e4fa3fe71a4b5dbdea6))
+- add plan 44 PROPOSAL for frictionless init ([`f6a9109`](https://github.com/jwitmann/opencode-dev-framework/commit/f6a91098f45cdfc48710e3b9d759fb7da7bc1e31))
+- fold semgrep init into plan 44 ([`d59b313`](https://github.com/jwitmann/opencode-dev-framework/commit/d59b313d4c279ea018c6b4b459a98e37a5d4bf25))
+- note rebuild-while-serving plugin load race ([`36b82ca`](https://github.com/jwitmann/opencode-dev-framework/commit/36b82ca0db128f18e9c09ca92820d99f4ff6891e))
+- resolve all plan 44 open questions; drop command-cap, same-review hardening ([`ef249f9`](https://github.com/jwitmann/opencode-dev-framework/commit/ef249f9c3dfa73488034fa7e804f1c9db4f202d2))
+- record DSH repoint and headless live proof post-refactor ([`e0ec8a8`](https://github.com/jwitmann/opencode-dev-framework/commit/e0ec8a8bdf3e437dc0017f85a90c7035e249cc7a))
+- bump live-verified host versions (opencode v2.5.1, pi 1.9.0) ([`b3935e4`](https://github.com/jwitmann/opencode-dev-framework/commit/b3935e48afcd8ba7be7f5bce5a083a7d0539ec98))
+- semgrep snippet availability differs by format (sarif needs no login) ([`08a2c6b`](https://github.com/jwitmann/opencode-dev-framework/commit/08a2c6b8276a3395c302ee51afbc1d5333063d19))
+- companion DSH/Pi sections state true load status (no entry point yet) ([`51f8855`](https://github.com/jwitmann/opencode-dev-framework/commit/51f8855bf0147d801ff8fce320ebdbae4c2b104b))
+- worked session — semgrep quiet gate on a live project ([`9247425`](https://github.com/jwitmann/opencode-dev-framework/commit/9247425c29f463257542a4cf92b461635d46ed83))
+- release audit — refresh, suppression steer, empty-split, npm qualifier ([`fd11e09`](https://github.com/jwitmann/opencode-dev-framework/commit/fd11e095cfcc73482d74ca8870934737cc6edf27))
+
+### Other
+
+- add eslint keyword to semgrep companion ([`0a554ee`](https://github.com/jwitmann/opencode-dev-framework/commit/0a554ee0c69c738f6232806299e11d87e349aa90))
+- share native-shape sniff between loader, ignores, and semgrep init ([`5409b7d`](https://github.com/jwitmann/opencode-dev-framework/commit/5409b7d35e0875e8db814a8d7577614ac77c2670))
+- pre-release tooling fixes — per-package mutation runs, lock re-sync, hermetic tmpdir tests ([`c03e61b`](https://github.com/jwitmann/opencode-dev-framework/commit/c03e61bcf451059f67a63737234275d6c03a2907))
+
 ## [v1.20.0] - 2026-12-11
 
 ### Features

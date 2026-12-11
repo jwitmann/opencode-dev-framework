@@ -53,7 +53,7 @@
     "quality-gates"
   ],
   "dependencies": {
-    "opencode-dev-framework": "^1.20.0"
+    "opencode-dev-framework": "^1.21.0"
   },
   "peerDependencies": {
     "@opencode/plugin": "^2"
