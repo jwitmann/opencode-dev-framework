@@ -29,7 +29,7 @@ you chain in — exit code is the contract). Install:
 [`opencode-dev-framework` on npm](https://www.npmjs.com/package/opencode-dev-framework),
 per host below.
 
-**Core with the scanner companion** — stop failing your agent for findings it didn't introduce. Core plus scanner-finding attribution: the
+**Core with the [scanner companion](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-semgrep/README.md)** — stop failing your agent for findings it didn't introduce. Core plus scanner-finding attribution: the
 gate blames each Semgrep finding, session-attributed findings block
 (named in the block), foreign ones become a notice and never block.
 
