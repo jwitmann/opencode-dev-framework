@@ -2379,6 +2379,32 @@ tag should escalate warn → block (a verdict against the wrong baseline
 is wrong, not just stale — refusing to judge until `--refresh` re-runs
 may be the honest move).
 
+## Possible direction: monorepo / multi-config attribution (2026-12-12, uncommitted)
+
+Demand-gated: wait for a concrete monorepo user asking for it. Recorded
+so the shape survives, not as a commitment. Today's `gate.attribution`
+is one block — one `check`, one `producer`, one repo-wide verdict —
+which assumes one language, one scanner, one reasonably-sized tree.
+Monorepos/polyglot repos break all three: a TS-tuned scanner says
+nothing about the Go service next door (coverage claim is fiction
+outside the tool's language), and scanning 12k files to attribute a
+three-file session is the semguard-OOM story retold (see the per-package
+scoping caveat in `docs/user/custom-checks.md`). The direction: the
+block becomes a list, each entry with its own scope (directory and/or
+language) plus its own `check`/`producer`; at gate time run only blocks
+whose scope intersects the session's changed files, combine fail-closed
+(any block fails → gate fails). Calibration, discussed 2026-12-12: not
+a refactor — the check→producer→translator→blame→verdict pipeline is
+reused untouched, run N times with verdicts ANDed. The work is wide but
+shallow: config schema (single → scoped list, back-compat), a
+scope-matcher (changed-files ∩ scope, semantics for untouched scopes),
+per-block reporting (gate output, `/df-status`), scoped init wiring, and
+baselines × N — coupled to the stale-baseline entry above, which this
+multiplies. It cannot be sliced painlessly (selection, init, baselines
+must land together to make sense), and the hard question — what scopes
+look like — falls out of a real tree, not abstract design. So: no design
+without a requesting user and their repo.
+
 ## References
 
 - OpenCode plugin docs: <https://opencode.ai/docs/plugins>
