@@ -49,7 +49,21 @@ the companion computes attribution mappings (mechanical); core owns
 verdict policy (thresholds: any-own-fails, all-foreign-notes) —
 judgment stays where the gate lives.
 
-## 3. Slice 1 — contract seams in core (no moves yet)
+## 3. Slice 0 — load spike (gates everything below)
+
+Precedent: plan 42 required the same falsifiable spike for
+translator co-loading. PASS is defined as: real `opencode` boot
+with companion listed FIRST lists both plugins in its plugin log
+AND core setup observes registered flows (registry non-empty at
+command-registration time). DSH/Pi: discover each host's
+side-effect-load mechanism and record whether companion-first
+ordering is expressible there at all. If the spike fails on a
+host, that host keeps today's behavior (commands registered,
+precheck refuses with guidance) — same absence semantics, weaker
+invisibility — and the plan records per host which one held. No
+later slice starts on a failed spike.
+
+## 4. Slice 1 — contract seams in core (no moves yet)
 
 Flow registry beside the translator one in
 `packages/odf-core/src/core/attribution.ts`:
@@ -110,7 +124,7 @@ Fail-before tests (core): unregistered label returns undefined; last
 registration wins; adapter dispatch with an absent flow degrades
 exactly as today (precondition refusal path, not a throw).
 
-## 4. Slice 2 — move flows + machinery + tests to the companion
+## 5. Slice 2 — move flows + machinery + tests to the companion
 
 Move `packages/odf-core/src/core/{tsc,eslint,semgrep,attribution}-init.ts`
 to `packages/odf-attribution/src/init/` (same filenames; machinery
@@ -163,26 +177,30 @@ module stays host-free (importing it pulls no `@opencode/plugin` —
 enforced by a test importing it in isolation). Companion suite:
 moved flow tests green; core suite: minus moved files, still green.
 
-## 5. Slice 3 — move the analysis bulk behind the evaluator contract
+## 6. Slice 3 — move the analysis bulk behind the evaluator contract
 
 Companion implements `AttributionEvaluator`: run producer through
-the passed `run`, translate via the registry, acquire/parse blame,
-compute the own/foreign/unattributable split, return labels. Core
-harness keeps guard + lookup + fold — verdict policy untouched;
-finding/notice keys stay un-namespaced and notice assembly stays
-byte-identical (Plan 47 adds entry namespacing later).
+the passed `run`, translate via the registry, blame through core's
+runner and shared parse helpers (plan 42: the git blame runner
+stays core — generic git, not scanner knowledge), compute the
+own/foreign/unattributable split, return labels. Core harness keeps
+guard + lookup + fold — verdict policy untouched; finding/notice
+keys stay un-namespaced and notice assembly stays byte-identical
+(Plan 47 adds entry namespacing later).
 
 Parity requirement (the slice's proof): same fixture, same verdict
 before and after. The moved suites passing unchanged plus adapter
 gate tests repointed at the evaluator *are* the parity proof — any
-verdict difference fails the gate. Fail-before tests: evaluator
+verdict difference fails the gate. Core harness tests stub the
+evaluator (mirroring the plan-42 translator-stub precedent:
+test-registered, never the moved one). Fail-before tests: evaluator
 absent mid-gate with a wired block → falls through to block on the
 check's original merits, exactly as today's unregistered-format
 path (`harness.ts:2357-2367`): not a throw, not silent green.
 Evaluator throws mid-gate → fail-closed (gate blocks), same as a
 crashing producer today.
 
-## 6. Slice 4 — docs + live matrix
+## 7. Slice 4 — docs + live matrix
 
 - Root README + install docs: attribution (wiring + blame) requires
   the companion; core-alone lists no init commands and runs no
@@ -194,7 +212,7 @@ crashing producer today.
   baseline. Record version + date + evidence location per the
   evidence bar.
 
-## 7. Verification (per slice, per `AGENTS.md`)
+## 8. Verification (per slice, per `AGENTS.md`)
 
 `npm run check`, `lint:md` (touched Markdown), `lint:dup`
 (zero-tolerance on `src/` — a move is delete+add, not copy; flag any
@@ -202,18 +220,18 @@ dup hit as a real finding), `typecheck` (both packages, including
 cross-package interface conformance), `test` (both suites), `build`
 (both `dist/`s). One full gate run per finished slice batch, log
 saved and reused for views. Each slice commits independently
-revertible (slices 2–3 are delete+add moves; revert = move back,
+revertible (slices 2–4 are delete+add moves; revert = move back,
 suites prove it). Fresh review artifact per change batch
 with the battery ledger; docs-only batches get `lint:md` only.
 
-## 8. Sequencing
+## 9. Sequencing
 
 This lands before any Plan 47 implementation: list-writing front ends
 get built once, in their final home, not moved twice. No shared
 files with Plan 47 change meaning — Plan 47 stays a pure direction
 plan until its own APPROVED detailed plan is commissioned.
 
-## 9. Decided (were open, resolved 2026-12-12)
+## 10. Decided (were open, resolved 2026-12-12)
 
 - Companion layout: `src/init/` directory (mirrors `scanners/`;
   machinery alongside its only consumers).
