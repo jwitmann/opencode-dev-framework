@@ -10,6 +10,7 @@ import {
   parseIgnoreArgs,
   parseIgnoreToolInput,
   parseSemgrepInitArgs,
+  parseTscInitArgs,
   runBaselineCommand,
   verifyGate,
 } from "../src/core/commands";
@@ -456,6 +457,21 @@ describe("parseSemgrepInitArgs", () => {
     expect(() => parseSemgrepInitArgs("some-dir")).toThrowError(
       "Unexpected /df-init-semgrep argument",
     );
+  });
+});
+
+describe("parseTscInitArgs", () => {
+  it.each([[""], ["df-init-tsc"], ["  "]])("leaves refresh off on %j", (raw) => {
+    expect(parseTscInitArgs(raw)).toEqual({ refresh: false });
+  });
+
+  it.each([["--refresh"], ["df-init-tsc --refresh"]])("refreshes on %j", (raw) => {
+    expect(parseTscInitArgs(raw)).toEqual({ refresh: true });
+  });
+
+  it("rejects unknown arguments", () => {
+    expect(() => parseTscInitArgs("--force")).toThrowError("Unexpected /df-init-tsc argument");
+    expect(() => parseTscInitArgs("some-dir")).toThrowError("Unexpected /df-init-tsc argument");
   });
 });
 

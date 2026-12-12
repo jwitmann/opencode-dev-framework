@@ -119,8 +119,8 @@ companion module. They open instantly and **never** feed text back to the LLM:
   switches directly with a toast instead of opening the picker.
 - `/df-verify` — manual gate result in a pass/fail modal dialog.
 
-`/df-init`, `/df-init-semgrep`, `/df-update`, `/df-ignore`, and `/df-goal` are server-side commands.
-`/df-init`, `/df-init-semgrep`, and `/df-update` use the server command API and return work to the session rather
+`/df-init`, `/df-init-semgrep`, `/df-init-tsc`, `/df-update`, `/df-ignore`, and `/df-goal` are server-side commands.
+`/df-init`, `/df-init-semgrep`, `/df-init-tsc`, and `/df-update` use the server command API and return work to the session rather
 than displaying a modal:
 
 - `/df-init` scaffolds and trial-runs the project setup, then hands the wizard
@@ -132,6 +132,11 @@ than displaying a modal:
   already-wired project reports status instead of touching anything.
   `--refresh` re-syncs a wired block after tagging a release or adding
   local rules.
+- `/df-init-tsc` wires a tsc findings producer (preconditions,
+  trial-run, attribution block) and hands the report to the agent; an
+  already-wired project reports status instead of touching anything.
+  `--refresh` re-syncs a wired block after moving the tsconfig or
+  changing how tsc resolves.
 - `/df-update` backs up, applies all template drift, and hands the
   report to the agent through `session.prompt`; it stays silent when
   everything matches because the server command API has no result

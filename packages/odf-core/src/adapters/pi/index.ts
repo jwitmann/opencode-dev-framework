@@ -47,6 +47,7 @@ import {
   parseIgnoreArgs,
   parseIgnoreToolInput,
   parseSemgrepInitArgs,
+  parseTscInitArgs,
   runBaselineCommand,
   verifyGate,
 } from "../../core/commands.js";
@@ -2018,7 +2019,7 @@ export default function (pi: PiApi): void {
    * scaffolded-but-no-handoff error.
    */
   function deliverHandoff(
-    kind: "odf-init-brief" | "odf-update-report" | "odf-semgrep-brief",
+    kind: "odf-init-brief" | "odf-update-report" | "odf-semgrep-brief" | "odf-tsc-brief",
     text: string,
   ): void {
     pi.sendMessage({ customType: kind, content: text, display: true }, { deliverAs: "nextTurn" });
@@ -2876,6 +2877,50 @@ export default function (pi: PiApi): void {
           `df-init-semgrep failed: ${(error as Error)?.message ?? error}`,
           "error",
         );
+      }
+    },
+  });
+
+  // -- df-init-tsc ----------------------------------------------------------
+  pi.registerCommand("df-init-tsc", {
+    description:
+      "Wire a tsc findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect tsconfig/prefix, rewrite check/producer in place).",
+    handler: async (args, ctx) => {
+      try {
+        ctx.signal?.throwIfAborted();
+        const { refresh } = parseTscInitArgs(args);
+        const current = hook !== null && hook.directory === ctx.cwd ? hook : null;
+        if (current !== null) {
+          await reloadConfigIfChanged(current);
+        }
+        const { runTscInitCommand } = await import("../../core/tsc-init.js");
+        const delivered = await runTscInitCommand({
+          directory: ctx.cwd,
+          run: runOverExec(ctx, ctx.cwd),
+          delivery: undefined,
+          signal: ctx.signal,
+          refresh,
+          checkAlive: () => ctx.signal?.throwIfAborted(),
+          reload: async () => {
+            const live = hook !== null && hook.directory === ctx.cwd ? hook : null;
+            if (live !== null) {
+              // Throwing reload (not reloadNow): the command's warning
+              // path depends on the throw for broken configs.
+              await forceReloadHookConfig(live);
+            }
+          },
+          deliver: async (text) => {
+            deliverHandoff("odf-tsc-brief", text);
+          },
+          note: makeLog(ctx),
+        });
+        if (!delivered) {
+          await showText(ctx, "df-init-tsc: already wired or nothing to do.");
+        } else {
+          await showText(ctx, "df-init-tsc: wiring complete; setup report handed to the session.");
+        }
+      } catch (error) {
+        await showText(ctx, `df-init-tsc failed: ${(error as Error)?.message ?? error}`, "error");
       }
     },
   });

@@ -172,6 +172,9 @@ export function renderHelp(options?: { includeGoal?: boolean }): string {
     "/df-init-semgrep  Wire a Semgrep findings producer (attribution block, trial-run, brief; --refresh re-syncs)",
   );
   lines.push(
+    "/df-init-tsc      Wire a tsc findings producer (attribution block, trial-run, brief; --refresh re-syncs)",
+  );
+  lines.push(
     "/df-update    Apply installed-template drift now (invocation is the consent; single backup)",
   );
   lines.push("/df-help      Show this message");

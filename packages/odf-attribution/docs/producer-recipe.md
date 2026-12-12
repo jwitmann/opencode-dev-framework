@@ -172,7 +172,10 @@ gate:
 Type errors ride the same ports. `tsc --pretty false` is the fourth
 registered interchange format (`format: tsc`) — one finding per
 `path(line,col)` diagnostic, `ruleId` is the `TS` code, no snippets
-(the compiler reports locations, not regions):
+(the compiler reports locations, not regions). Mechanized by
+`/df-init-tsc` (`df init-tsc [dir]` from a shell) — same shape as the
+semgrep bootstrap: preconditions, trial-run through the real
+translator, block write, handoff:
 
 ```yaml
 # .dev-framework.yml

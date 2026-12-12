@@ -1462,6 +1462,93 @@ const plugin = Plugin.define({
       );
     }
 
+    // 3c-ter) tsc producer setup — server-side `/df-init-tsc`
+    // through `ctx.command.transform` (same shape as `/df-init-semgrep`).
+    // Runs the deterministic half in code (preconditions, detection,
+    // trial-run, attribution write) and submits the report back through
+    // `session.prompt` with the invocation delivery, so the agent does
+    // the judgment half (resolve the open questions). Unconditional
+    // registration: a project with no attribution block yet is exactly
+    // where this command runs.
+    try {
+      trackRegistration(
+        await ctx.command.transform((editor) => {
+          editor.add({
+            name: "df-init-tsc",
+            description:
+              "Wire a tsc findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect tsconfig/prefix, rewrite check/producer in place).",
+            execute: async (invocation) => {
+              if (getActiveState() !== state) {
+                throw new Error(
+                  "Cannot wire tsc attribution: the plugin session state changed " +
+                    "(teardown or reload raced the command); retry /df-init-tsc.",
+                );
+              }
+              // Interim feedback: the TUI shows nothing while the trial
+              // runs, so toast first. Best-effort — a toast failure never
+              // fails the wiring itself.
+              if (notifyToast !== undefined) {
+                await notifyToast({
+                  title: "df-init-tsc",
+                  message:
+                    "df-init-tsc: initializing — checking preconditions and trial-running tsc…",
+                  variant: "info",
+                }).catch(() => undefined);
+              }
+              const [{ runTscInitCommand }, { extractObjectiveText }, { parseTscInitArgs }] =
+                await Promise.all([
+                  import("../../core/tsc-init.js"),
+                  import("../../core/goal.js"),
+                  import("../../core/commands.js"),
+                ]);
+              const { refresh } = parseTscInitArgs(extractObjectiveText(invocation.prompt));
+              const delivered = await runTscInitCommand({
+                directory: state.directory,
+                run: state.run,
+                delivery: invocation.delivery,
+                refresh,
+                checkAlive: () => {
+                  if (getActiveState() !== state) {
+                    throw new Error(
+                      "tsc wiring was superseded mid-run (teardown or reload raced the command); " +
+                        "retry /df-init-tsc — a re-run reports status without touching anything.",
+                    );
+                  }
+                },
+                reload: () => forceReloadHookConfig(state),
+                deliver: async (text, delivery) => {
+                  await ctx.session.prompt({
+                    sessionID: invocation.sessionID,
+                    text,
+                    delivery,
+                  } as never);
+                },
+                note: async (level, message, extra) => {
+                  await safeLog(state, level, message, extra);
+                },
+              });
+              if (!delivered) {
+                await safeLog(
+                  state,
+                  "info",
+                  "df-init-tsc: already wired or nothing to do, staying silent (no handoff)",
+                );
+              }
+            },
+          });
+        }),
+      );
+    } catch (err) {
+      await safeLog(
+        state,
+        "warn",
+        "could not register df-init-tsc command; tsc setup unavailable",
+        {
+          error: String(err),
+        },
+      );
+    }
+
     // 3d) Template refresh — server-side `/df-update` through
     // `ctx.command.transform` (same shape as `/df-init`). Backs up,
     // applies every drifted template, and hands the report back through

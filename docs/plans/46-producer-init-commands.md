@@ -1,8 +1,19 @@
 # Plan 46 — Producer init commands (tsc, eslint)
 
-Kind: thinking/direction plan. Status: PROPOSAL — no implementation
-until approved. Evolves freely; on approval the slice design becomes
-gospel for implementation.
+Kind: thinking/direction plan. Status: APPROVED (2026-12-12) for the
+tsc slice only — eslint stays proposed. The slice design below is
+gospel for implementation; eslint evolves freely until approved.
+
+**Decision (2026-12-12, user-approved):** the plan's "machinery
+exists" assumption was half true — the trial runner hardcodes the
+sarif format and all block-IO errors say "semgrep", so a tsc front
+end cannot reuse it untouched. The slice extracts the generic
+machinery (block read/write/refresh, trial-run, command executor)
+into `core/attribution-init.ts` parameterized by producer label;
+`semgrep-init.ts` keeps identical exports and byte-identical messages
+(all existing tests pass unchanged — that is the proof); `tsc-init.ts`
+is the thin front end. Touching semgrep-init's internals with zero
+behavior change, not its surface.
 
 ## 1. Goal
 

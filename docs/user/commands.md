@@ -94,6 +94,18 @@ so tagging a release re-scopes the producer without rewiring; a
 failed trial leaves the existing block intact. `df init-semgrep`
 from a shell is the scripted equivalent.
 
+`df-init-tsc` is the same shape for TypeScript projects: it checks a
+translator registered for `tsc`, a present `tsconfig.json`, and a
+runnable `tsc` (global, else project-local via `npx --no-install`),
+trial-runs `tsc --noEmit --pretty false` through the real translator,
+and merges the attribution block — active on pass, inert on failure.
+`/df-init-tsc --refresh` re-detects (tsconfig, tsc resolution) and
+rewrites the check/producer lines of a wired block in place. When the
+project already runs tsc as a plain `commands.typecheck` step, the
+command asks an open question: move it under `gate.attribution` and
+drop it from `commands` so blame — not the plain step — owns the
+verdict.
+
 ## Ignore scratch files
 
 `df-ignore` manages the completion-gate ignore hotlist. Bare patterns such as

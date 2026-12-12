@@ -141,6 +141,23 @@ in the [quiet-gate session](https://github.com/jwitmann/opencode-dev-framework/b
 and the same flow triaged 281 findings to zero before tagging in the
 [loaded-triage session](https://github.com/jwitmann/opencode-dev-framework/blob/main/docs/user/sessions/semgrep-loaded-triage.md).
 
+## Bootstrap (`/df-init-tsc`)
+
+The tsc equivalent: run `/df-init-tsc` in the project (or
+`df init-tsc [dir]` from a shell). It checks preconditions first
+(companion translator registered for `tsc`, `tsconfig.json` present,
+`tsc` runnable — global, else project-local via `npx --no-install`),
+trial-runs `tsc --noEmit --pretty false` through the real translator,
+and merges the attribution block — active on pass, inert
+(`findings: false` with the reason as a comment) on failure. Safe to
+re-run: an already-wired project reports status instead of an
+unrequested rewrite. `/df-init-tsc --refresh` (or
+`df init-tsc --refresh [dir]`) re-detects (tsconfig, tsc resolution)
+and rewrites the check/producer lines in place. When the project
+already runs tsc as a plain `commands.typecheck` step, the command
+asks an open question: move it under `gate.attribution` so blame owns
+the verdict.
+
 ## Configuration
 
 Attribution runs only when you add the `gate.attribution` block to

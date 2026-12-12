@@ -74,7 +74,7 @@ describe("OpenCode df-init-semgrep interim toast", () => {
     const mod = plugin as unknown as { setup: (context: unknown) => Promise<Cleanup> };
     cleanup = await mod.setup(ctx);
     const initSemgrep = defs.find((def) => def.name === "df-init-semgrep");
-    return { emitted, emit, register, prompt, initSemgrep };
+    return { emitted, emit, register, prompt, initSemgrep, defs };
   }
 
   it("shares the wire event name with the TUI listener", () => {
@@ -102,6 +102,23 @@ describe("OpenCode df-init-semgrep interim toast", () => {
     expect(raw.variant).toBe("info");
     expect(h.prompt).toHaveBeenCalledOnce();
     expect(h.emit.mock.invocationCallOrder[0]).toBeLessThan(h.prompt.mock.invocationCallOrder[0]);
+  });
+
+  it("registers df-init-tsc with its own toast and handoff", async () => {
+    const h = await setup(true);
+    const initTsc = h.defs.find((def) => def.name === "df-init-tsc");
+    expect(initTsc).toBeDefined();
+    await initTsc?.execute({ sessionID: "toast-session", prompt: "", delivery: undefined });
+    expect(h.emit).toHaveBeenCalledOnce();
+    const [event, raw] = h.emit.mock.calls[0] as [
+      unknown,
+      { title: unknown; message: unknown; variant: unknown },
+    ];
+    expect(event).toBe("toast");
+    expect(raw.title).toBe("df-init-tsc");
+    // No tsc translator is loaded here: the flow hands the install
+    // guidance to the session rather than staying silent.
+    expect(h.prompt).toHaveBeenCalledOnce();
   });
 
   it("runs without interim feedback when the host predates ctx.rpc", async () => {
