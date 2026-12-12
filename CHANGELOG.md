@@ -6,6 +6,35 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [v1.22.0] - 2026-12-12
+
+### Features
+
+- toast interim feedback when df-init-semgrep starts (OpenCode) ([`ff94aa4`](https://github.com/jwitmann/opencode-dev-framework/commit/ff94aa4c35f04ef830d59a397436d487213d72f8))
+- tsc findings translator in companion (format tsc) ([`2cea433`](https://github.com/jwitmann/opencode-dev-framework/commit/2cea4338c8fe4d20f68d08a64f4552357d0098b3))
+- add df-init-tsc attribution initializer (plan 46 tsc slice) ([`bcb6742`](https://github.com/jwitmann/opencode-dev-framework/commit/bcb67424e0f8afca87e99757d23660f22e16d94f))
+- add df-init-eslint producer initializer (plan 46 slice 3) ([`4d2012c`](https://github.com/jwitmann/opencode-dev-framework/commit/4d2012c843df92297bd46b59ee0f91fabe668440))
+- render rule documentation URL in foreign-finding rows ([`0beadef`](https://github.com/jwitmann/opencode-dev-framework/commit/0beadef28cddf6e389c33ca483f9019119b7b711))
+- diagnose unblamable attribution findings without touching the verdict ([`350e25a`](https://github.com/jwitmann/opencode-dev-framework/commit/350e25a05047f4b7aef1f3c4226a643201b02e74))
+
+### Documentation
+
+- worked session 8 — semgrep loaded triage on animeRSS ([`66af5f4`](https://github.com/jwitmann/opencode-dev-framework/commit/66af5f49266f74fef6a69954f0c3ee46b1eec8ff))
+- link loaded-triage session from semgrep README ([`abf1544`](https://github.com/jwitmann/opencode-dev-framework/commit/abf1544bacc6d756b29d8075122fd55e12822597))
+- rename recipe to producer-recipe, clarify supported producers ([`d24ed1c`](https://github.com/jwitmann/opencode-dev-framework/commit/d24ed1c40b278ec075d84c1ace9723ebc44a6401))
+- regroup Bootstrap into one section with per-producer subcommands ([`a94f7c9`](https://github.com/jwitmann/opencode-dev-framework/commit/a94f7c9dd25d483e318199276a467857da8e9dde))
+- cover eslint producer in recipe and companion README ([`496c56e`](https://github.com/jwitmann/opencode-dev-framework/commit/496c56e6a740d3292cabb8c3a1e0c610c6ae8a14))
+- record stale-baseline detection as uncommitted possible direction ([`8dbb88c`](https://github.com/jwitmann/opencode-dev-framework/commit/8dbb88c6d743214d43c8a8b77ba79a72d0d7dcef))
+- record multi-config attribution as demand-gated possible direction ([`208cad0`](https://github.com/jwitmann/opencode-dev-framework/commit/208cad04f127c9ce15edc755e987d9e236d3e772))
+- record attribution accuracy and gate UX directions, reject severity thresholds ([`d42974b`](https://github.com/jwitmann/opencode-dev-framework/commit/d42974bbab757c733419039a4faac7db569534ef))
+- list df-init-eslint in every command reference, track plan 46 in checklist ([`1768ff4`](https://github.com/jwitmann/opencode-dev-framework/commit/1768ff4dccbcaa87842c8b8d8be4596d4f6628b3))
+
+### Other
+
+- sandbox-proof mutation script, opt-in mutation policy ([`4b5e703`](https://github.com/jwitmann/opencode-dev-framework/commit/4b5e70381010be52d9e198a9a143dca9832a5a8f))
+- rename companion to opencode-dev-framework-attribution ([`0974114`](https://github.com/jwitmann/opencode-dev-framework/commit/0974114fe55d8faef2f1f8012d2ada8202b94de6))
+- shared producer init flow, foreign-refresh refusal, semgrep cwd probe ([`a068247`](https://github.com/jwitmann/opencode-dev-framework/commit/a068247b807099908c5e8d5aa1c9b447fc6aff99))
+
 ## [v1.21.0] - 2026-12-11
 
 ### Features
