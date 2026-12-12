@@ -8,10 +8,11 @@ direction covering every ecosystem and layout this session surveyed.
 Nothing here is gospel yet; implementation needs an APPROVED detailed
 plan first.
 
-## 1. Demand (the gate condition, met twice)
+## 1. Demand (the gate condition, met)
 
 The notes entry demand-gated on "a concrete monorepo user asking for
-it." Reference trees, all live:
+it" — requested in-session 2026-12-12 ("can I use TSC here?", "should
+the core have something like that?"). Reference trees, all live:
 
 | Tree | Layout | Shape needed |
 |------|--------|--------------|
@@ -51,7 +52,7 @@ multi-block — or a tool that already iterates.
 | Python uv workspace | **Mixed list**: 1 root ruff block + N mypy blocks |
 | PHP composer monorepo | N PHPStan blocks (raw `file:line:message` ≈ tsc-shaped translator) |
 | Rust workspace | 1 block (tool fans out; `--message-format=json` spans) |
-| Go single-module | 1 block (`go vet ./...`; the §6 normalization in practice) |
+| Go single-module | 1 block (`go vet ./...`; the §4 normalization in practice) |
 | Go multi-module | N blocks, scope = module directory |
 | Java Gradle multi-module | N blocks (per-module checks; Checkstyle/SpotBugs repo-wide where configured as shape 1) |
 | C# solution | 1 block (`dotnet build`/`test` on the `.sln` fans out internally — shape 3 alongside Cargo) |
@@ -73,10 +74,17 @@ gate:
       format: tsc
 ```
 
-Scope is a directory prefix; the `format`/translator choice already
-implies the language, so no language key. Back-compat: a single map
-normalizes to a one-entry list scoped at root — byte-identical behavior,
-opt-in and inert.
+Scope is a directory prefix compiling through the shared glob matcher
+(`compileGlobMatchers`) — prefix is shorthand, not a second matcher.
+The `format`/translator choice already implies the language, so no
+language key. Back-compat: a single map normalizes to a one-entry list
+scoped at root — the `normalizeCommandMap` single→structured idiom
+applied to attribution. Byte-identical behavior, opt-in and inert.
+Migration surface (for the detailed plan): a zod union (map | list) at
+the attribution schema, per-entry validation generalized out of the
+single-block `assertAttributionConfig`, and the read/write/refresh
+paths generalized from mapping to sequence. Flat-shape configs carry
+no attribution keys and stay refused, as today.
 
 ## 5. Scope semantics
 
@@ -89,9 +97,19 @@ opt-in and inert.
 - **AND fail-closed.** Any block fails → gate fails. The
   check→producer→translator→blame→verdict pipeline is reused untouched,
   run N times.
-- **Overlap refuses at init.** Two blocks claiming the same file would
-  double-blame it. Intersecting scopes (realpath-resolved) refuse to
-  wire — the current multi-project refusal, one level down.
+- **Same-translator overlap refuses at init.** Two blocks with the
+  same `format` claiming the same file would double-blame one finding.
+  Intersecting scopes (realpath-resolved) within one translator refuse
+  to wire — the current multi-project refusal, one level down.
+  Cross-translator overlap is allowed: findings are namespaced by
+  producer, so ruff and mypy blame *different findings* on the same
+  file, never the same finding twice (this is what §3's Python row
+  wires).
+- **Unmatched files are reported unattributed.** Changed files matching
+  no scope appear in gate output as unattributed — the gap named, not
+  silent. Whether that fails closed or passes with the gap named is a
+  detailed-plan decision; the report must make green-with-gaps
+  unmistakable either way.
 
 ## 6. Discovery (per ecosystem, one rule each)
 
@@ -106,8 +124,12 @@ opt-in and inert.
 **Zero-found is loud, everywhere.** Nothing enumerated but the tree
 signals the language (sources present, binary runnable, manifest
 exists): warn what was looked for and stop. Never wire a root guess,
-never stay silent. The operator-memory case (8 projects, zero found by
-naive matching) is the standing example of why.
+never stay silent. Absence handling follows the one existing rule —
+never guess from absence (the single-project flow already reads broken
+config as absent and refuses the same way); the detailed plan states
+both as a single absence behavior. The operator-memory case (8
+projects, zero found by naive matching) is the standing example of
+why.
 
 **Partial failure is per-block.** A trial that fails on one project
 wires the projects that passed and reports the failure loudly — one
@@ -127,6 +149,11 @@ block, failing the gate.
 - Per-block rows in gate output and `/df-status` (scope, verdict or
   skipped-as-out-of-scope, counts). The Findings trailer (Plan 40)
   renders per blocking reason across blocks unchanged.
+- **Step identity follows the suffixed-name precedent.** N blocks under
+  one config key need distinct gate-step identities: adopt the
+  `acceptance:<name>` pattern (`gate.ts`, `AcceptanceCheck[]`) rather
+  than running N steps under one bare `"attribution"` name, which would
+  collide in step summaries.
 
 ## 8. Baselines × N
 
@@ -148,15 +175,15 @@ Future implementers inherit the evidence bar, generalized from Phase
 
 ## 10. Open questions
 
-1. Scope key form: bare directory prefix, or glob lists per block?
-   (Prefix covers all reference trees; globs add expressiveness at
-   matcher cost.)
-2. Per-block `findings:` kill-switch, or is scope-intersection enough
+1. Per-block `findings:` kill-switch, or is scope-intersection enough
    control?
-3. Lost-project on refresh: refuse the write, or drop loudly with a
+2. Lost-project on refresh: refuse the write, or drop loudly with a
    re-add path?
-4. Baselines × N: joint design now, or a second direction plan once
+3. Baselines × N: joint design now, or a second direction plan once
    selection+init land?
+
+(Closed at review: scope key form — directory prefix compiling through
+`compileGlobMatchers`, no second matcher.)
 
 ## 11. Relation to prior work
 
