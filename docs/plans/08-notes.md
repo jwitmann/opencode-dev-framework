@@ -2405,6 +2405,49 @@ must land together to make sense), and the hard question — what scopes
 look like — falls out of a real tree, not abstract design. So: no design
 without a requesting user and their repo.
 
+## Possible directions: attribution accuracy + gate UX (2026-12-12, uncommitted)
+
+Six floated refinements, dispositioned 2026-12-12. Five recorded
+below; the sixth (severity thresholds) rejected outright — see end.
+None change what the gate decides; items 1–3 are about whether the
+verdict is right, 4–5 about whether it is usable. Easy ones (2, 5)
+to be implemented after recording, not in this batch.
+
+1. **Renames/moves characterization (research, no code).** Blame
+   follows content across renames when it can; the unmapped edge is
+   renamed files carrying old findings, where unfollowable content
+   misattributes in either direction. Wanted: a scenario matrix
+   (rename kinds × blame behavior) so the docs state where
+   attribution holds and where it guesses.
+2. **Fail-closed messaging (easy, implement after).** Untracked,
+   raced, and non-git inputs block today — verdict correct, stays.
+   Improvement is words only: say which of the three happened and
+   what to do (commit / ignore / re-run) instead of a uniform BLOCK.
+3. **Line-granularity limit (docs paragraph).** Verdicts are per
+   start-line by design; columns render-only. Multi-line regions
+   citing the start line's commit are the known approximation. No
+   change proposed — simple, explainable, right in the common case.
+   Noted so no future session "discovers" it and redesigns around it.
+4. **Suppression steer (conditional on baselines).** When foreign
+   findings dominate output, collapse the dump and point at
+   `--refresh` instead of printing 200 notice lines. Meaningless
+   without baselines as the escape hatch; obvious with them.
+5. **Fix hints / rule links (easy, implement after).** Finding rows
+   already carry snippets; where the format brings a rule URL/docs
+   link (SARIF `helpUri`, semgrep rule metadata), render it. Pure
+   row-formatter work, no verdict impact — loop-shortening with no
+   design risk.
+
+**Rejected: severity thresholds (ERROR blocks, WARNING notifies).**
+Smuggles a second verdict axis (*how bad*) into a framework whose
+model answers one question (*whose*). "Your finding but tolerable"
+is a domain opinion about the code — forbidden ground (loop
+integrity only). Duplicates suppression via a less-auditable mute
+path (second way to do a thing), invites severity-shopping to keep
+green, and spends the notice channel's credibility. Producer
+severities belong in producer flags (`--error` today), never ODF
+config. Stays dead unless a concrete case overcomes all of that.
+
 ## References
 
 - OpenCode plugin docs: <https://opencode.ai/docs/plugins>
