@@ -13,11 +13,14 @@ the companion is installed — the list never overstates capability.
 
 Uniform rule (the whole plan is three applications of it): **core
 defines contracts, the companion implements them; presence is
-probed, absence means absence.** Static safety holds on both sides —
+established by host load order, absence means absence.** Static
+safety holds on both sides —
 the companion checks its implementations against core's interfaces
-at its build; core checks its consumption at its build. Only
-*presence* is dynamic (probe + catch), which is the point of
-optional.
+at its build; core checks its consumption at its build. Core never
+names the companion — not statically, not dynamically (plan 42
+rejected lazy import as coupling through the back door); it reads
+only its own registries, which the host-loaded companion fills
+first.
 
 ## 1. Non-goals
 
@@ -120,49 +123,45 @@ Import audit at move time (no stragglers — grep every importer):
 core machinery imports (`config.ts`, `host.ts`, `command-utils.ts`,
 types) keep resolving via the existing core dependency; add `yaml`
 (and `zod` iff the moved code imports it — verify, don't assume) to
-the companion manifest. Companion `src/index.ts` imports the moved
-modules for side-effect registration (flows + translators together).
+the companion manifest. Companion entry splits: `src/register.ts`
+holds all side-effect registrations (translators + moved flows —
+host-free, no `@opencode/plugin` import), `src/index.ts` becomes
+the thin OpenCode wrapper importing it, so DSH/Pi hosts can load
+registrations without the OpenCode entry.
 `parse{Tsc,Eslint,Semgrep}InitArgs` move with their flows;
 `core/commands.ts` drops them (verify no other consumer via grep);
 adapters use `flow.parseArgs`.
 
-Probe + conditional registration (per adapter): at command-setup
-time, `await import("opencode-dev-framework-attribution/register.js").catch(() =>
-null)` — dynamic probe of the companion's **host-agnostic registration
-module** (translators + flows, no host imports), NOT the package index
-(which imports `@opencode/plugin` and must stay OpenCode-only). This
-requires splitting the companion entry: `src/register.ts` holds all
-side-effect registrations, `src/index.ts` becomes the thin OpenCode
-wrapper importing it. No hard dependency, no plugin-load-order
-dependence (core actively probes rather than passively hoping; the
-existing "companion after core" doc governed gate-time translator
-availability and is superseded for registration purposes — the probe
-makes host order irrelevant). Register each `df-init-*` host command
-only when its flow is present in the registry afterward. Probe-miss
-registers nothing and throws nothing. Module cache makes the probe a
-no-op when the host already loaded the companion. Side effect,
-intended: nothing in-repo loads translators on DSH/Pi today, so the
-probe first-brings them there — hand-written-block trees on those
-hosts may change verdict (block-on-merits → attributed split);
-live-verify, don't assume. Build-time verification (load-bearing for
-the whole visibility feature): prove package-name resolution from
-core's runtime on a real host install — not just the monorepo, where
-workspaces make everything resolvable. If the host loader cannot
-resolve the companion package, fall back to a registry-presence
-check with a documented load-order requirement (companion first):
-same absence semantics, weaker guarantee. Record which one held and
-where.
+Companion-first load order + conditional registration (per
+adapter): the host loads the companion before core, so side-effect
+registration (translators + flows) lands in core's registries
+before adapter setup runs. Each `df-init-*` host command registers
+only when its flow is present in the registry afterward — a pure
+core-side read, no companion naming anywhere in core (plan-42
+compliant: no static import, no dynamic import, no back door).
+This supersedes the old "companion after core" doc for registration
+purposes (that order governed gate-time translator availability,
+which holds under either order as long as both load before idle).
+Host order is documented per host (plugin list, Cordis config,
+extensions); where a host cannot control load order, it keeps
+today's behavior (commands registered, precheck refuses with
+guidance) — same absence semantics, weaker invisibility. Record
+per host which one held. Side effect, intended: nothing in-repo
+loads translators on DSH/Pi today, so companion-first host loading
+first-brings them there — hand-written-block trees on those hosts
+may change verdict (block-on-merits → attributed split);
+live-verify, don't assume.
 
 Help generation: `core/format-status.ts` (and the TUI help modal —
 audit `tui.tsx`) builds the init-command list from registered flows
 instead of the static list, so help matches capability on every tree.
 
-Fail-before tests: probe-miss → commands absent (all three hosts,
-stubbed probe); probe-hit → identical behavior to today (existing
-adapter init tests, repointed at lookup); probe target stays
-host-free (registration-module import pulls no `@opencode/plugin` —
-enforced by a test importing it in isolation). Companion suite: moved
-flow tests green; core suite: minus moved files, still green.
+Fail-before tests: companion-absent setup → commands absent (all
+three hosts); companion-first setup → identical behavior to today
+(existing adapter init tests, repointed at lookup); registration
+module stays host-free (importing it pulls no `@opencode/plugin` —
+enforced by a test importing it in isolation). Companion suite:
+moved flow tests green; core suite: minus moved files, still green.
 
 ## 5. Slice 3 — move the analysis bulk behind the evaluator contract
 
