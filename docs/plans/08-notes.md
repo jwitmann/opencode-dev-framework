@@ -2358,6 +2358,27 @@ pre-refactor live receipts AND the user's installed harness entries:
   both writers keep their regression tests (update-only configs take
   the native branch and still load).
 
+## Possible direction: stale-baseline detection (2026-12-12, uncommitted)
+
+Need unconfirmed — recorded so the idea survives, not as a commitment.
+Baseline mode (`--baseline <release-tag>`) diffs against a commit hash
+recorded at `--refresh` time. Two silent rot modes: the tag gets re-cut
+so the stored commit no longer matches what the tag resolves to
+(verdict computed against the wrong baseline — misattribution both
+ways), and the recorded commit falls N ancestors behind HEAD so the
+"introduced since" window fills with foreign work (honest agent blamed
+for the team's commits). Both are silent green: the gate pronounces on
+a measurement nobody should trust. The direction: at gate/trial time,
+re-resolve the tag and compare — tag moved since `--refresh`, or commit
+N behind HEAD, → loud warning that the verdict's basis is stale.
+Spirit-compatible (it protects an existing blocking duty; cf. fail-closed),
+unlike CI-mode notice-without-blocking, which was discussed the same day
+and rejected as signal without duty. Open if ever proposed: threshold N,
+warning surface (gate output? `/df-status`? both?), and whether a moved
+tag should escalate warn → block (a verdict against the wrong baseline
+is wrong, not just stale — refusing to judge until `--refresh` re-runs
+may be the honest move).
+
 ## References
 
 - OpenCode plugin docs: <https://opencode.ai/docs/plugins>
