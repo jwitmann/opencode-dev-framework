@@ -9,7 +9,7 @@ Nothing here is gospel yet; implementation needs an APPROVED detailed
 plan first. Revised after a final-pass review (2026-12-12) that found
 the first draft unsquared on overlap, identity, normalization,
 triggering, aggregation, and completeness — all addressed below with
-no new machinery beyond one optional field.
+no new config machinery beyond one optional field.
 
 ## 1. Demand (the gate condition, met)
 
@@ -184,6 +184,10 @@ failing the gate.
 - Single-project trees keep today's exact behavior and messages — a
   one-entry list keeps the bare `attribution` step name and
   unconditional run; suffixed identities apply only when N > 1.
+  Fresh init on a single-project tree writes one unscoped entry;
+  scopes are written only when N > 1, so a later second project
+  arrives via refresh re-discovery, not via a behavior-changing
+  first write.
 - Per-block rows in gate output and `/df-status` (entry, scope,
   verdict or skipped-as-out-of-scope, counts). The Findings trailer
   (Plan 40) renders per blocking reason across blocks unchanged.
@@ -212,7 +216,9 @@ Future implementers inherit the evidence bar, generalized from Phase
   zero-found, present-but-undiscoverable, normalized-root
   unconditional run (`skip_unchanged: false`, empty changed set),
   descendant expansion (nested files, dotfiles), entry-namespaced
-  keys, and the outer aggregator (all-foreign across blocks,
+  keys, nested-program disagreement (root `-p` vs member `-p` on a
+  member file — most-authoritative-wins confronted with live output),
+  and the outer aggregator (all-foreign across blocks,
   combined notice).
 
 ## 10. Open questions
