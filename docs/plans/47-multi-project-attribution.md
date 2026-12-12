@@ -238,6 +238,9 @@ the direction is settled):
 
 - Plan 46 (producer init commands): the per-producer front ends this
   reuses per block (inner).
+- Plan 48 (attribution ownership, APPROVED): prerequisite track —
+  flows and evaluator live in the companion when 47 builds; list
+  semantics extend them in place. 47 assumes 48 slices 0–3 landed.
 - Phase 56 (`-p` pinning + refusal, `e0ced40`; base exclusion,
   `721b155`): the single-project mechanism and the refusal this
   generalizes.

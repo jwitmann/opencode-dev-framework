@@ -1,6 +1,6 @@
 # Plan 48 — Attribution ownership: flows travel to the companion
 
-Kind: detailed implementation plan. Status: PROPOSAL (2026-12-12).
+Kind: detailed implementation plan. Status: APPROVED (2026-12-12).
 
 Standalone architectural fix, not Plan 47 related. Problem: core
 registers `df-init-*` commands and carries per-producer init flows for
@@ -227,7 +227,9 @@ with the battery ledger; docs-only batches get `lint:md` only.
 ## 9. Sequencing
 
 This lands before any Plan 47 implementation: list-writing front ends
-get built once, in their final home, not moved twice. No shared
+get built once, in their final home, not moved twice. Plan 47's
+detailed commission assumes 48 slices 0–3 landed (flows + evaluator
+live in the companion; 47 extends them to lists). No shared
 files with Plan 47 change meaning — Plan 47 stays a pure direction
 plan until its own APPROVED detailed plan is commissioned.
 
