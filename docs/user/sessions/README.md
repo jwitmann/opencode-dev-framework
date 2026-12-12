@@ -33,3 +33,7 @@ removed; prompts and outcomes verbatim.
   281 registry findings on a real Go service grouped, fixture-excluded,
   second-opinioned, and dispositioned with reasoned suppressions before
   tagging `v0.1.0`; the loaded complement to the quiet-gate session.
+- [tsc dogfood](tsc-dogfood.md) — `/df-init-tsc` dogfooded on this
+  repo's own 4-tsconfig tree: a wasted turn, a translator throw on real
+  elaboration, and a trial/gate scope mismatch, each fixed and
+  re-verified in-session, closing on the live multi-project refusal.
