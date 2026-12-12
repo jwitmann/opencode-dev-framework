@@ -106,7 +106,7 @@ Full Pi reference: [`docs/user/pi.md`](https://github.com/jwitmann/opencode-dev-
 [`opencode-dev-framework-attribution`](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-attribution/README.md)
 companion plugin (listed after core) and the gate blames each scanner
 finding — session-attributed findings block, foreign ones notify.
-[Recipe](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-attribution/docs/semgrep-recipe.md).
+[Recipe](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-attribution/docs/producer-recipe.md).
 
 ## Five minutes to a gated session
 

@@ -31,7 +31,7 @@ is ignored; unparseable output falls back to the gate's merits,
 unregistered formats fail closed, and blame against session start is
 the only thing that separates a block from a notice. Full rules:
 [contract](#contract); flow source:
-[recipe](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-attribution/docs/semgrep-recipe.md#attribution-session-blocks-foreign-notifies-team-layer).
+[recipe](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-attribution/docs/producer-recipe.md#attribution-session-blocks-foreign-notifies-team-layer).
 
 ## Install
 
@@ -202,7 +202,7 @@ path:startLine[:startColumn][-endLine[:endColumn]] — message[ — "snippet"] [
   block.
 
 Full recipes — scan wire-up, `--error` load-bearing, baseline
-gate, ESLint attribution: [`docs/semgrep-recipe.md`](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-attribution/docs/semgrep-recipe.md).
+gate, ESLint and tsc attribution: [`docs/producer-recipe.md`](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-attribution/docs/producer-recipe.md).
 
 ## Develop
 

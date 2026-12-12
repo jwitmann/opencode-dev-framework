@@ -1,4 +1,4 @@
-# Semgrep recipe + finding attribution (companion)
+# Producer recipe + finding attribution (companion)
 
 Best fit where security rules or dataflow (taint) analysis justify the
 weight. 5,000+ registry rules plus custom YAML; local CLI scans are
@@ -12,7 +12,26 @@ attribution step running before this plugin evaluates fails closed
 DSH/Pi co-loading is load-proofed in-tree (DSH bundle layer, Pi
 factory entry); the README names the verified versions.
 
-## The check
+## Supported producers
+
+The recipe is producer-agnostic — every block below wires a
+different producer into the same `gate.attribution` ports. The
+closed set of `format` values this package registers:
+
+| Producer | Check shape | Producer flag | `format` |
+| --- | --- | --- | --- |
+| Semgrep | `semgrep scan --error …` | `semgrep scan --sarif …` | `sarif` |
+| Semgrep | `semgrep scan --error …` | `semgrep scan --json …` | `semgrep-json` |
+| ESLint | `eslint --max-warnings 0 .` | `eslint --format json .` | `eslint-json` |
+| tsc | `tsc --noEmit --pretty false` | same command | `tsc` |
+| Any SARIF 2.1.0 emitter | its own failing step | emits `runs[].results[]` | `sarif` |
+
+Prefer `sarif`: only it carries suppressions and span snippets
+(see the matching rule below). The Semgrep path is worked first
+because it is the primary security fit; ESLint and tsc follow
+under [Span-attributed review rows](#span-attributed-review-rows).
+
+## The check (Semgrep)
 
 ```yaml
 # .dev-framework.yml
@@ -108,7 +127,7 @@ The companion README embeds the rendered
 Regenerate the SVG from the mermaid block above after any change:
 
 ```bash
-npx @mermaid-js/mermaid-cli -i <(sed -n '/^```mermaid$/,/^```$/p' packages/odf-attribution/docs/semgrep-recipe.md | sed '1d;$d') -o packages/odf-attribution/docs/assets/attribution.svg
+npx @mermaid-js/mermaid-cli -i <(sed -n '/^```mermaid$/,/^```$/p' packages/odf-attribution/docs/producer-recipe.md | sed '1d;$d') -o packages/odf-attribution/docs/assets/attribution.svg
 ```
 
 Update mermaid, SVG, and README text together.
