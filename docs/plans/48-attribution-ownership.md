@@ -127,20 +127,26 @@ modules for side-effect registration (flows + translators together).
 adapters use `flow.parseArgs`.
 
 Probe + conditional registration (per adapter): at command-setup
-time, `await import("opencode-dev-framework-attribution").catch(() =>
-null)` — dynamic probe, no hard dependency, no plugin-load-order
-dependence (core actively probes rather than passively hoping).
-Register each `df-init-*` host command only when its flow is present
-in the registry afterward. All three hosts register through plain
-calls that skip cleanly — OpenCode tool registration
-(`adapters/opencode/index.ts` ~1375–1671, already handles
-registration failure), DSH `ctx.commands.register` (`adapters/dsh/
-index.ts` ~2515–2668), Pi `pi.registerCommand` (`adapters/pi/
-index.ts` ~2839–2984). Probe-miss registers nothing and throws
-nothing. Module cache makes the probe a no-op when the host already
-loaded the companion. Build-time verification (load-bearing for the
-whole visibility feature): prove package-name resolution from core's
-runtime on a real host install — not just the monorepo, where
+time, `await import("opencode-dev-framework-attribution/register.js").catch(() =>
+null)` — dynamic probe of the companion's **host-agnostic registration
+module** (translators + flows, no host imports), NOT the package index
+(which imports `@opencode/plugin` and must stay OpenCode-only). This
+requires splitting the companion entry: `src/register.ts` holds all
+side-effect registrations, `src/index.ts` becomes the thin OpenCode
+wrapper importing it. No hard dependency, no plugin-load-order
+dependence (core actively probes rather than passively hoping; the
+existing "companion after core" doc governed gate-time translator
+availability and is superseded for registration purposes — the probe
+makes host order irrelevant). Register each `df-init-*` host command
+only when its flow is present in the registry afterward. Probe-miss
+registers nothing and throws nothing. Module cache makes the probe a
+no-op when the host already loaded the companion. Side effect,
+intended: nothing in-repo loads translators on DSH/Pi today, so the
+probe first-brings them there — hand-written-block trees on those
+hosts may change verdict (block-on-merits → attributed split);
+live-verify, don't assume. Build-time verification (load-bearing for
+the whole visibility feature): prove package-name resolution from
+core's runtime on a real host install — not just the monorepo, where
 workspaces make everything resolvable. If the host loader cannot
 resolve the companion package, fall back to a registry-presence
 check with a documented load-order requirement (companion first):
@@ -153,7 +159,9 @@ instead of the static list, so help matches capability on every tree.
 
 Fail-before tests: probe-miss → commands absent (all three hosts,
 stubbed probe); probe-hit → identical behavior to today (existing
-adapter init tests, repointed at lookup). Companion suite: moved
+adapter init tests, repointed at lookup); probe target stays
+host-free (registration-module import pulls no `@opencode/plugin` —
+enforced by a test importing it in isolation). Companion suite: moved
 flow tests green; core suite: minus moved files, still green.
 
 ## 5. Slice 3 — move the analysis bulk behind the evaluator contract
