@@ -27,7 +27,8 @@ flows + evaluator, core owns registries, guard, and verdict fold.
   verdicts, messages, and step names (bare `attribution` name,
   unconditional run). Anything less is a slice failure, not a diff
   to explain away.
-- No auto-discovery beyond TS + Go in slice 4. All other matrix rows
+- No auto-discovery beyond TS in slice 4. Go enumeration and
+  manual declaration land in slice 5; all other matrix rows
   wire by manual declaration until their §9 live proof plus a
   discovery rule exist.
 
@@ -115,21 +116,17 @@ plus map-vs-1-list parity tests. Any verdict difference fails
 the slice. Adapters (×3 hosts) need no changes — same seam —
 proven by their existing gate tests staying green.
 
-## 5. Slice 4 — init/discovery list-writing (companion flows)
+## 5. Slice 4 — TS init/discovery list-writing (companion flows)
 
-Shared init machinery extended to write lists; per-block trial
-through the real translator (Phase-56 trial ≡ gate, per block),
-then one list write:
+First vertical milestone: tsc works in this repo. Shared init
+machinery extended to write lists; per-block trial through the
+real translator (Phase-56 trial ≡ gate, per block), then one
+list write:
 
 - TS: reuse Phase-56 `detectTsconfigProjects` (root + members,
   custom names user-confirmed, never guessed) → nested blocks,
   `-p` pinned per project. The Phase-56 multi-project precheck
   refusal is superseded for TS: wire a list instead of refusing.
-- Go: enumerate `go.mod` files → one block per module (scope =
-  module directory); single `go.mod` keeps today's single block.
-- Every other matrix row: manual declaration only (scope + check +
-  producer + format, trial-validated at write time) until its §9
-  proof plus a discovery rule exist.
 - Single-project trees keep today's exact behavior and messages —
   one unscoped entry, bare step name; suffixed identities only
   when N > 1.
@@ -138,12 +135,26 @@ then one list write:
   directory persists but undiscoverable → refuse the write
   (discovery is broken, fail closed).
 
-Fail-before: TS nested fixture wires N `-p` blocks; Go
-multi-module fixture wires N blocks; refresh drop/refuse paths;
-manual-declaration path trial-validates; single-project output
-byte-identical to today.
+Fail-before: TS nested fixture wires N `-p` blocks; refresh
+drop/refuse paths; single-project output byte-identical to
+today. Live proof at close: tsc wired in this repo end to end
+(trial → block → gate honors it), version + date + evidence
+recorded — "working" means wired and honored (pre-existing
+errors attribute foreign), not green.
 
-## 6. Slice 5 — reporting + docs + live matrix
+## 6. Slice 5 — Go + manual declaration (companion flows)
+
+- Go: enumerate `go.mod` files → one block per module (scope =
+  module directory); single `go.mod` keeps today's single block.
+- Every other matrix row: manual declaration only (scope + check +
+  producer + format, trial-validated at write time) until its §9
+  proof plus a discovery rule exist. Refresh re-sync extends to
+  these entries unchanged.
+
+Fail-before: Go multi-module fixture wires N blocks;
+manual-declaration path trial-validates.
+
+## 7. Slice 6 — reporting + docs + live matrix
 
 - Gate output: per-block rows (entry, scope, verdict or
   skipped-as-out-of-scope, counts); skips named; unmatched files
@@ -163,8 +174,9 @@ byte-identical to today.
 - Full gate green (check, lint:md, lint:dup, typecheck, test,
   build), peer-review battery reconciled, committed locally.
 
-## 7. Tracker
+## 8. Tracker
 
-Checklist Phase 57 (appended on approval): 57.1 schema (slice 1),
-57.2 selection (slice 2), 57.3 gate loop (slice 3), 57.4 init
-lists (slice 4), 57.5 reporting + matrix (slice 5), 57.6 battery and commit. No code before approval.
+Checklist Phase 57: 57.1 schema (slice 1),
+57.2 selection (slice 2), 57.3 gate loop (slice 3), 57.4 TS
+lists (slice 4), 57.5 Go + manual (slice 5), 57.6 reporting +
+matrix (slice 6), 57.7 battery and commit.
