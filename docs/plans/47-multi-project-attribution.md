@@ -17,7 +17,7 @@ the core have something like that?"). Reference trees, all live:
 | Tree | Layout | Shape needed |
 |------|--------|--------------|
 | This repo | 4 tsconfig projects, canonical names | List (refusal observed live, session 9) |
-| operator-memory | 8 tsconfig projects, `tsconfig.check.json` names | List + declared discovery (filename-exact enumeration finds zero — silent miss) |
+| operator-memory | 8 tsconfig projects, `tsconfig.check.json` names | List + declared discovery (custom names match as siblings; undeclared dirs stay invisible, extends-bases over-count) |
 | finnomena, animeRSS, tvmRSS | Single-module Go ×3 | Single block each (normalization target, not demand) |
 
 ## 2. The three shapes (everything maps to one)
@@ -30,9 +30,8 @@ C# (solutions). Every checker in every ecosystem is one of:
    eslint (flat), ruff (discovers nested configs itself), `go vet
    ./...` in a single module. → One root-scoped block.
 2. **Project-scoped checker.** One invocation covers one project:
-   `tsc -p`, per-package mypy, per-neon PHPStan, multi-module `go vet`,
-   per-package pytest/PHPUnit (as gate checks). → One block per
-   project, scope = project directory.
+   `tsc -p`, per-package mypy, per-neon PHPStan, multi-module `go vet`.
+   → One block per project, scope = project directory.
 3. **Tool-internal fan-out.** One invocation, the tool iterates members:
    `cargo clippy --workspace` / `cargo test --workspace`, one JSON
    diagnostics stream. → One block; the producer fans out itself.
@@ -62,6 +61,8 @@ The Python row is the versatility proof: entries are independent
 `scope`/`check`/`producer`/`format` triples and mix freely in one
 list. Unlisted languages map to the same three shapes (e.g. Gradle
 modules are shape 2); the matrix grows by row, never by mechanism.
+Tool output formats above are claimed dispositions — §9 requires live
+proof per row before any init front end is built.
 
 ## 4. Shape
 
@@ -115,10 +116,10 @@ no attribution keys and stay refused, as today.
 
 | Signal | Projects are | Discovery |
 |--------|--------------|-----------|
-| `tsconfig*.json` files | Each config (canonical or custom name) | Enumerate; custom names proposed, user confirms which is each project's entry |
+| `tsconfig*.json` files | Each config (canonical or custom name) | Enumerate root + declared-workspace configs; custom names proposed, user confirms each project's entry; extends-only bases excluded (not projects — counting them false-refuses single-project trees) |
 | `pyproject.toml` (uv `[tool.uv.workspace]`) | Workspace members | Manifest cross-check: members without discovered config warn |
 | `composer.json` + `phpstan.neon`/`psalm.xml` | Each analysis config | Enumerate configs, scope = containing directory |
-| `Cargo.toml` `[workspace]` | Members | Manifest cross-check; usually collapses to §2 shape 3 (one block) |
+| `Cargo.toml` `[workspace]` | Members | Manifest cross-check; collapses to §2 shape 3 by default (one block), per-member blocks only if the user declares scopes |
 | `go.mod` files | Each module | Enumerate; single `go.mod` = single block, no list needed |
 
 **Zero-found is loud, everywhere.** Nothing enumerated but the tree
@@ -127,9 +128,9 @@ exists): warn what was looked for and stop. Never wire a root guess,
 never stay silent. Absence handling follows the one existing rule —
 never guess from absence (the single-project flow already reads broken
 config as absent and refuses the same way); the detailed plan states
-both as a single absence behavior. The operator-memory case (8
-projects, zero found by naive matching) is the standing example of
-why.
+both as a single absence behavior. The operator-memory case (custom
+names outside declared workspaces stay invisible; extends-bases count
+as projects they aren't) is the standing example of why.
 
 **Partial failure is per-block.** A trial that fails on one project
 wires the projects that passed and reports the failure loudly — one
@@ -142,10 +143,13 @@ block, failing the gate.
 - Per-block trial through the real translator (the Phase 56 contract —
   trial ≡ gate scope — applied per block), then one list write.
 - `--refresh` re-discovers and re-trials, full re-sync by default. A
-  newly found project is reported; a lost project is never dropped
-  silently (refuse the write or drop loudly with a re-add path —
-  implementation detail, both fail-closed).
-- Single-project trees keep today's exact behavior and messages.
+  newly found project is reported; a lost project drops loudly when
+  its directory is gone (removal is real, config converges) and
+  refuses the write when the directory persists but is undiscoverable
+  (discovery is broken, fail closed).
+- Single-project trees keep today's exact behavior and messages — a
+  one-entry list keeps the bare `attribution` step name; suffixed
+  identities apply only when N > 1.
 - Per-block rows in gate output and `/df-status` (scope, verdict or
   skipped-as-out-of-scope, counts). The Findings trailer (Plan 40)
   renders per blocking reason across blocks unchanged.
@@ -171,7 +175,8 @@ Future implementers inherit the evidence bar, generalized from Phase
 - No matrix row without running that ecosystem's producer on that
   layout and recording version + date + evidence location.
 - No scope semantic without a fail-before test (refusal paths
-  included: overlap, zero-found, lost-project).
+  included: same-translator overlap, zero-found,
+  present-but-undiscoverable).
 
 ## 10. Open questions
 
