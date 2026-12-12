@@ -502,6 +502,46 @@ describe("tsc translator (real captured output)", () => {
     ).toThrowError("Unparseable tsc diagnostic");
   });
 
+  it("attaches indented elaboration to the current diagnostic", () => {
+    expect(
+      parseTsc(
+        "src/a.ts(1749,35): error TS2322: Type 'X' is not assignable to type 'Y'.\n" +
+          "  The types of 'session.header' are incompatible between these types.\n" +
+          "    Type '{ id: string; }' has no properties in common with type 'Z'.\n",
+      ),
+    ).toEqual<Finding[]>([
+      {
+        path: "src/a.ts",
+        startLine: 1749,
+        endLine: 1749,
+        startColumn: 35,
+        ruleId: "TS2322",
+        message:
+          "Type 'X' is not assignable to type 'Y'.\n" +
+          "The types of 'session.header' are incompatible between these types.\n" +
+          "Type '{ id: string; }' has no properties in common with type 'Z'.",
+      },
+    ]);
+  });
+
+  it("attaches elaboration prose containing pipes", () => {
+    expect(
+      parseTsc(
+        "src/a.ts(1,7): error TS2322: bad.\n" +
+          "    Type 'string | number' is not assignable to type 'boolean'.\n",
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("fails closed on orphaned elaboration and caret gutters", () => {
+    expect(() => parseTsc("  stray elaboration with no diagnostic.\n")).toThrowError(
+      "Unparseable tsc diagnostic",
+    );
+    expect(() => parseTsc("src/a.ts(1,7): error TS2322: bad.\n      |   ^^^\n")).toThrowError(
+      "Unparseable tsc diagnostic",
+    );
+  });
+
   it("registers under its format name and resolves through the real registry", () => {
     expect(TSC_FORMAT).toBe("tsc");
     expect(translateProducerOutput(REAL_TSC, "tsc")).toHaveLength(3);

@@ -1314,6 +1314,38 @@ ceremony.
   (root README table + server-side sentence, commands.md, dsh.md,
   pi.md, opencode.md).
 
+## Phase 55 — df-init-tsc live dogfood on this repo (DONE 2026-12-12)
+
+First live `df-init-tsc` run on this tree: deterministic refusal
+(companion absent) pre-write, then translator bug on real output.
+
+- [x] 55.1 Refusal path verified live: `df-init-tsc` with no
+  companion installed aborted before any write, print claimed
+  "nothing written" as the only outcome. Designed behavior, now
+  live-observed.
+- [x] 55.2 Turn-cost fix (75421d2): deterministic dead-ends no
+  longer cost a turn. Optional `notify` (toast push) channel on the
+  init command deps: clean+handoff outcomes (refusals, precheck
+  failures — nothing changed, but must still be seen) notify instead
+  of delivering, with the same report kept in the server log so a
+  dismissed toast loses nothing. Absent `notify`, handoff goes
+  through deliver exactly as before.
+- [x] 55.3 tsc translator elaboration fix: indented continuation
+  lines attach to the current finding (`flattenDiagnosticMessageText`
+  chains), code-frame gutters (`CODE_FRAME_PATTERN`) / orphans /
+  col-0 garbage still throw. Fail-before proven (2 attach tests fail
+  pre-fix at `tsc.ts:48`); live proof on the full 487-line trial
+  output (390 findings, 41 multi-line, zero throws). Full battery
+  clean (pattern/style/correctness/evidence); reviewer's
+  airtight-gutter suggestion (`^\s*\d+\s*\|`) declined as
+  out-of-contract (`--pretty false` only).
+- [x] 55.4 Tree verdict (advisory, no change): root tsc sees ~390
+  errors, all test-file noise this repo deliberately excludes from
+  typechecking — block stays inert here. `typescript@7.0.2` already
+  a root devDep: "via npx" is the resolver's name for the local
+  install, nothing to install. `session.header` mock drift in
+  `dsh-adapter.test.ts` flagged, out of contract, unfixed.
+
 ## Phase 53 — Producer init commands + attribution UX (plan 46, DONE 2026-12-12)
 
 Plan: `docs/plans/46-producer-init-commands.md` (thinking/direction,
