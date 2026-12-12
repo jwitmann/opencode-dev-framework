@@ -31,6 +31,11 @@ first.
   same messages, same trial semantics, byte-identical gate verdicts.
   The only observable change is absence: no companion → no `df-init-*`
   commands, no attribution branch activity.
+- Core-alone parity: everything that works without the companion
+  today keeps working byte-identically (guardrails, lint, gate steps,
+  verify/status/profile, pre-flight). The init commands going from
+  refuse-with-guidance to absent is the single intended core-alone
+  delta.
 
 ## 2. What lives where (end state)
 
