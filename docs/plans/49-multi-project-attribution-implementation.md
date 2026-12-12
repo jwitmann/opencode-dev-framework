@@ -1,8 +1,8 @@
 # Plan 49 — Multi-project attribution: implementation
 
-Kind: detailed implementation plan. Status: PROPOSAL (2026-12-12) —
-awaits user approval; on approval it is gospel and the §10 leans
-below become decisions.
+Kind: detailed implementation plan. Status: APPROVED (2026-12-12) —
+gospel. The direction's §10 leans (unmatched fail-closed, baseline
+state session-local) are hereby decisions.
 
 Implements the direction in `47-multi-project-attribution.md` (which
 stays the research record: demand, shapes, matrix, scope semantics).

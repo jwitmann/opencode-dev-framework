@@ -1423,3 +1423,25 @@ APPROVED for the tsc slice; eslint approved same day in session).
   (496c56e), `/df-init-eslint` in root README table, commands.md,
   dsh.md, pi.md, opencode.md; troubleshooting pointer for the
   53.5 diagnosis sections. Full matrix green at each commit.
+
+## Phase 57 — Multi-project attribution implementation (plan 49, APPROVED 2026-12-12)
+
+Plan: `docs/plans/49-multi-project-attribution-implementation.md`
+(direction: `docs/plans/47-multi-project-attribution.md`).
+
+- [ ] 57.1 Slice 1: schema + validation + normalization (zod
+  map|list union, single-map normalization, per-entry validation,
+  overlap/duplicate/name-collision refusals; fail-before per plan).
+- [ ] 57.2 Slice 2: pure scope selection (run-if-intersect, skips,
+  innermost-wins, unmatched fail-closed; fail-before per §9 list).
+- [ ] 57.3 Slice 3: gate-time loop + outer aggregator (per-block
+  intersected files, entry-namespaced keys, AND over verdicts,
+  combined foreign notice; single-entry parity byte-identical).
+- [ ] 57.4 Slice 4: init/discovery list-writing (TS nested via
+  Phase-56 discovery, Go modules enumerated, rest manual;
+  refresh drop/refuse; single-project output byte-identical).
+- [ ] 57.5 Slice 5: reporting + docs + live matrix (per-block
+  rows, skips/unmatched named, Findings trailer unchanged;
+  §9 evidence bar re-proven live).
+- [ ] 57.6 Peer-review battery reconciled per slice; full gate
+  green; committed locally, never pushed.
