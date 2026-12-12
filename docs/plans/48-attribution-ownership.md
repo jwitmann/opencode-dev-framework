@@ -131,7 +131,12 @@ time, `await import("opencode-dev-framework-attribution").catch(() =>
 null)` — dynamic probe, no hard dependency, no plugin-load-order
 dependence (core actively probes rather than passively hoping).
 Register each `df-init-*` host command only when its flow is present
-in the registry afterward. Probe-miss registers nothing and throws
+in the registry afterward. All three hosts register through plain
+calls that skip cleanly — OpenCode tool registration
+(`adapters/opencode/index.ts` ~1375–1671, already handles
+registration failure), DSH `ctx.commands.register` (`adapters/dsh/
+index.ts` ~2515–2668), Pi `pi.registerCommand` (`adapters/pi/
+index.ts` ~2839–2984). Probe-miss registers nothing and throws
 nothing. Module cache makes the probe a no-op when the host already
 loaded the companion. Build-time verification (load-bearing for the
 whole visibility feature): prove package-name resolution from core's
