@@ -1,9 +1,13 @@
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  AttributionError,
+  registerFindingTranslator,
+} from "opencode-dev-framework/dist/core/attribution.js";
+import type { CommandResult, RunCommand } from "opencode-dev-framework/dist/core/host.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AttributionError, registerFindingTranslator } from "../src/core/attribution.js";
-import type { CommandResult, RunCommand } from "../src/core/host.js";
+import { translatorRegistered } from "../src/init/attribution-init.js";
 import {
   buildSemgrepAttributionPlan,
   checkSemgrepBinary,
@@ -12,13 +16,12 @@ import {
   detectSemgrepRules,
   runSemgrepInit,
   runSemgrepInitCommand,
-  SEMGREP_FORMAT,
   scaffoldStarter,
   starterRuleFor,
-  translatorRegistered,
   trialRunSemgrepProducer,
   writeSemgrepAttribution,
-} from "../src/core/semgrep-init.js";
+} from "../src/init/semgrep-init.js";
+import { SARIF_FORMAT } from "../src/scanners/formats.js";
 
 let dir: string;
 
@@ -69,7 +72,7 @@ describe("buildSemgrepAttributionPlan", () => {
     expect(buildSemgrepAttributionPlan(null, null)).toEqual({
       check: "semgrep scan --error --config auto",
       producer: "semgrep scan --sarif --quiet --config auto",
-      format: SEMGREP_FORMAT,
+      format: SARIF_FORMAT,
       rulesSource: null,
       releaseTag: null,
     });
@@ -178,7 +181,7 @@ describe("translatorRegistered", () => {
 
   it("is true once a translator is registered, even when it throws", () => {
     // Registered before this block runs: see the sarif stub below.
-    expect(translatorRegistered(SEMGREP_FORMAT)).toBe(true);
+    expect(translatorRegistered(SARIF_FORMAT)).toBe(true);
   });
 });
 
@@ -187,7 +190,7 @@ describe("translatorRegistered", () => {
 // error, same as real translators. Registered here (not in a hook) so
 // the ordering test above is honest: the "unknown format" assert runs
 // before this line executes.
-registerFindingTranslator(SEMGREP_FORMAT, (stdout) => {
+registerFindingTranslator(SARIF_FORMAT, (stdout) => {
   let parsed: unknown;
   try {
     parsed = JSON.parse(stdout) as unknown;

@@ -16,7 +16,9 @@ import {
 } from "opencode-dev-framework/dist/core/attribution.js";
 
 /** Producer `format` value this module handles. */
-export const SEMGREP_JSON_FORMAT = "semgrep-json";
+import { SEMGREP_JSON_FORMAT } from "./formats.js";
+
+export { SEMGREP_JSON_FORMAT };
 
 /**
  * Translate `semgrep --json` output to core findings. Strict: any

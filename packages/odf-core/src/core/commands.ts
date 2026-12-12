@@ -276,12 +276,6 @@ export interface DfInitArgs {
   refresh: boolean;
 }
 
-export type DfInitSemgrepArgs = DfInitArgs;
-
-export type DfInitTscArgs = DfInitArgs;
-
-export type DfInitEslintArgs = DfInitArgs;
-
 /**
  * Shared `/df-init-*` argument parser (all harnesses pass their own
  * argument shape). Bare wires when unwired and reports when already
@@ -304,45 +298,6 @@ export function parseInitArgs(rawInput: string, commandName: string): DfInitArgs
     }
   }
   return args;
-}
-
-/**
- * Parse `/df-init-semgrep` raw input (shared by all harnesses — each
- * passes its own argument shape). Bare wires when unwired and reports
- * when already wired; `--refresh` re-detects (tag, local rules) and
- * rewrites the check/producer lines of a wired block in place.
- * Quote-aware via `splitCommand`, same as `parseBaselineArgs`. The
- * bare command name is tolerated (some hosts include it in the raw
- * input); anything else throws a readable error.
- */
-export function parseSemgrepInitArgs(rawInput: string): DfInitSemgrepArgs {
-  return parseInitArgs(rawInput, "df-init-semgrep");
-}
-
-/**
- * Parse `/df-init-tsc` raw input (shared by all harnesses — each
- * passes its own argument shape). Bare wires when unwired and reports
- * when already wired; `--refresh` re-detects (tsconfig, tsc prefix)
- * and rewrites the check/producer lines of a wired block in place.
- * Quote-aware via `splitCommand`, same as `parseBaselineArgs`. The
- * bare command name is tolerated (some hosts include it in the raw
- * input); anything else throws a readable error.
- */
-export function parseTscInitArgs(rawInput: string): DfInitTscArgs {
-  return parseInitArgs(rawInput, "df-init-tsc");
-}
-
-/**
- * Parse `/df-init-eslint` raw input (shared by all harnesses — each
- * passes its own argument shape). Bare wires when unwired and reports
- * when already wired; `--refresh` re-detects (config, eslint prefix)
- * and rewrites the check/producer lines of a wired block in place.
- * Quote-aware via `splitCommand`, same as `parseBaselineArgs`. The
- * bare command name is tolerated (some hosts include it in the raw
- * input); anything else throws a readable error.
- */
-export function parseEslintInitArgs(rawInput: string): DfInitEslintArgs {
-  return parseInitArgs(rawInput, "df-init-eslint");
 }
 
 export type BaselineAction = "print" | "write" | "prune";

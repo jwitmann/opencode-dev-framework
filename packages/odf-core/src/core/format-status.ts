@@ -1,3 +1,4 @@
+import { getInitFlow, initFlowLabels } from "./attribution.js";
 import { PREFLIGHT_ARTIFACT_REL } from "./paths.js";
 import type { HookState } from "./registry.js";
 import type { RuntimeStatus, TemplateState } from "./runtime-status.js";
@@ -168,15 +169,14 @@ export function renderHelp(options?: { includeGoal?: boolean }): string {
     lines.push("/df-goal      Start a verified native goal (verification contract + native /goal)");
   }
   lines.push("/df-init      Set up this project (scaffold, detected config, trial-run, brief)");
-  lines.push(
-    "/df-init-semgrep  Wire a Semgrep findings producer (attribution block, trial-run, brief; --refresh re-syncs)",
-  );
-  lines.push(
-    "/df-init-tsc      Wire a tsc findings producer (attribution block, trial-run, brief; --refresh re-syncs)",
-  );
-  lines.push(
-    "/df-init-eslint   Wire an ESLint findings producer (attribution block, trial-run, brief; --refresh re-syncs)",
-  );
+  // Producer commands follow the registered init flows (plan 48 slice
+  // 2): a companion-less tree advertises no producer command. Command
+  // names are padded to the historical width (`/df-init-semgrep` + 2).
+  for (const label of initFlowLabels()) {
+    const flow = getInitFlow(label);
+    if (flow === undefined) continue;
+    lines.push(`/df-init-${label}`.padEnd(18) + flow.helpLine);
+  }
   lines.push(
     "/df-update    Apply installed-template drift now (invocation is the consent; single backup)",
   );

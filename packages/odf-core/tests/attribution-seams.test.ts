@@ -11,9 +11,10 @@ import {
   type ProducerInitFlow,
   registerFindingTranslator,
   registerInitFlow,
+  runMissingInitFlowCommand,
 } from "../src/core/attribution.js";
-import { runMissingInitFlowCommand } from "../src/core/attribution-init.js";
 import { createBlockStore, createStuckSnapshotStore } from "../src/core/block-store.js";
+import { parseInitArgs } from "../src/core/commands.js";
 import { resolveConfig } from "../src/core/config.js";
 import { createChangedFileTracker } from "../src/core/gate.js";
 import { evaluateCompletion, REVIEW_ARTIFACT_REL } from "../src/core/harness.js";
@@ -22,20 +23,22 @@ import type { LogFn, LogLevel } from "../src/core/logger.js";
 import type { Config } from "../src/core/types.js";
 
 /**
- * Slice-1 seam tests (plan 48): the flow registry, the evaluator
- * registry, the adapter miss path, and the harness branch — all
- * fail-before, all core-side. Real init modules are imported only in
- * the two tests that re-import the registry (the init-flow
- * registration-timing test and the tsc translator-absent dispatch
- * test); every other test uses `odf-test-*` labels so nothing here
- * registers a real flow, a real translator for a real format, or a
- * real evaluator — file isolation keeps those registries exactly as
- * each test leaves them.
+ * Slice-1 seam tests (plan 48, slice 2 moved the flow bodies to the
+ * companion): the flow registry, the evaluator registry, the adapter
+ * miss path, and the harness branch — all fail-before, all core-side.
+ * No test here imports a flow module: the registry mechanism the
+ * adapter setup relies on (a populated registry read through lookup)
+ * is pinned with test-registered `odf-test-*` flows, and the real
+ * import-registers-flow mechanism lives in the companion
+ * (`tests/register.test.ts`). Nothing here registers a real flow, a
+ * real translator for a real format, or a real evaluator — file
+ * isolation keeps those registries exactly as each test leaves them.
  */
 
 const FLOW_A: ProducerInitFlow = {
   label: "odf-test-flow",
   format: "odf-test-format",
+  helpLine: "Wire an odf-test-flow findings producer (stub)",
   parseArgs: () => ({ refresh: false }),
   runCommand: async () => false,
 };
@@ -80,21 +83,6 @@ describe("init flow registry", () => {
     const updated: ProducerInitFlow = { ...FLOW_A, format: "odf-test-format-v2" };
     registerInitFlow(updated);
     expect(getInitFlow("odf-test-flow")).toBe(updated);
-  });
-
-  it("importing a producer module registers its flow (adapter setup mechanism)", async () => {
-    // Fresh graph (same precedent): the static instance may already
-    // carry flows from the unit tests above, so the timing proof —
-    // absent before import, present after — runs on a re-imported
-    // registry the flow module populates on load.
-    vi.resetModules();
-    const freshAttr = await import("../src/core/attribution.js");
-    expect(freshAttr.getInitFlow("tsc")).toBeUndefined();
-    await import("../src/core/tsc-init.js");
-    const flow = freshAttr.getInitFlow("tsc");
-    expect(flow?.label).toBe("tsc");
-    expect(flow?.format).toBe("tsc");
-    expect(freshAttr.initFlowLabels()).toContain("tsc");
   });
 });
 
@@ -143,7 +131,7 @@ describe("unregistered flow dispatch (adapter miss path)", () => {
   });
 });
 
-describe("flow lookup dispatch (tsc, translator-absent tree)", () => {
+describe("flow lookup dispatch (adapter handler mechanism)", () => {
   let dir: string;
 
   beforeEach(async () => {
@@ -154,16 +142,25 @@ describe("flow lookup dispatch (tsc, translator-absent tree)", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  it("reaches the translator precondition through the registry, not the import", async () => {
-    // Fresh graph: no "tsc" translator is registered on the re-imported
-    // registry by construction (the stub translators other files
-    // register live in their own graphs), so the tree reads core-alone
-    // and the flow must degrade exactly as the direct call does: clean
-    // handoff carrying the companion-missing refusal.
-    vi.resetModules();
-    const freshAttr = await import("../src/core/attribution.js");
-    await import("../src/core/tsc-init.js");
-    const flow = freshAttr.getInitFlow("tsc");
+  it("dispatches through the registry, not an import", async () => {
+    // Adapter handlers read the flow from the registry at run time
+    // (the companion populated it at load). A test-registered flow
+    // proves the dispatch path; the real flows' translator-absent
+    // refusals are pinned by the moved companion suites.
+    registerInitFlow({
+      label: "odf-test-tsc",
+      format: "odf-test-tsc-format",
+      helpLine: "Wire an odf-test-tsc findings producer (stub)",
+      parseArgs: (raw) => parseInitArgs(raw, "df-init-tsc"),
+      runCommand: async (deps) => {
+        await deps.deliver(
+          "odf-test-tsc: no translator is registered for format `odf-test-tsc-format`.",
+          deps.delivery,
+        );
+        return true;
+      },
+    });
+    const flow = getInitFlow("odf-test-tsc");
     expect(flow).toBeDefined();
     expect(() => flow?.parseArgs("--bogus")).toThrowError("Unexpected /df-init-tsc argument");
     const { deps, deliver } = stubDeps(dir);

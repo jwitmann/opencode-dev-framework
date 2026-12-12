@@ -37,8 +37,11 @@
 import { existsSync, promises as fsPromises } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { getInitFlow, type ProducerInitCommandDeps } from "../../core/attribution.js";
-import { runMissingInitFlowCommand } from "../../core/attribution-init.js";
+import {
+  getInitFlow,
+  type ProducerInitCommandDeps,
+  type ProducerInitFlow,
+} from "../../core/attribution.js";
 import { createBlockStore, createStuckSnapshotStore } from "../../core/block-store.js";
 import {
   type BaselineAction,
@@ -2836,165 +2839,176 @@ export default function (pi: PiApi): void {
   });
 
   // -- df-init-semgrep ------------------------------------------------------
-  pi.registerCommand("df-init-semgrep", {
-    description:
-      "Wire a Semgrep findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect tag/rules, rewrite check/producer in place).",
-    handler: async (args, ctx) => {
-      try {
-        ctx.signal?.throwIfAborted();
-        const current = hook !== null && hook.directory === ctx.cwd ? hook : null;
-        if (current !== null) {
-          await reloadConfigIfChanged(current);
+  /**
+   * Conditional-registration lookup (plan 48 slice 2): read one
+   * producer flow from the registry, logging once when it is absent.
+   * The companion owns the flows — when the host loads it before
+   * core, a present flow registers its command below and an absent
+   * flow offers nothing (help matches capability).
+   */
+  function lookupInitFlow(kind: "semgrep" | "tsc" | "eslint"): ProducerInitFlow | undefined {
+    const flow = getInitFlow(kind);
+    if (flow === undefined) {
+      void safeLog(hook, "info", `df-init-${kind} unavailable: no ${kind} init flow is registered`);
+    }
+    return flow;
+  }
+
+  /**
+   * Shared init-command deps (plan 48 slice 2): the three `df-init-*`
+   * handlers differ only in the handoff brief kind, so the deps
+   * literal lives here once instead of triplicated per command.
+   */
+  function baseInitDeps(
+    ctx: PiExtensionContext,
+    brief: "odf-semgrep-brief" | "odf-tsc-brief" | "odf-eslint-brief",
+  ): Omit<ProducerInitCommandDeps, "refresh"> {
+    return {
+      directory: ctx.cwd,
+      run: runOverExec(ctx, ctx.cwd),
+      delivery: undefined,
+      signal: ctx.signal,
+      checkAlive: () => ctx.signal?.throwIfAborted(),
+      reload: async () => {
+        const live = hook !== null && hook.directory === ctx.cwd ? hook : null;
+        if (live !== null) {
+          // Throwing reload (not reloadNow): the command's warning
+          // path depends on the throw for broken configs.
+          await forceReloadHookConfig(live);
         }
-        // Side-effect import: registers the semgrep init flow; the
-        // handler dispatches through the registry below.
-        await import("../../core/semgrep-init.js");
-        const flow = getInitFlow("semgrep");
-        const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = {
-          directory: ctx.cwd,
-          run: runOverExec(ctx, ctx.cwd),
-          delivery: undefined,
-          signal: ctx.signal,
-          checkAlive: () => ctx.signal?.throwIfAborted(),
-          reload: async () => {
-            const live = hook !== null && hook.directory === ctx.cwd ? hook : null;
-            if (live !== null) {
-              // Throwing reload (not reloadNow): the command's warning
-              // path depends on the throw for broken configs.
-              await forceReloadHookConfig(live);
-            }
-          },
-          deliver: async (text) => {
-            deliverHandoff("odf-semgrep-brief", text);
-          },
-          note: makeLog(ctx),
-        };
-        const delivered =
-          flow !== undefined
-            ? await flow.runCommand({ ...initDeps, refresh: flow.parseArgs(args).refresh })
-            : await runMissingInitFlowCommand("df-init-semgrep", "semgrep", initDeps);
-        if (!delivered) {
-          await showText(ctx, "df-init-semgrep: already wired or nothing to do.");
-        } else {
+      },
+      deliver: async (text) => {
+        deliverHandoff(brief, text);
+      },
+      note: makeLog(ctx),
+    };
+  }
+
+  // Conditional registration (plan 48 slice 2): the companion owns the
+  // flow — `lookupInitFlow` logs and skips when it is absent, so help
+  // matches capability on every tree.
+  const semgrepFlow = lookupInitFlow("semgrep");
+  if (semgrepFlow !== undefined) {
+    pi.registerCommand("df-init-semgrep", {
+      description:
+        "Wire a Semgrep findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect tag/rules, rewrite check/producer in place).",
+      handler: async (args, ctx) => {
+        try {
+          ctx.signal?.throwIfAborted();
+          const current = hook !== null && hook.directory === ctx.cwd ? hook : null;
+          if (current !== null) {
+            await reloadConfigIfChanged(current);
+          }
+          const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = baseInitDeps(
+            ctx,
+            "odf-semgrep-brief",
+          );
+          const delivered = await semgrepFlow.runCommand({
+            ...initDeps,
+            refresh: semgrepFlow.parseArgs(args).refresh,
+          });
+          if (!delivered) {
+            await showText(ctx, "df-init-semgrep: already wired or nothing to do.");
+          } else {
+            await showText(
+              ctx,
+              "df-init-semgrep: wiring complete; setup report handed to the session.",
+            );
+          }
+        } catch (error) {
           await showText(
             ctx,
-            "df-init-semgrep: wiring complete; setup report handed to the session.",
+            `df-init-semgrep failed: ${(error as Error)?.message ?? error}`,
+            "error",
           );
         }
-      } catch (error) {
-        await showText(
-          ctx,
-          `df-init-semgrep failed: ${(error as Error)?.message ?? error}`,
-          "error",
-        );
-      }
-    },
-  });
+      },
+    });
+  }
 
   // -- df-init-tsc ----------------------------------------------------------
-  pi.registerCommand("df-init-tsc", {
-    description:
-      "Wire a tsc findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect tsconfig/prefix, rewrite check/producer in place).",
-    handler: async (args, ctx) => {
-      try {
-        ctx.signal?.throwIfAborted();
-        const current = hook !== null && hook.directory === ctx.cwd ? hook : null;
-        if (current !== null) {
-          await reloadConfigIfChanged(current);
+  // Conditional registration (plan 48 slice 2): the flow lives in
+  // the companion — when the host loads it before core, a present
+  // flow registers the command and an absent flow offers nothing
+  // (help matches capability).
+  const tscFlow = lookupInitFlow("tsc");
+  if (tscFlow !== undefined) {
+    pi.registerCommand("df-init-tsc", {
+      description:
+        "Wire a tsc findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect tsconfig/prefix, rewrite check/producer in place).",
+      handler: async (args, ctx) => {
+        try {
+          ctx.signal?.throwIfAborted();
+          const current = hook !== null && hook.directory === ctx.cwd ? hook : null;
+          if (current !== null) {
+            await reloadConfigIfChanged(current);
+          }
+          const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = baseInitDeps(
+            ctx,
+            "odf-tsc-brief",
+          );
+          const delivered = await tscFlow.runCommand({
+            ...initDeps,
+            refresh: tscFlow.parseArgs(args).refresh,
+          });
+          if (!delivered) {
+            await showText(ctx, "df-init-tsc: already wired or nothing to do.");
+          } else {
+            await showText(
+              ctx,
+              "df-init-tsc: wiring complete; setup report handed to the session.",
+            );
+          }
+        } catch (error) {
+          await showText(ctx, `df-init-tsc failed: ${(error as Error)?.message ?? error}`, "error");
         }
-        // Side-effect import: registers the tsc init flow; the handler
-        // dispatches through the registry below.
-        await import("../../core/tsc-init.js");
-        const flow = getInitFlow("tsc");
-        const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = {
-          directory: ctx.cwd,
-          run: runOverExec(ctx, ctx.cwd),
-          delivery: undefined,
-          signal: ctx.signal,
-          checkAlive: () => ctx.signal?.throwIfAborted(),
-          reload: async () => {
-            const live = hook !== null && hook.directory === ctx.cwd ? hook : null;
-            if (live !== null) {
-              // Throwing reload (not reloadNow): the command's warning
-              // path depends on the throw for broken configs.
-              await forceReloadHookConfig(live);
-            }
-          },
-          deliver: async (text) => {
-            deliverHandoff("odf-tsc-brief", text);
-          },
-          note: makeLog(ctx),
-        };
-        const delivered =
-          flow !== undefined
-            ? await flow.runCommand({ ...initDeps, refresh: flow.parseArgs(args).refresh })
-            : await runMissingInitFlowCommand("df-init-tsc", "tsc", initDeps);
-        if (!delivered) {
-          await showText(ctx, "df-init-tsc: already wired or nothing to do.");
-        } else {
-          await showText(ctx, "df-init-tsc: wiring complete; setup report handed to the session.");
-        }
-      } catch (error) {
-        await showText(ctx, `df-init-tsc failed: ${(error as Error)?.message ?? error}`, "error");
-      }
-    },
-  });
+      },
+    });
+  }
 
   // -- df-init-eslint -------------------------------------------------------
-  pi.registerCommand("df-init-eslint", {
-    description:
-      "Wire an ESLint findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect config/prefix, rewrite check/producer in place).",
-    handler: async (args, ctx) => {
-      try {
-        ctx.signal?.throwIfAborted();
-        const current = hook !== null && hook.directory === ctx.cwd ? hook : null;
-        if (current !== null) {
-          await reloadConfigIfChanged(current);
-        }
-        // Side-effect import: registers the eslint init flow; the
-        // handler dispatches through the registry below.
-        await import("../../core/eslint-init.js");
-        const flow = getInitFlow("eslint");
-        const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = {
-          directory: ctx.cwd,
-          run: runOverExec(ctx, ctx.cwd),
-          delivery: undefined,
-          signal: ctx.signal,
-          checkAlive: () => ctx.signal?.throwIfAborted(),
-          reload: async () => {
-            const live = hook !== null && hook.directory === ctx.cwd ? hook : null;
-            if (live !== null) {
-              // Throwing reload (not reloadNow): the command's warning
-              // path depends on the throw for broken configs.
-              await forceReloadHookConfig(live);
-            }
-          },
-          deliver: async (text) => {
-            deliverHandoff("odf-eslint-brief", text);
-          },
-          note: makeLog(ctx),
-        };
-        const delivered =
-          flow !== undefined
-            ? await flow.runCommand({ ...initDeps, refresh: flow.parseArgs(args).refresh })
-            : await runMissingInitFlowCommand("df-init-eslint", "eslint", initDeps);
-        if (!delivered) {
-          await showText(ctx, "df-init-eslint: already wired or nothing to do.");
-        } else {
+  // Conditional registration (plan 48 slice 2): the flow lives in
+  // the companion — when the host loads it before core, a present
+  // flow registers the command and an absent flow offers nothing
+  // (help matches capability).
+  const eslintFlow = lookupInitFlow("eslint");
+  if (eslintFlow !== undefined) {
+    pi.registerCommand("df-init-eslint", {
+      description:
+        "Wire an ESLint findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect config/prefix, rewrite check/producer in place).",
+      handler: async (args, ctx) => {
+        try {
+          ctx.signal?.throwIfAborted();
+          const current = hook !== null && hook.directory === ctx.cwd ? hook : null;
+          if (current !== null) {
+            await reloadConfigIfChanged(current);
+          }
+          const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = baseInitDeps(
+            ctx,
+            "odf-eslint-brief",
+          );
+          const delivered = await eslintFlow.runCommand({
+            ...initDeps,
+            refresh: eslintFlow.parseArgs(args).refresh,
+          });
+          if (!delivered) {
+            await showText(ctx, "df-init-eslint: already wired or nothing to do.");
+          } else {
+            await showText(
+              ctx,
+              "df-init-eslint: wiring complete; setup report handed to the session.",
+            );
+          }
+        } catch (error) {
           await showText(
             ctx,
-            "df-init-eslint: wiring complete; setup report handed to the session.",
+            `df-init-eslint failed: ${(error as Error)?.message ?? error}`,
+            "error",
           );
         }
-      } catch (error) {
-        await showText(
-          ctx,
-          `df-init-eslint failed: ${(error as Error)?.message ?? error}`,
-          "error",
-        );
-      }
-    },
-  });
+      },
+    });
+  }
 
   // -- df-update ------------------------------------------------------------
   pi.registerCommand("df-update", {

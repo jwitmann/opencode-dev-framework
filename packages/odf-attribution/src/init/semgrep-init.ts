@@ -21,7 +21,11 @@
 
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
-import { registerInitFlow } from "./attribution.js";
+import { registerInitFlow } from "opencode-dev-framework/dist/core/attribution.js";
+import { type DfInitArgs, parseInitArgs } from "opencode-dev-framework/dist/core/commands.js";
+import { detectProject } from "opencode-dev-framework/dist/core/detect.js";
+import type { CommandResult, RunCommand } from "opencode-dev-framework/dist/core/host.js";
+import { TRIAL_RUN_TIMEOUT_SECONDS } from "opencode-dev-framework/dist/core/installer.js";
 import {
   type AttributionBlockState,
   type AttributionInitCommandDeps,
@@ -34,16 +38,22 @@ import {
   refreshAttributionBlock,
   runAttributionInitCommand,
   runProducerInitFlow,
-  translatorRegistered,
   trialRunProducer,
   writeAttributionBlock,
 } from "./attribution-init.js";
-import { parseSemgrepInitArgs } from "./commands.js";
-import { detectProject } from "./detect.js";
-import type { CommandResult, RunCommand } from "./host.js";
-import { TRIAL_RUN_TIMEOUT_SECONDS } from "./installer.js";
 
-export { translatorRegistered };
+/**
+ * Parse `/df-init-semgrep` raw input (shared by all harnesses — each
+ * passes its own argument shape). Bare wires when unwired and reports
+ * when already wired; `--refresh` re-detects (tag, local rules) and
+ * rewrites the check/producer lines of a wired block in place.
+ * Quote-aware via `splitCommand`, same as `parseBaselineArgs`. The
+ * bare command name is tolerated (some hosts include it in the raw
+ * input); anything else throws a readable error.
+ */
+export function parseSemgrepInitArgs(rawInput: string): DfInitArgs {
+  return parseInitArgs(rawInput, "df-init-semgrep");
+}
 
 /** Local rules locations, highest precedence first. First hit wins. */
 export const SEMGREP_RULES_CANDIDATES = [
@@ -54,10 +64,7 @@ export const SEMGREP_RULES_CANDIDATES = [
   "semgrep.yml",
 ] as const;
 
-/** Format this command wires. SARIF, not JSON: logged-out `--json`
- * redacts `extra.lines` to "requires login" while `region.snippet`
- * still carries the code (proven 2026-12-11, semgrep 1.189.0). */
-export const SEMGREP_FORMAT = "sarif";
+import { SARIF_FORMAT } from "../scanners/formats.js";
 
 /**
  * First rules location that exists under the directory (relative form
@@ -106,7 +113,7 @@ export async function checkSemgrepBinary(
 export interface SemgrepAttributionPlan {
   check: string;
   producer: string;
-  format: typeof SEMGREP_FORMAT;
+  format: typeof SARIF_FORMAT;
   rulesSource: string | null;
   releaseTag: string | null;
 }
@@ -129,7 +136,7 @@ export function buildSemgrepAttributionPlan(
   return {
     check: `semgrep scan --error${baselinePart} ${configPart}`,
     producer: `semgrep scan --sarif --quiet${baselinePart} ${configPart}`,
-    format: SEMGREP_FORMAT,
+    format: SARIF_FORMAT,
     rulesSource,
     releaseTag,
   };
@@ -212,7 +219,7 @@ export async function trialRunSemgrepProducer(
   producer: string,
   opts: { timeout?: number; signal?: AbortSignal } = {},
 ): Promise<SemgrepTrialResult> {
-  return trialRunProducer(directory, run, producer, SEMGREP_FORMAT, opts);
+  return trialRunProducer(directory, run, producer, SARIF_FORMAT, opts);
 }
 
 export type SemgrepInitOutcome = AttributionInitOutcome;
@@ -261,7 +268,7 @@ export async function runSemgrepInit(
   return runProducerInitFlow(directory, run, opts, {
     commandName: "df-init-semgrep",
     label: "semgrep",
-    format: SEMGREP_FORMAT,
+    format: SARIF_FORMAT,
     precheck: async (dir, r) => {
       const binary = await checkSemgrepBinary(dir, r);
       if (!binary.ok) {
@@ -364,14 +371,20 @@ export async function runSemgrepInitCommand(deps: SemgrepInitCommandDeps): Promi
 }
 
 /**
- * Flow registration (plan 48 slice 1): importing this module registers
- * the semgrep flow so adapters dispatch through the registry. The module
- * stays core-side in this slice; slice 2 moves it (registration call
- * included) to the companion.
+ * Flow registration: importing this module registers the semgrep flow
+ * so adapters dispatch through the registry. The companion entry
+ * side-effect-imports this module (plan 48 slice 2); the host loads
+ * the companion before core so registration lands before adapter
+ * setup runs.
  */
 registerInitFlow({
   label: "semgrep",
-  format: SEMGREP_FORMAT,
+  // SARIF, not JSON: logged-out `--json` redacts `extra.lines` to
+  // "requires login" while `region.snippet` still carries the code
+  // (proven 2026-12-11, semgrep 1.189.0).
+  format: SARIF_FORMAT,
+  helpLine:
+    "Wire a Semgrep findings producer (attribution block, trial-run, brief; --refresh re-syncs)",
   parseArgs: parseSemgrepInitArgs,
   runCommand: runSemgrepInitCommand,
 });

@@ -17,7 +17,9 @@ import {
 } from "opencode-dev-framework/dist/core/attribution.js";
 
 /** Producer `format` value this module handles. */
-export const ESLINT_JSON_FORMAT = "eslint-json";
+import { ESLINT_JSON_FORMAT } from "./formats.js";
+
+export { ESLINT_JSON_FORMAT };
 
 /**
  * Translate `eslint --format json` output to core findings. Strict:

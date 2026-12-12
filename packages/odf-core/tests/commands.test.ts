@@ -7,11 +7,8 @@ import {
   changeProfile,
   dfIgnore,
   parseBaselineArgs,
-  parseEslintInitArgs,
   parseIgnoreArgs,
   parseIgnoreToolInput,
-  parseSemgrepInitArgs,
-  parseTscInitArgs,
   runBaselineCommand,
   verifyGate,
 } from "../src/core/commands";
@@ -439,59 +436,6 @@ describe("parseBaselineArgs", () => {
   it("rejects unknown arguments", () => {
     expect(() => parseBaselineArgs("--force")).toThrowError("Unexpected /df-baseline argument");
     expect(() => parseBaselineArgs("some-dir")).toThrowError("Unexpected /df-baseline argument");
-  });
-});
-
-describe("parseSemgrepInitArgs", () => {
-  it.each([[""], ["df-init-semgrep"], ["  "]])("leaves refresh off on %j", (raw) => {
-    expect(parseSemgrepInitArgs(raw)).toEqual({ refresh: false });
-  });
-
-  it.each([["--refresh"], ["df-init-semgrep --refresh"]])("refreshes on %j", (raw) => {
-    expect(parseSemgrepInitArgs(raw)).toEqual({ refresh: true });
-  });
-
-  it("rejects unknown arguments", () => {
-    expect(() => parseSemgrepInitArgs("--force")).toThrowError(
-      "Unexpected /df-init-semgrep argument",
-    );
-    expect(() => parseSemgrepInitArgs("some-dir")).toThrowError(
-      "Unexpected /df-init-semgrep argument",
-    );
-  });
-});
-
-describe("parseTscInitArgs", () => {
-  it.each([[""], ["df-init-tsc"], ["  "]])("leaves refresh off on %j", (raw) => {
-    expect(parseTscInitArgs(raw)).toEqual({ refresh: false });
-  });
-
-  it.each([["--refresh"], ["df-init-tsc --refresh"]])("refreshes on %j", (raw) => {
-    expect(parseTscInitArgs(raw)).toEqual({ refresh: true });
-  });
-
-  it("rejects unknown arguments", () => {
-    expect(() => parseTscInitArgs("--force")).toThrowError("Unexpected /df-init-tsc argument");
-    expect(() => parseTscInitArgs("some-dir")).toThrowError("Unexpected /df-init-tsc argument");
-  });
-});
-
-describe("parseEslintInitArgs", () => {
-  it.each([[""], ["df-init-eslint"], ["  "]])("leaves refresh off on %j", (raw) => {
-    expect(parseEslintInitArgs(raw)).toEqual({ refresh: false });
-  });
-
-  it.each([["--refresh"], ["df-init-eslint --refresh"]])("refreshes on %j", (raw) => {
-    expect(parseEslintInitArgs(raw)).toEqual({ refresh: true });
-  });
-
-  it("rejects unknown arguments", () => {
-    expect(() => parseEslintInitArgs("--force")).toThrowError(
-      "Unexpected /df-init-eslint argument",
-    );
-    expect(() => parseEslintInitArgs("some-dir")).toThrowError(
-      "Unexpected /df-init-eslint argument",
-    );
   });
 });
 

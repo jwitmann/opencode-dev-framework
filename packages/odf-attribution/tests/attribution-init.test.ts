@@ -1,9 +1,9 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { CommandResult, RunCommand } from "opencode-dev-framework/dist/core/host.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { probeProducerVersion } from "../src/core/attribution-init.js";
-import type { CommandResult, RunCommand } from "../src/core/host.js";
+import { probeProducerVersion } from "../src/init/attribution-init.js";
 
 let dir: string;
 

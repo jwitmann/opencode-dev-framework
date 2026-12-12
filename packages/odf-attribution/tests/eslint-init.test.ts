@@ -1,22 +1,25 @@
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  AttributionError,
+  registerFindingTranslator,
+} from "opencode-dev-framework/dist/core/attribution.js";
+import type { CommandResult, RunCommand } from "opencode-dev-framework/dist/core/host.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AttributionError, registerFindingTranslator } from "../src/core/attribution.js";
 import {
   buildEslintAttributionPlan,
   checkEslintBinary,
   checkEslintWirable,
   detectEslintConfig,
-  ESLINT_JSON_FORMAT,
   readEslintAttribution,
   refreshEslintAttribution,
   runEslintInit,
   runEslintInitCommand,
   trialRunEslintProducer,
   writeEslintAttribution,
-} from "../src/core/eslint-init.js";
-import type { CommandResult, RunCommand } from "../src/core/host.js";
+} from "../src/init/eslint-init.js";
+import { ESLINT_JSON_FORMAT } from "../src/scanners/formats.js";
 
 let dir: string;
 
@@ -191,7 +194,7 @@ describe("checkEslintBinary", () => {
 
 describe("translatorRegistered", () => {
   it("is true for the stub eslint-json translator registered below", async () => {
-    const { translatorRegistered } = await import("../src/core/attribution-init.js");
+    const { translatorRegistered } = await import("../src/init/attribution-init.js");
     expect(translatorRegistered("odf-test-unknown-eslint-format")).toBe(false);
     expect(translatorRegistered(ESLINT_JSON_FORMAT)).toBe(true);
   });
@@ -463,7 +466,7 @@ describe("runEslintInit", () => {
     // import time lives in the original registry, so the re-imported
     // flow sees no translator — the branch no stubbed test can reach.
     vi.resetModules();
-    const fresh = await import("../src/core/eslint-init.js");
+    const fresh = await import("../src/init/eslint-init.js");
     const outcome = await fresh.runEslintInit(dir, happyRun(ESLINT_FINDING));
     expect(outcome.clean).toBe(true);
     expect(outcome.lines.join("\n")).toContain("no translator is registered");

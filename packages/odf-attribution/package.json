@@ -14,6 +14,10 @@
     "./dsh": {
       "types": "./dist/adapters/dsh.d.ts",
       "import": "./dist/adapters/dsh.js"
+    },
+    "./init": {
+      "types": "./dist/init/index.d.ts",
+      "import": "./dist/init/index.js"
     }
   },
   "repository": {
@@ -55,7 +59,9 @@
     "quality-gates"
   ],
   "dependencies": {
-    "opencode-dev-framework": "^1.22.0"
+    "opencode-dev-framework": "^1.22.0",
+    "picomatch": "^4.0.5",
+    "yaml": "^2.9.0"
   },
   "peerDependencies": {
     "@opencode/plugin": "^2"

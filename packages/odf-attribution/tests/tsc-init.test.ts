@@ -1,14 +1,14 @@
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AttributionError,
   EmptyFindingsError,
   registerFindingTranslator,
-} from "../src/core/attribution.js";
-import { runAttributionInitCommand } from "../src/core/attribution-init.js";
-import type { CommandResult, RunCommand } from "../src/core/host.js";
+} from "opencode-dev-framework/dist/core/attribution.js";
+import type { CommandResult, RunCommand } from "opencode-dev-framework/dist/core/host.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runAttributionInitCommand } from "../src/init/attribution-init.js";
 import {
   buildTscAttributionPlan,
   checkTscBinary,
@@ -19,10 +19,10 @@ import {
   refreshTscAttribution,
   runTscInit,
   runTscInitCommand,
-  TSC_FORMAT,
   trialRunTscProducer,
   writeTscAttribution,
-} from "../src/core/tsc-init.js";
+} from "../src/init/tsc-init.js";
+import { TSC_FORMAT } from "../src/scanners/formats.js";
 
 let dir: string;
 
@@ -113,7 +113,7 @@ describe("detectTsconfigProjects", () => {
   it("excludes an extends-only base config", async () => {
     await writeFile(
       join(dir, "tsconfig.json"),
-      JSON.stringify({ extends: "./tsconfig.base.json" }) + "\n",
+      `${JSON.stringify({ extends: "./tsconfig.base.json" })}\n`,
     );
     await writeFile(join(dir, "tsconfig.base.json"), "{}\n");
     await expect(detectTsconfigProjects(dir)).resolves.toEqual(["tsconfig.json"]);
@@ -122,11 +122,11 @@ describe("detectTsconfigProjects", () => {
   it("excludes chained bases and keeps the leaf", async () => {
     await writeFile(
       join(dir, "tsconfig.project.json"),
-      JSON.stringify({ extends: "./tsconfig.shared.json" }) + "\n",
+      `${JSON.stringify({ extends: "./tsconfig.shared.json" })}\n`,
     );
     await writeFile(
       join(dir, "tsconfig.shared.json"),
-      JSON.stringify({ extends: "./tsconfig.base.json" }) + "\n",
+      `${JSON.stringify({ extends: "./tsconfig.base.json" })}\n`,
     );
     await writeFile(join(dir, "tsconfig.base.json"), "{}\n");
     await expect(detectTsconfigProjects(dir)).resolves.toEqual(["tsconfig.project.json"]);
@@ -134,7 +134,7 @@ describe("detectTsconfigProjects", () => {
 
   it("keeps independent projects sharing one base", async () => {
     for (const name of ["tsconfig.a.json", "tsconfig.b.json"]) {
-      await writeFile(join(dir, name), JSON.stringify({ extends: "./tsconfig.base.json" }) + "\n");
+      await writeFile(join(dir, name), `${JSON.stringify({ extends: "./tsconfig.base.json" })}\n`);
     }
     await writeFile(join(dir, "tsconfig.base.json"), "{}\n");
     await expect(detectTsconfigProjects(dir)).resolves.toEqual([
@@ -146,7 +146,7 @@ describe("detectTsconfigProjects", () => {
   it("handles array-form extends", async () => {
     await writeFile(
       join(dir, "tsconfig.json"),
-      JSON.stringify({ extends: ["./tsconfig.base.json"] }) + "\n",
+      `${JSON.stringify({ extends: ["./tsconfig.base.json"] })}\n`,
     );
     await writeFile(join(dir, "tsconfig.base.json"), "{}\n");
     await expect(detectTsconfigProjects(dir)).resolves.toEqual(["tsconfig.json"]);
@@ -155,7 +155,7 @@ describe("detectTsconfigProjects", () => {
   it("never excludes an unreferenced config", async () => {
     await writeFile(
       join(dir, "tsconfig.json"),
-      JSON.stringify({ extends: "@tsconfig/node20/tsconfig.json" }) + "\n",
+      `${JSON.stringify({ extends: "@tsconfig/node20/tsconfig.json" })}\n`,
     );
     await writeFile(join(dir, "tsconfig.base.json"), "{}\n");
     await expect(detectTsconfigProjects(dir)).resolves.toEqual([
@@ -167,7 +167,7 @@ describe("detectTsconfigProjects", () => {
   it("keeps configs with unparseable JSON", async () => {
     await writeFile(
       join(dir, "tsconfig.json"),
-      JSON.stringify({ extends: "./tsconfig.base.json" }) + "\n",
+      `${JSON.stringify({ extends: "./tsconfig.base.json" })}\n`,
     );
     await writeFile(join(dir, "tsconfig.base.json"), "not json\n");
     await expect(detectTsconfigProjects(dir)).resolves.toEqual([
@@ -180,7 +180,7 @@ describe("detectTsconfigProjects", () => {
     await setupMonorepo(["a"]);
     await writeFile(
       join(dir, "packages", "a", "tsconfig.json"),
-      JSON.stringify({ extends: "../../tsconfig.base.json" }) + "\n",
+      `${JSON.stringify({ extends: "../../tsconfig.base.json" })}\n`,
     );
     await writeFile(join(dir, "tsconfig.base.json"), "{}\n");
     await expect(detectTsconfigProjects(dir)).resolves.toEqual([
@@ -193,7 +193,7 @@ describe("detectTsconfigProjects", () => {
     await setupMonorepo(["a", "b"]);
     await writeFile(
       join(dir, "packages", "b", "tsconfig.json"),
-      JSON.stringify({ extends: "../a/tsconfig.json" }) + "\n",
+      `${JSON.stringify({ extends: "../a/tsconfig.json" })}\n`,
     );
     await expect(detectTsconfigProjects(dir)).resolves.toEqual([
       "packages/a/tsconfig.json",
@@ -205,7 +205,7 @@ describe("detectTsconfigProjects", () => {
   it("handles extensionless extends", async () => {
     await writeFile(
       join(dir, "tsconfig.json"),
-      JSON.stringify({ extends: "./tsconfig.base" }) + "\n",
+      `${JSON.stringify({ extends: "./tsconfig.base" })}\n`,
     );
     await writeFile(join(dir, "tsconfig.base.json"), "{}\n");
     await expect(detectTsconfigProjects(dir)).resolves.toEqual(["tsconfig.json"]);
@@ -214,11 +214,11 @@ describe("detectTsconfigProjects", () => {
   it("falls back to the full list on an extends cycle", async () => {
     await writeFile(
       join(dir, "tsconfig.a.json"),
-      JSON.stringify({ extends: "./tsconfig.b.json" }) + "\n",
+      `${JSON.stringify({ extends: "./tsconfig.b.json" })}\n`,
     );
     await writeFile(
       join(dir, "tsconfig.b.json"),
-      JSON.stringify({ extends: "./tsconfig.a.json" }) + "\n",
+      `${JSON.stringify({ extends: "./tsconfig.a.json" })}\n`,
     );
     await expect(detectTsconfigProjects(dir)).resolves.toEqual([
       "tsconfig.a.json",
@@ -362,7 +362,7 @@ describe("checkTscBinary", () => {
 
 describe("translatorRegistered", () => {
   it("is true for the stub tsc translator registered below", async () => {
-    const { translatorRegistered } = await import("../src/core/attribution-init.js");
+    const { translatorRegistered } = await import("../src/init/attribution-init.js");
     expect(translatorRegistered("odf-test-unknown-tsc-format")).toBe(false);
     expect(translatorRegistered(TSC_FORMAT)).toBe(true);
   });
@@ -629,7 +629,7 @@ describe("runTscInit", () => {
   it("wires a base-plus-main tree instead of refusing it as multi-project", async () => {
     await writeFile(
       join(dir, "tsconfig.json"),
-      JSON.stringify({ extends: "./tsconfig.base.json" }) + "\n",
+      `${JSON.stringify({ extends: "./tsconfig.base.json" })}\n`,
     );
     await writeFile(join(dir, "tsconfig.base.json"), "{}\n");
     const outcome = await runTscInit(dir, happyRun(TSC_ERROR));

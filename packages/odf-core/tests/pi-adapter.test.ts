@@ -45,6 +45,8 @@ import piFactory, {
   type PiToolResultEvent,
   type PiToolResultPatch,
 } from "../src/adapters/pi/index";
+import { registerInitFlow } from "../src/core/attribution.js";
+import { parseInitArgs } from "../src/core/commands.js";
 import { clearConfigCache } from "../src/core/config";
 import { type LintOutcome, lintBlockLines } from "../src/core/lint";
 import { loadConstitution } from "../src/core/rules";
@@ -2300,6 +2302,33 @@ describe("pi adapter slice 5: tools and human commands", () => {
     tool: (name: string, input?: unknown) => Promise<unknown>;
   }
 
+  /**
+   * Test-registered stand-ins for the companion's init flows (plan 48
+   * slice 2: the flows live in the companion, so core tests never
+   * import the moved modules). Parsing is the real shared
+   * `parseInitArgs`; the run emulates the refusal push through
+   * `deliver` so the adapter handoff plumbing stays pinned while the
+   * real refusal text lives in the companion suite.
+   */
+  function registerStubInitFlows(): void {
+    for (const label of ["semgrep", "tsc", "eslint"] as const) {
+      const commandName = `df-init-${label}`;
+      registerInitFlow({
+        label,
+        format: `odf-test-${label}`,
+        helpLine: `Wire a ${label} findings producer (test stub)`,
+        parseArgs: (raw: string) => parseInitArgs(raw, commandName),
+        runCommand: async (deps) => {
+          await deps.deliver(
+            `${commandName}: no translator is registered for format \`odf-test-${label}\` (test stub refusal).`,
+            deps.delivery,
+          );
+          return true;
+        },
+      });
+    }
+  }
+
   async function mountSlice5(
     dir: string,
     sessionId: string,
@@ -2308,6 +2337,7 @@ describe("pi adapter slice 5: tools and human commands", () => {
       { stdout?: string; stderr?: string; code?: number; killed?: boolean }
     > = {},
   ): Promise<Slice5Harness> {
+    registerStubInitFlows();
     const spawned: string[][] = [];
     const { pi, handlers, notified, commands, tools, sent } = stubApi();
     piFactory(pi);

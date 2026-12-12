@@ -20,6 +20,8 @@ import {
   isChildAgent,
   SPECIALIST_FINDINGS_SCHEMA,
 } from "../src/adapters/dsh/index";
+import { registerInitFlow } from "../src/core/attribution.js";
+import { parseInitArgs } from "../src/core/commands.js";
 import { clearConfigCache, loadConfig } from "../src/core/config";
 import { type LintOutcome, lintBlockLines } from "../src/core/lint";
 import {
@@ -279,6 +281,33 @@ function stubContext(
       : {}),
   } as unknown as DshContext;
   return { ctx, captured, spawned };
+}
+
+/**
+ * Test-registered stand-ins for the companion's init flows (plan 48
+ * slice 2: the flows live in the companion, so core tests never import
+ * the moved modules). Parsing is the real shared `parseInitArgs`; the
+ * run emulates the refusal push through `deliver` so the adapter
+ * handoff plumbing stays pinned while the real refusal text lives in
+ * the companion suite.
+ */
+function registerStubInitFlows(): void {
+  for (const label of ["semgrep", "tsc", "eslint"] as const) {
+    const commandName = `df-init-${label}`;
+    registerInitFlow({
+      label,
+      format: `odf-test-${label}`,
+      helpLine: `Wire a ${label} findings producer (test stub)`,
+      parseArgs: (raw: string) => parseInitArgs(raw, commandName),
+      runCommand: async (deps) => {
+        await deps.deliver(
+          `${commandName}: no translator is registered for format \`odf-test-${label}\` (test stub refusal).`,
+          deps.delivery,
+        );
+        return true;
+      },
+    });
+  }
 }
 
 describe("DSH envelope extraction", () => {
@@ -2539,6 +2568,7 @@ describe("DSH adapter (plan 25 slice 4)", () => {
   });
 
   it("df-init-semgrep is registered and hands the precondition report off", async () => {
+    registerStubInitFlows();
     const { ctx, captured } = stubContext();
     apply(ctx);
     const wiring = captured.registered.find((r) => r.name === "df-init-semgrep");
@@ -2556,6 +2586,7 @@ describe("DSH adapter (plan 25 slice 4)", () => {
   });
 
   it("df-init-semgrep --refresh parses through and --bogus is rejected", async () => {
+    registerStubInitFlows();
     const { ctx, captured } = stubContext();
     apply(ctx);
     const wiring = captured.registered.find((r) => r.name === "df-init-semgrep");
@@ -2575,6 +2606,7 @@ describe("DSH adapter (plan 25 slice 4)", () => {
   });
 
   it("df-init-tsc is registered and hands the precondition report off", async () => {
+    registerStubInitFlows();
     const { ctx, captured } = stubContext();
     apply(ctx);
     const wiring = captured.registered.find((r) => r.name === "df-init-tsc");
@@ -2592,6 +2624,7 @@ describe("DSH adapter (plan 25 slice 4)", () => {
   });
 
   it("df-init-tsc --refresh parses through and --bogus is rejected", async () => {
+    registerStubInitFlows();
     const { ctx, captured } = stubContext();
     apply(ctx);
     const wiring = captured.registered.find((r) => r.name === "df-init-tsc");
@@ -2611,6 +2644,7 @@ describe("DSH adapter (plan 25 slice 4)", () => {
   });
 
   it("df-init-eslint is registered and hands the precondition report off", async () => {
+    registerStubInitFlows();
     const { ctx, captured } = stubContext();
     apply(ctx);
     const wiring = captured.registered.find((r) => r.name === "df-init-eslint");
@@ -2628,6 +2662,7 @@ describe("DSH adapter (plan 25 slice 4)", () => {
   });
 
   it("df-init-eslint --refresh parses through and --bogus is rejected", async () => {
+    registerStubInitFlows();
     const { ctx, captured } = stubContext();
     apply(ctx);
     const wiring = captured.registered.find((r) => r.name === "df-init-eslint");

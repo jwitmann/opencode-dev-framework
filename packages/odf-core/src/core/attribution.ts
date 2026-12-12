@@ -11,11 +11,12 @@
  * (per-package `seams` tests enforce the direction). The harness
  * programs to these ports only.
  *
- * Slice 1 (plan 48) adds two more ports on the same contract: the init
- * flow registry (one entry per `/df-init-*` producer flow; the core
- * producer modules register on import, the companion moves them in
- * slice 2) and the evaluator registry (gate-time analysis behind a
- * single-slot port; absent means the inline body owns the verdict).
+ * Slice 1 (plan 48) added two more ports on the same contract: the
+ * init flow registry (one entry per `/df-init-*` producer flow; slice
+ * 2 moved all producer flows to the companion, which registers on
+ * import — core holds only the registries) and the evaluator registry
+ * (gate-time analysis behind a single-slot port; absent means the
+ * inline body owns the verdict).
  * Both are Map-backed like the translator registry (last registration
  * wins); unlike the translator consume path, which throws on unknown
  * format, these lookups return undefined when absent and never throw.
@@ -105,17 +106,20 @@ export interface ProducerInitCommandDeps {
 
 /**
  * One `/df-init-*` producer flow, as the adapters dispatch it: identity
- * plus the two callables the handler needs at command-run time. The
- * flow module registers its entry on import; adapters side-effect-import
- * the flow module for registration, then dispatch through the registry
- * rather than touching the flow body directly — so a tree without the
- * flow degrades through the miss path instead of failing to load.
+ * plus the callables the handler needs at command-run time. The flow
+ * module registers its entry on import; the companion owns all flows
+ * (plan 48 slice 2) and the host loads the companion before core, so
+ * adapter setup reads presence from the registry rather than importing
+ * a flow body — a tree without the flow degrades through the miss path
+ * instead of failing to load.
  */
 export interface ProducerInitFlow {
   /** Producer label (`tsc`, `eslint`, `semgrep` — open string). */
   label: string;
   /** Translator registry key the flow trials through. */
   format: string;
+  /** `renderHelp` line for this flow's command (core reads, flow owns). */
+  helpLine: string;
   /** Parse the raw host argument shape into init args. */
   parseArgs(raw: string): { refresh: boolean };
   /** Run the flow end to end; resolves true when the report was handed off. */
@@ -137,6 +141,56 @@ export function getInitFlow(label: string): ProducerInitFlow | undefined {
 /** Registered flow labels, in registration order. */
 export function initFlowLabels(): string[] {
   return [...initFlows.keys()];
+}
+
+/**
+ * Refusal lines for a command whose init flow is not registered (the
+ * adapter looked the label up and found nothing — e.g. the host loaded
+ * core before the companion, or the companion is absent). Names the
+ * label so the report stays greppable per command; writes nothing,
+ * hands off so the dead end is seen. Core-owned and producer-agnostic:
+ * adapters need the miss path whether or not the flow machinery (which
+ * lives in the companion) is present.
+ */
+export function missingInitFlowLines(commandName: string, label: string): string[] {
+  return [
+    `${commandName}: no init flow is registered for label \`${label}\` — ` +
+      "the producer flows load with their modules; without the flow there is nothing to wire. Nothing written.",
+  ];
+}
+
+/**
+ * Adapter miss path: deliver the unregistered-flow refusal so delivery,
+ * notify, and handoff behave exactly like every other clean+handoff
+ * refusal (no throw — a missing flow is a precondition outcome, not a
+ * crash). Takes the flow-independent deps only; the refusal needs no
+ * refresh flag. Mirrors the shared executor's clean+handoff branch
+ * (same text shape, same notify-first ordering, same deliver-failure
+ * wording) without importing the companion-owned machinery.
+ */
+export async function runMissingInitFlowCommand(
+  commandName: string,
+  label: string,
+  deps: Omit<ProducerInitCommandDeps, "refresh">,
+): Promise<boolean> {
+  deps.checkAlive();
+  const text = [`${commandName}:`, ...missingInitFlowLines(commandName, label)].join("\n");
+  if (deps.notify !== undefined) {
+    await deps.notify(text);
+    // The toast is transient: keep the same report in the server log so
+    // a dismissed toast loses nothing. `note` never throws by contract.
+    await deps.note("info", `${commandName} notified without a turn`, { text });
+    return true;
+  }
+  try {
+    await deps.deliver(text, deps.delivery);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `${commandName} wrote nothing but the handoff back to the session failed (${detail}); re-run to review.`,
+    );
+  }
+  return true;
 }
 
 /** Gate-time attribution split, as an evaluator returns it. */

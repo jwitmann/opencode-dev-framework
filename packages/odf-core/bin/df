@@ -26,9 +26,6 @@ import { existingConfigPath } from "../dist/core/config.js";
 import { runBaselineCommand } from "../dist/core/commands.js";
 import { installDshProfile } from "../dist/core/install-dsh.js";
 import { runCommand } from "../dist/core/host.js";
-import { runSemgrepInit } from "../dist/core/semgrep-init.js";
-import { runTscInit } from "../dist/core/tsc-init.js";
-import { runEslintInit } from "../dist/core/eslint-init.js";
 
 async function getVersion() {
   const packagePath = join(dirname(fileURLToPath(import.meta.url)), "..", "package.json");
@@ -147,15 +144,13 @@ the npm package spec; --dist points at a local build instead.`);
 }
 
 /**
- * Preload companion finding translators so `df init-semgrep` and
- * `df init-tsc` see the same registry the in-session commands see.
- * The CLI runs outside the host plugin loader, so without this the
- * `sarif`/`tsc` precondition always fails even when the companion is
- * installed. Best-effort: every candidate is tried, all failures
- * ignored — an unresolvable companion falls through to the init
- * flows' own "install the companion" message.
+ * Companion entry candidates (npm package, monorepo checkout, then any
+ * attribution/semgrep plugin entry the target project declares). Both
+ * the translator preload and the init-module loader try these in
+ * order; an unresolvable companion falls through to the caller's
+ * "install the companion" message.
  */
-async function preloadCompanionTranslators(targetDir) {
+async function companionEntryCandidates(targetDir) {
   const candidates = ["opencode-dev-framework-attribution"];
   try {
     const corePackageDir = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -191,17 +186,47 @@ async function preloadCompanionTranslators(targetDir) {
     }
   }
   const seen = new Set();
+  const unique = [];
   for (const candidate of candidates) {
     if (seen.has(candidate)) continue;
     seen.add(candidate);
-    try {
-      await import(candidate);
-      return true;
-    } catch {
-      // Try the next candidate.
+    unique.push(candidate);
+  }
+  return unique;
+}
+
+/**
+ * Load the companion's programmatic init entry (`./init`: the `run*Init`
+ * bodies `df init-*` runs in-process). Derives the init module from
+ * each entry candidate — package subpath for bare specifiers (via the
+ * companion's exports map), sibling `init/index.js` for file entries.
+ * Undefined when the companion is not installed; the caller refuses
+ * with install guidance instead of running a flow it cannot load.
+ */
+async function loadCompanionInit(targetDir) {
+  for (const entry of await companionEntryCandidates(targetDir)) {
+    const isFile =
+      entry.startsWith("file:") ||
+      entry.startsWith("/") ||
+      entry.startsWith("./") ||
+      entry.startsWith("../");
+    const initCandidates = [];
+    if (!isFile) {
+      initCandidates.push(`${entry}/init`);
+    } else {
+      const entryPath = entry.startsWith("file:") ? fileURLToPath(entry) : entry;
+      const base = entryPath.endsWith(".js") ? dirname(entryPath) : join(entryPath, "dist");
+      initCandidates.push(pathToFileURL(join(base, "init", "index.js")).href);
+    }
+    for (const candidate of initCandidates) {
+      try {
+        return await import(candidate);
+      } catch {
+        // Try the next candidate.
+      }
     }
   }
-  return false;
+  return undefined;
 }
 
 async function main() {
@@ -290,8 +315,15 @@ async function main() {
   const targetDir = resolveTargetDir(positional[0]);
 
   if (command === "init-semgrep") {
-    await preloadCompanionTranslators(targetDir);
-    const outcome = await runSemgrepInit(targetDir, runCommand, {
+    const init = await loadCompanionInit(targetDir);
+    if (init === undefined) {
+      console.error(
+        "df init-semgrep requires the opencode-dev-framework-attribution companion plugin; install it and re-run.",
+      );
+      process.exitCode = 1;
+      return;
+    }
+    const outcome = await init.runSemgrepInit(targetDir, runCommand, {
       refresh: flags.has("--refresh"),
     });
     for (const line of outcome.lines) {
@@ -307,8 +339,15 @@ async function main() {
   }
 
   if (command === "init-tsc") {
-    await preloadCompanionTranslators(targetDir);
-    const outcome = await runTscInit(targetDir, runCommand, {
+    const init = await loadCompanionInit(targetDir);
+    if (init === undefined) {
+      console.error(
+        "df init-tsc requires the opencode-dev-framework-attribution companion plugin; install it and re-run.",
+      );
+      process.exitCode = 1;
+      return;
+    }
+    const outcome = await init.runTscInit(targetDir, runCommand, {
       refresh: flags.has("--refresh"),
     });
     for (const line of outcome.lines) {
@@ -324,8 +363,15 @@ async function main() {
   }
 
   if (command === "init-eslint") {
-    await preloadCompanionTranslators(targetDir);
-    const outcome = await runEslintInit(targetDir, runCommand, {
+    const init = await loadCompanionInit(targetDir);
+    if (init === undefined) {
+      console.error(
+        "df init-eslint requires the opencode-dev-framework-attribution companion plugin; install it and re-run.",
+      );
+      process.exitCode = 1;
+      return;
+    }
+    const outcome = await init.runEslintInit(targetDir, runCommand, {
       refresh: flags.has("--refresh"),
     });
     for (const line of outcome.lines) {

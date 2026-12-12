@@ -542,7 +542,7 @@ export type ConfigEnforceability = { ok: true } | { ok: false; error: string };
  * Enforceability bar shared by `/df-goal` and init validation (plan 15):
  * a blocking profile plus at least one meaningful check. Every failure
  * names the exact cause and points at the alternatives. The native-`/goal`
- * availability check stays in `checkGoalAvailability` (`src/goal.ts`) —
+ * availability check stays in `checkGoalAvailability` (`src/core/goal.ts`) —
  * this is the config half only, so agent-drafted configs can be validated
  * without a live core.
  */

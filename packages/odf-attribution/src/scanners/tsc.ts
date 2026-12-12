@@ -14,7 +14,9 @@ import {
 } from "opencode-dev-framework/dist/core/attribution.js";
 
 /** Producer `format` value this module handles. */
-export const TSC_FORMAT = "tsc";
+import { TSC_FORMAT } from "./formats.js";
+
+export { TSC_FORMAT };
 
 /**
  * Single diagnostic line: `path(line,col): error TS####: message`.

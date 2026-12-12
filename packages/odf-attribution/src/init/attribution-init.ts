@@ -6,19 +6,26 @@
  * `eslint-init.ts`) own
  * detection, plan-building, orchestration copy, and report wording;
  * everything here is parameterized by producer `label` (report/error
- * wording) and `format` (translator registry key). Core-owned —
- * no companion knowledge required.
+ * wording) and `format` (translator registry key). Companion-owned
+ * (plan 48 slice 2) — imports core only, never the reverse.
  */
 
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
+import type { ProducerInitCommandDeps } from "opencode-dev-framework/dist/core/attribution.js";
+import {
+  EmptyFindingsError,
+  translateProducerOutput,
+} from "opencode-dev-framework/dist/core/attribution.js";
+import { splitCommand } from "opencode-dev-framework/dist/core/command-utils.js";
+import { docHasNativeKeys, existingConfigPath } from "opencode-dev-framework/dist/core/config.js";
+import {
+  type CommandResult,
+  isAbortedSignal,
+  type RunCommand,
+} from "opencode-dev-framework/dist/core/host.js";
+import { TRIAL_RUN_TIMEOUT_SECONDS } from "opencode-dev-framework/dist/core/installer.js";
 import { isMap, isScalar, Pair, parseDocument, Scalar, YAMLMap } from "yaml";
-import type { ProducerInitCommandDeps } from "./attribution.js";
-import { EmptyFindingsError, translateProducerOutput } from "./attribution.js";
-import { splitCommand } from "./command-utils.js";
-import { docHasNativeKeys, existingConfigPath } from "./config.js";
-import { type CommandResult, isAbortedSignal, type RunCommand } from "./host.js";
-import { TRIAL_RUN_TIMEOUT_SECONDS } from "./installer.js";
 
 /**
  * Whether a translator is registered for the format. Probes the real
@@ -593,44 +600,6 @@ export async function runAttributionInitCommand(
 }
 
 /**
- * Refusal lines for a command whose init flow is not registered (the
- * adapter looked the label up and found nothing — e.g. the flow module
- * never loaded). Names the label so the report stays greppable per
- * command; writes nothing, hands off so the dead end is seen.
- */
-export function missingInitFlowLines(commandName: string, label: string): string[] {
-  return [
-    `${commandName}: no init flow is registered for label \`${label}\` — ` +
-      "the producer flows load with their modules; without the flow there is nothing to wire. Nothing written.",
-  ];
-}
-
-/**
- * Adapter miss path: dispatch the unregistered-flow refusal through the
- * shared executor so delivery, notify, and handoff behave exactly like
- * every other clean+handoff refusal (no throw — a missing flow is a
- * precondition outcome, not a crash). Takes the flow-independent deps
- * only; the refusal needs no refresh flag.
- */
-export async function runMissingInitFlowCommand(
-  commandName: string,
-  label: string,
-  deps: Omit<ProducerInitCommandDeps, "refresh">,
-): Promise<boolean> {
-  return runAttributionInitCommand({
-    ...deps,
-    refresh: false,
-    commandName,
-    runFlow: async () => ({
-      clean: true as const,
-      handoff: true as const,
-      lines: missingInitFlowLines(commandName, label),
-      questions: [],
-    }),
-  });
-}
-
-/**
  * Per-producer hook set for the shared init flow. Identity (label +
  * format) is bound once here — not passed as loose strings per call —
  * so a flow cannot trial one format while writing another. The front
@@ -695,7 +664,7 @@ export async function runProducerInitFlow(
       handoff: true,
       lines: [
         `${commandName}: no translator is registered for format \`${format}\` — ` +
-          "install the opencode-dev-framework-attribution companion (after core) and re-run. Nothing written.",
+          "install the opencode-dev-framework-attribution companion (listed before core) and re-run. Nothing written.",
       ],
       questions,
     };

@@ -17,7 +17,9 @@ import {
 } from "opencode-dev-framework/dist/core/attribution.js";
 
 /** Producer `format` value this module handles (companion registration contract). */
-export const SARIF_FORMAT = "sarif";
+import { SARIF_FORMAT } from "./formats.js";
+
+export { SARIF_FORMAT };
 
 /** SARIF interchange translator (reference producer: `semgrep --sarif`).
  * Multi-location results keep the first location only (documented

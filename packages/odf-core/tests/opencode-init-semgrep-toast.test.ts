@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import plugin from "../src/adapters/opencode/index";
 import { ODF_TOAST_EVENT } from "../src/adapters/opencode/notifications";
+import { registerInitFlow } from "../src/core/attribution.js";
+import { parseInitArgs } from "../src/core/commands.js";
 import { clearConfigCache } from "../src/core/config";
 
 vi.mock("../src/core/host", async (importOriginal) => {
@@ -25,6 +27,35 @@ describe("OpenCode df-init-semgrep interim toast", () => {
   let directory: string;
   let cleanup: Cleanup | undefined;
 
+  /**
+   * Test-registered stand-ins for the companion's init flows (plan 48
+   * slice 2: the flows live in the companion, so core tests never
+   * import the moved modules). Parsing is the real shared
+   * `parseInitArgs`; the run emulates the orchestrator's clean+handoff
+   * refusal branch (notify push when the host offers a toast channel,
+   * deliver handoff otherwise) so the adapter toast mechanics stay
+   * pinned while the real refusal text lives in the companion suite.
+   */
+  function stubInitFlow(label: string, commandName: string): void {
+    registerInitFlow({
+      label,
+      format: `odf-test-${label}`,
+      helpLine: `Wire a ${label} findings producer (test stub)`,
+      parseArgs: (raw: string) => parseInitArgs(raw, commandName),
+      runCommand: async (deps) => {
+        const text =
+          `${commandName}: no translator is registered for format \`odf-test-${label}\`` +
+          " (test stub refusal).";
+        if (deps.notify !== undefined) {
+          await deps.notify(text);
+        } else {
+          await deps.deliver(text, deps.delivery);
+        }
+        return true;
+      },
+    });
+  }
+
   beforeEach(() => {
     directory = mkdtempSync(join(tmpdir(), "df-opencode-toast-"));
     clearConfigCache();
@@ -38,6 +69,9 @@ describe("OpenCode df-init-semgrep interim toast", () => {
   });
 
   async function setup(withRpc: boolean) {
+    stubInitFlow("semgrep", "df-init-semgrep");
+    stubInitFlow("tsc", "df-init-tsc");
+    stubInitFlow("eslint", "df-init-eslint");
     const emitted: Array<{ event: unknown; data: unknown }> = [];
     const emit = vi.fn(async (event: unknown, data: unknown) => {
       emitted.push({ event, data });

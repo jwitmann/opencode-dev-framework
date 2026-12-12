@@ -25,8 +25,12 @@
 import type { Dirent } from "node:fs";
 import { promises as fs } from "node:fs";
 import { join, posix } from "node:path";
+import { registerInitFlow } from "opencode-dev-framework/dist/core/attribution.js";
+import { type DfInitArgs, parseInitArgs } from "opencode-dev-framework/dist/core/commands.js";
+import { loadConfig } from "opencode-dev-framework/dist/core/config.js";
+import type { RunCommand } from "opencode-dev-framework/dist/core/host.js";
 import picomatch from "picomatch";
-import { registerInitFlow } from "./attribution.js";
+import { TSC_FORMAT } from "../scanners/formats.js";
 import {
   type AttributionBlockState,
   type AttributionInitCommandDeps,
@@ -45,12 +49,19 @@ import {
   trialRunProducer,
   writeAttributionBlock,
 } from "./attribution-init.js";
-import { parseTscInitArgs } from "./commands.js";
-import { loadConfig } from "./config.js";
-import type { RunCommand } from "./host.js";
 
-/** Format this command wires. One finding per `path(line,col)` diagnostic. */
-export const TSC_FORMAT = "tsc";
+/**
+ * Parse `/df-init-tsc` raw input (shared by all harnesses — each
+ * passes its own argument shape). Bare wires when unwired and reports
+ * when already wired; `--refresh` re-detects (tsconfig, tsc prefix)
+ * and rewrites the check/producer lines of a wired block in place.
+ * Quote-aware via `splitCommand`, same as `parseBaselineArgs`. The
+ * bare command name is tolerated (some hosts include it in the raw
+ * input); anything else throws a readable error.
+ */
+export function parseTscInitArgs(rawInput: string): DfInitArgs {
+  return parseInitArgs(rawInput, "df-init-tsc");
+}
 
 /**
  * The `tsconfig.json` path when the project has one (relative form,
@@ -451,14 +462,17 @@ export async function runTscInitCommand(deps: TscInitCommandDeps): Promise<boole
 }
 
 /**
- * Flow registration (plan 48 slice 1): importing this module registers
- * the tsc flow so adapters dispatch through the registry. The module
- * stays core-side in this slice; slice 2 moves it (registration call
- * included) to the companion.
+ * Flow registration: importing this module registers the tsc flow so
+ * adapters dispatch through the registry. The companion entry
+ * side-effect-imports this module (plan 48 slice 2); the host loads
+ * the companion before core so registration lands before adapter
+ * setup runs.
  */
 registerInitFlow({
   label: "tsc",
   format: TSC_FORMAT,
+  helpLine:
+    "Wire a tsc findings producer (attribution block, trial-run, brief; --refresh re-syncs)",
   parseArgs: parseTscInitArgs,
   runCommand: runTscInitCommand,
 });
