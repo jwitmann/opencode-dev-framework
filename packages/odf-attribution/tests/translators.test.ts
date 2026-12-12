@@ -133,6 +133,32 @@ describe("sarif translator (real captured output)", () => {
     expect(SARIF_FORMAT).toBe("sarif");
   });
 
+  it("carries the rule helpUri as the rule URL", () => {
+    const withHelp = parsedRealSarif();
+    (withHelp.runs[0] as unknown as Record<string, unknown>).tool = {
+      driver: { rules: [{ id: "no-eval", helpUri: "https://semgrep.dev/r/no-eval" }] },
+    };
+    expect(parseSarif(JSON.stringify(withHelp))[0].ruleUrl).toBe("https://semgrep.dev/r/no-eval");
+  });
+
+  it("omits the rule URL when no descriptor carries one", () => {
+    expect(parseSarif(REAL_SARIF)[0].ruleUrl).toBeUndefined();
+  });
+
+  it("scopes rule descriptors to their own run", () => {
+    const two = parsedRealSarif();
+    (two.runs[0] as unknown as Record<string, unknown>).tool = {
+      driver: { rules: [{ id: "no-eval", helpUri: "https://semgrep.dev/r/no-eval" }] },
+    };
+    const bare = JSON.parse(JSON.stringify(two.runs[0])) as Record<string, unknown>;
+    delete bare.tool;
+    (two as unknown as { runs: unknown[] }).runs.push(bare);
+    const findings = parseSarif(JSON.stringify(two));
+    expect(findings).toHaveLength(2);
+    expect(findings[0].ruleUrl).toBe("https://semgrep.dev/r/no-eval");
+    expect(findings[1].ruleUrl).toBeUndefined();
+  });
+
   it("skips inSource-suppressed results (nosemgrep is honored)", () => {
     const suppressed = parsedRealSarif();
     suppressed.runs[0].results[0].suppressions = [{ kind: "inSource" }];
@@ -206,6 +232,59 @@ describe("semgrep-json translator", () => {
         message: "eval() is banned here",
       },
     ]);
+  });
+
+  it("carries the first metadata reference as the rule URL", () => {
+    const withRefs = JSON.stringify({
+      results: [
+        {
+          check_id: "no-eval",
+          path: "app.py",
+          start: { line: 5, col: 12 },
+          end: { line: 5, col: 19 },
+          extra: {
+            message: "eval() is banned here",
+            metadata: {
+              references: [
+                "https://owasp.org/www-community/attacks/Code_Injection",
+                "https://example.com/second",
+              ],
+            },
+          },
+        },
+      ],
+    });
+    expect(parseSemgrepJson(withRefs)[0].ruleUrl).toBe(
+      "https://owasp.org/www-community/attacks/Code_Injection",
+    );
+  });
+
+  it("omits the rule URL when references are absent, empty, or blank", () => {
+    expect(parseSemgrepJson(SEMGREP_JSON)[0].ruleUrl).toBeUndefined();
+    const emptyRefs = JSON.stringify({
+      results: [
+        {
+          check_id: "no-eval",
+          path: "app.py",
+          start: { line: 5 },
+          end: { line: 5 },
+          extra: { message: "eval() is banned here", metadata: { references: [] } },
+        },
+      ],
+    });
+    expect(parseSemgrepJson(emptyRefs)[0].ruleUrl).toBeUndefined();
+    const blankRef = JSON.stringify({
+      results: [
+        {
+          check_id: "no-eval",
+          path: "app.py",
+          start: { line: 5 },
+          end: { line: 5 },
+          extra: { message: "eval() is banned here", metadata: { references: ["   "] } },
+        },
+      ],
+    });
+    expect(parseSemgrepJson(blankRef)[0].ruleUrl).toBeUndefined();
   });
 
   it("fails closed on half and malformed column spans", () => {

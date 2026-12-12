@@ -57,12 +57,22 @@ export function parseSemgrepJson(stdout: string): Finding[] {
       throw new AttributionError("semgrep result missing check_id, path, span, or message");
     }
     assertLineRange(startLine, endLine);
+    // Rule documentation: the first non-blank `extra.metadata`
+    // references entry (semgrep registry rules list source URLs
+    // there). Absent, empty, or blank → no link, never an error.
+    const references = asRecord(extra?.metadata)?.references;
+    const ruleUrl = Array.isArray(references)
+      ? references
+          .map((reference) => (typeof reference === "string" ? reference.trim() : ""))
+          .find((reference) => reference !== "")
+      : undefined;
     findings.push({
       path: normalizeFindingPath(path),
       startLine,
       endLine,
       ...normalizeColumns(startColumn, endColumn, startLine, endLine),
       ...(typeof lines === "string" && lines.trim() !== "" ? { snippet: lines.trim() } : {}),
+      ...(ruleUrl !== undefined ? { ruleUrl } : {}),
       ruleId: checkId,
       message,
     });

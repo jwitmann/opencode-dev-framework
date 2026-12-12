@@ -35,6 +35,21 @@ export function parseSarif(stdout: string): Finding[] {
   if (runs === undefined) throw new AttributionError("SARIF has no runs");
   const findings: Finding[] = [];
   for (const run of runs) {
+    // Rule documentation lives per run (`run.tool.driver.rules`,
+    // keyed by descriptor id): a descriptor from another run must
+    // never leak onto this run's findings.
+    const helpByRuleId = new Map<string, string>();
+    const rules = asRecord(asRecord(asRecord(run)?.tool)?.driver)?.rules;
+    if (Array.isArray(rules)) {
+      for (const rule of rules) {
+        const descriptor = asRecord(rule);
+        const id = descriptor?.id;
+        const helpUri = descriptor?.helpUri;
+        if (typeof id === "string" && typeof helpUri === "string" && helpUri.trim() !== "") {
+          helpByRuleId.set(id, helpUri.trim());
+        }
+      }
+    }
     const results = asRecord(run)?.results;
     if (!Array.isArray(results)) continue;
     for (const item of results) {
@@ -71,6 +86,7 @@ export function parseSarif(stdout: string): Finding[] {
         throw new AttributionError("SARIF result missing ruleId, location, region, or message");
       }
       assertLineRange(startLine, endLine);
+      const ruleUrl = helpByRuleId.get(ruleId);
       findings.push({
         path: normalizeFindingPath(uri),
         startLine,
@@ -79,6 +95,7 @@ export function parseSarif(stdout: string): Finding[] {
         ...(typeof snippetText === "string" && snippetText.trim() !== ""
           ? { snippet: snippetText.trim() }
           : {}),
+        ...(ruleUrl !== undefined ? { ruleUrl } : {}),
         ruleId,
         message,
       });

@@ -33,6 +33,14 @@ export interface Finding {
   endColumn?: number;
   /** Producer-supplied source snippet (trimmed by translators). Render-only. */
   snippet?: string;
+  /**
+   * Rule documentation URL (trimmed by translators). Render-only, like
+   * `snippet`: blame and notice-dedup keys ignore it (`findingKey`
+   * picks path/lines only). SARIF translators take the rule
+   * descriptor's `helpUri`; semgrep-json takes the first
+   * `extra.metadata.references` entry.
+   */
+  ruleUrl?: string;
   ruleId: string;
   message: string;
 }
@@ -400,5 +408,7 @@ export function formatForeignFinding(finding: Finding, info: BlameInfo | undefin
   }
   const snippet =
     finding.snippet !== undefined && finding.snippet !== "" ? ` — "${finding.snippet}"` : "";
-  return `- ${finding.ruleId} at ${location} — ${finding.message}${snippet} [${blame}]`;
+  const link =
+    finding.ruleUrl !== undefined && finding.ruleUrl !== "" ? ` — ${finding.ruleUrl}` : "";
+  return `- ${finding.ruleId} at ${location} — ${finding.message}${snippet}${link} [${blame}]`;
 }

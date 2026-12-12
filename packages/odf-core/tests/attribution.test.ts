@@ -330,6 +330,41 @@ describe("formatForeignFinding", () => {
       ),
     ).toBe("- no-eval at app.py:5 — m [blaming commit def456 (author-time 500)]");
   });
+
+  it("appends the rule URL after the snippet", () => {
+    expect(
+      formatForeignFinding(
+        {
+          ...findingAt("app.py", 5),
+          snippet: "return eval(x)",
+          ruleUrl: "https://owasp.org/www-community/attacks/Code_Injection",
+        },
+        { authorTime: 500, commit: "def456" },
+      ),
+    ).toBe(
+      '- no-eval at app.py:5 — m — "return eval(x)" — https://owasp.org/www-community/attacks/Code_Injection [blaming commit def456 (author-time 500)]',
+    );
+  });
+
+  it("renders the rule URL without a snippet", () => {
+    expect(
+      formatForeignFinding(
+        { ...findingAt("app.py", 5), ruleUrl: "https://semgrep.dev/r/no-eval" },
+        { authorTime: 500, commit: "def456" },
+      ),
+    ).toBe(
+      "- no-eval at app.py:5 — m — https://semgrep.dev/r/no-eval [blaming commit def456 (author-time 500)]",
+    );
+  });
+
+  it("omits an empty rule URL", () => {
+    expect(
+      formatForeignFinding(
+        { ...findingAt("app.py", 5), ruleUrl: "" },
+        { authorTime: 500, commit: "def456" },
+      ),
+    ).toBe("- no-eval at app.py:5 — m [blaming commit def456 (author-time 500)]");
+  });
 });
 
 describe("normalizeColumns", () => {

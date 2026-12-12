@@ -184,8 +184,8 @@ gate:
 
 | Producer flag | `format` | Carries |
 | --- | --- | --- |
-| `semgrep scan --sarif` | `sarif` | `region` span, columns, `snippet` text (reference interchange) |
-| `semgrep scan --json` | `semgrep-json` | `start`/`end` line and `col`, `extra.lines` snippet |
+| `semgrep scan --sarif` | `sarif` | `region` span, columns, `snippet` text (reference interchange); rule `helpUri` → `ruleUrl` |
+| `semgrep scan --json` | `semgrep-json` | `start`/`end` line and `col`, `extra.lines` snippet; first `extra.metadata.references` entry → `ruleUrl` |
 | `eslint --format json` | `eslint-json` | `line`/`column`/`endLine`/`endColumn` |
 | `tsc --pretty false --noEmit` | `tsc` | `path(line,col)`, `TS` code, message (no snippet) |
 
@@ -198,16 +198,23 @@ Core accepts an open string; an unregistered value fails closed.
 One finding per line, greppable by the `path:startLine` prefix:
 
 ```text
-path:startLine[:startColumn][-endLine[:endColumn]] — message[ — "snippet"] [blame]
+path:startLine[:startColumn][-endLine[:endColumn]] — message[ — "snippet"][ — url] [blame]
 ```
 
 - Lines and columns start at 1; the end is **inclusive**. A
   line-only finding has no columns (`legacy.py:40-48`).
 - The suffix appears only when span data is present — a span-less
   finding renders exactly as before.
-- Columns and snippets are render-only: blame and notice-dedup
-  are line-granular, and a multi-line region cites its start
-  line's commit.
+- Columns, snippets, and rule URLs are render-only: blame and
+  notice-dedup are line-granular, and a multi-line region cites
+  its start line's commit.
+- Only `sarif` (`helpUri`) and `semgrep-json`
+  (`extra.metadata.references`) carry rule links. `semgrep --sarif`
+  embeds references in the rule's `help` markdown rather than
+  `helpUri`, so its findings render without a link — `--json`
+  carries them. `eslint-json` and `tsc` carry no linkable field
+  (ESLint core-rule doc URLs are constructible but 404 for plugin
+  rules, so the translators never construct links).
 
 ## Contract
 
