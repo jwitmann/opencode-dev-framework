@@ -179,11 +179,13 @@ Future implementers inherit the evidence bar, generalized from Phase
    control?
 2. Lost-project on refresh: refuse the write, or drop loudly with a
    re-add path?
-3. Baselines × N: joint design now, or a second direction plan once
-   selection+init land?
 
 (Closed at review: scope key form — directory prefix compiling through
-`compileGlobMatchers`, no second matcher.)
+`compileGlobMatchers`, no second matcher. Closed in session: baselines
+are per-block-optional, not a second system — each block declares its
+own baseline or none, since tags grandfather (how old) while blame
+attributes (whose); green blocks need no baseline. No separate
+baselines plan.)
 
 ## 11. Relation to prior work
 
