@@ -137,7 +137,7 @@ text with no login, while `--json` redacts `extra.lines` as
 through verbatim. Prefer `sarif` when snippet content matters.
 
 Any producer speaking file/line/columns can ride the same ports.
-ESLint's JSON formatter is the second registered interchange
+ESLint's JSON formatter is the third registered interchange
 format (`format: eslint-json`):
 
 ```yaml
@@ -149,3 +149,34 @@ gate:
     producer: "eslint --format json ."
     format: eslint-json # companion-provided, like sarif and semgrep-json
 ```
+
+Type errors ride the same ports. `tsc --pretty false` is the fourth
+registered interchange format (`format: tsc`) — one finding per
+`path(line,col)` diagnostic, `ruleId` is the `TS` code, no snippets
+(the compiler reports locations, not regions):
+
+```yaml
+# .dev-framework.yml
+gate:
+  attribution:
+    findings: true
+    check: "tsc --noEmit --pretty false"
+    producer: "tsc --noEmit --pretty false"
+    format: tsc # companion-provided
+```
+
+`--pretty false` is load-bearing: pretty output is multi-line and
+unparseable, and the translator throws on it (fail-closed). File-less
+global errors (`error TS5112: ...`) are valid producer output with
+nothing attributable — skipped, and the gate still blocks on the
+failed check's original merits. Pre-existing type errors blame before
+the session start and render as foreign notices, same as scanner
+findings.
+
+One wiring rule, specific to commands that already gate: the
+attribution verdict only matters if the plain step doesn't block
+first. If `commands.typecheck` still runs `tsc`, that step fails on
+*any* type error and the block/notice split above is dead — move the
+command under `gate.attribution` and drop it from `commands` so blame
+owns the verdict. Strictness is preserved (the `check` still fails on
+any error); only the verdict granularity changes.

@@ -7,7 +7,7 @@ import piFactory from "../src/adapters/pi";
 
 /**
  * Host entry points (companion side): importing the DSH or Pi entry
- * registers all three translators with the core registry as a side
+ * registers all four translators with the core registry as a side
  * effect — the same contract as the OpenCode entry. Shape asserts pin
  * the minimum each host loader requires (DSH layer `name`/`inject`/
  * `apply`, Pi default-export factory).
@@ -46,6 +46,8 @@ const ESLINT_JSON = JSON.stringify([
   },
 ]);
 
+const TSC_ERRORS = "broken.ts(1,7): error TS2322: Type 'string' is not assignable.";
+
 describe("companion DSH entry", () => {
   it("exports the layer shape the host loader requires", () => {
     expect(typeof name).toBe("string");
@@ -61,6 +63,9 @@ describe("companion DSH entry", () => {
     expect(findings[0]?.ruleId).toBe("no-eval");
     expect(translateProducerOutput(REAL_SARIF, "sarif")).toHaveLength(1);
     expect(translateProducerOutput(ESLINT_JSON, "eslint-json")).toHaveLength(1);
+    const tscFindings = translateProducerOutput(TSC_ERRORS, "tsc");
+    expect(tscFindings).toHaveLength(1);
+    expect(tscFindings[0]?.ruleId).toBe("TS2322");
   });
 });
 
@@ -76,5 +81,8 @@ describe("companion Pi entry", () => {
     expect(findings[0]?.ruleId).toBe("no-eval");
     expect(translateProducerOutput(REAL_SARIF, "sarif")).toHaveLength(1);
     expect(translateProducerOutput(ESLINT_JSON, "eslint-json")).toHaveLength(1);
+    const tscFindings = translateProducerOutput(TSC_ERRORS, "tsc");
+    expect(tscFindings).toHaveLength(1);
+    expect(tscFindings[0]?.ruleId).toBe("TS2322");
   });
 });

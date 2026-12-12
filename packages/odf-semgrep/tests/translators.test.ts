@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { ESLINT_JSON_FORMAT, parseEslintJson } from "../src/scanners/eslint";
 import { parseSarif, SARIF_FORMAT } from "../src/scanners/sarif";
 import { parseSemgrepJson, SEMGREP_JSON_FORMAT } from "../src/scanners/semgrep";
+import { parseTsc, TSC_FORMAT } from "../src/scanners/tsc";
 
 /**
  * Companion translator suite (plan 42): the SARIF and semgrep-json
@@ -17,10 +18,13 @@ import { parseSemgrepJson, SEMGREP_JSON_FORMAT } from "../src/scanners/semgrep";
  * not hand-made fixtures — the translator had only ever seen assumed
  * shapes before the split. The eslint-json translator is the 52.1
  * interchange proof (hand-shaped `eslint --format json` output,
- * mirroring the semgrep-json inline style).
+ * mirroring the semgrep-json inline style). The tsc translator runs
+ * against captured real `tsc --pretty false` output
+ * (tests/fixtures/tsc-errors.txt).
  */
 
 const REAL_SARIF = readFileSync(join(__dirname, "fixtures", "real.sarif"), "utf8");
+const REAL_TSC = readFileSync(join(__dirname, "fixtures", "tsc-errors.txt"), "utf8");
 
 function parsedRealSarif(): { runs: [{ results: [Record<string, unknown>] }] } {
   return JSON.parse(REAL_SARIF) as { runs: [{ results: [Record<string, unknown>] }] };
@@ -342,5 +346,86 @@ describe("eslint-json translator (interchange proof)", () => {
 
   it("resolves through the real registry", () => {
     expect(translateProducerOutput(ESLINT_JSON, "eslint-json")).toHaveLength(1);
+  });
+});
+
+describe("tsc translator (real captured output)", () => {
+  it("parses rule, path, and start column from real tsc output", () => {
+    expect(parseTsc(REAL_TSC)).toEqual<Finding[]>([
+      {
+        path: "broken.ts",
+        startLine: 1,
+        endLine: 1,
+        startColumn: 7,
+        ruleId: "TS2322",
+        message: "Type 'string' is not assignable to type 'number'.",
+      },
+      {
+        path: "broken.ts",
+        startLine: 5,
+        endLine: 5,
+        startColumn: 1,
+        ruleId: "TS2554",
+        message: "Expected 2 arguments, but got 1.",
+      },
+      {
+        path: "broken.ts",
+        startLine: 6,
+        endLine: 6,
+        startColumn: 7,
+        ruleId: "TS2322",
+        message: "Type 'undefined' is not assignable to type 'string'.",
+      },
+    ]);
+  });
+
+  it("skips blank lines and file-less global errors, returns empty on clean trees", () => {
+    expect(parseTsc("\n  \n")).toEqual([]);
+    expect(parseTsc("error TS5112: tsconfig.json is present but will not be loaded.\n")).toEqual(
+      [],
+    );
+    expect(
+      parseTsc("error TS5112: global, unattributable.\nbroken.ts(2,3): error TS1: m.\n"),
+    ).toHaveLength(1);
+  });
+
+  it("fails closed on malformed diagnostics", () => {
+    expect(() => parseTsc("src/a.ts: error TS1: no span here.\n")).toThrowError(
+      "Unparseable tsc diagnostic",
+    );
+    expect(() => parseTsc("src/a.ts(0,1): error TS1: line zero.\n")).toThrowError(
+      "Invalid finding span 0-0",
+    );
+    expect(() => parseTsc("src/a.ts(1,0): error TS1: column zero.\n")).toThrowError(
+      "Invalid finding column 0",
+    );
+    expect(() => parseTsc("(1,2): error TS1: pathless.\n")).toThrowError(
+      "Unparseable tsc diagnostic",
+    );
+  });
+
+  it("tolerates drive-letter colons in paths", () => {
+    expect(parseTsc("C:\\repo\\a.ts(2,3): error TS1: m.\n")).toEqual<Finding[]>([
+      {
+        path: "C:\\repo\\a.ts",
+        startLine: 2,
+        endLine: 2,
+        startColumn: 3,
+        ruleId: "TS1",
+        message: "m.",
+      },
+    ]);
+  });
+
+  it("fails closed on pretty (multi-line) output", () => {
+    expect(() =>
+      parseTsc('src/a.ts(1,7): error TS2322: bad.\n    > 1 | const n: number = "oops";\n'),
+    ).toThrowError("Unparseable tsc diagnostic");
+  });
+
+  it("registers under its format name and resolves through the real registry", () => {
+    expect(TSC_FORMAT).toBe("tsc");
+    expect(translateProducerOutput(REAL_TSC, "tsc")).toHaveLength(3);
+    expect(() => translateProducerOutput("", "tsc")).toThrowError(EmptyFindingsError);
   });
 });

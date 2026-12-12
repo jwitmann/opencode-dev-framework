@@ -1,0 +1,60 @@
+# Plan 45 — Trufflehog translator (PARKED behind vetting)
+
+Kind: thinking/direction plan. Status: PARKED — do not implement until
+the precondition below is met. On unpark, the mapping sketch becomes
+the implementation contract; the philosophy lock (§3) is non-negotiable
+and survives unparking unchanged.
+
+## 1. Context
+
+The companion (`opencode-dev-framework-semgrep`) is the translator pack:
+`sarif` (generic interchange), `semgrep-json`, `eslint-json` — core owns
+the ports, companions register, seam direction enforced by `seams.test.ts`.
+A trufflehog translator (`format: "trufflehog"`, parsing `trufflehog --json`
+JSONL into `Finding[]`) is the natural next producer after `tsc` (plan 44
+or its filed equivalent): same ~90-line pattern, no core changes.
+
+## 2. Precondition (why parked)
+
+Trufflehog output is secret material by design — unlike every other
+producer, where secrets in findings are incidental. Before this plugin ever
+carries live secrets in findings rows, an EXISTING protective solution must
+be vetted first: what the consumer side already uses (pre-commit blockers,
+push protection, or equivalent), confirmed sound and present where the
+findings would be consumed.
+
+- We do not build our own redaction/leak module, ever (§3).
+- Vetting is a research task, not a code task: survey, pick, verify
+  installed. Only then does this plan unpark.
+- Checked 2026-12-12: this repo itself has no such layer (no pre-commit
+  config, no git hooks, no secret scanning in CI) — the vetting starts
+  from zero.
+
+## 3. Philosophy lock (survives unpark)
+
+When built, the translator maps faithfully: path + line from
+`SourceMetadata`, `ruleId` = `DetectorName`, producer evidence carried as
+`snippet` verbatim — same as semgrep's `extra.lines` precedent. Strictness
+is purely syntactic (missing file/line/detector → `AttributionError`).
+Nothing is dropped, filtered, or masked on content grounds. The plugin
+reveals; leak prevention belongs to the blockers in §2 and the host layer,
+never to a guest translator. (Stated by user 2026-12-12: a redaction module
+is against the project philosophy.)
+
+## 4. Unpark sketch (not authorized)
+
+1. `packages/odf-semgrep/src/scanners/trufflehog.ts` + side-effect imports
+   in all three composition roots (`index.ts`, `adapters/dsh.ts`,
+   `adapters/pi.ts`); `entries.test.ts` + `seams.test.ts` updates.
+2. Unit tests per `translators.test.ts` convention (real captured
+   `trufflehog --json` fixture, malformed → throw, empty →
+   `EmptyFindingsError`, registry-level `translateProducerOutput` case).
+3. README formats-table row + recipe section (producer command + gate
+   block; contract: one shell-less command, no `{files}`, exit ignored).
+4. Companion minor bump; core untouched. Release stays a deliberate user
+   action afterward.
+
+## 5. Non-goals
+
+No redaction, no secret handling of any kind, no core changes, no new
+packages, no rename, no overlap with the tsc work (proceeds independently).

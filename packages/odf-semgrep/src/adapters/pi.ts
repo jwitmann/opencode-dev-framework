@@ -1,7 +1,7 @@
 /**
  * Pi registration entry (companion): hookless translator registration
  * for the Pi host. Importing this module registers the sarif,
- * semgrep-json, and eslint-json translators with the core registry as
+ * semgrep-json, eslint-json, and tsc translators with the core registry as
  * a side effect; the default export is the extension factory Pi calls
  * with its API. Registration needs nothing from the API, so the
  * factory ignores it — the parameter exists only to satisfy the
@@ -12,6 +12,7 @@
 import "../scanners/eslint.js";
 import "../scanners/sarif.js";
 import "../scanners/semgrep.js";
+import "../scanners/tsc.js";
 
 /** Minimal API shape: registration needs nothing from the host. */
 export interface PiApi {

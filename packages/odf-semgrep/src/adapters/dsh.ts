@@ -1,7 +1,7 @@
 /**
  * DSH registration entry (companion): hookless translator registration
  * for the DSH host. Importing this module registers the sarif,
- * semgrep-json, and eslint-json translators with the core registry as
+ * semgrep-json, eslint-json, and tsc translators with the core registry as
  * a side effect; the layer shape below (`name`/`inject`/`apply`) is the
  * minimum a DSH bundle entry requires. No hooks, no tools, no host SDK
  * import — the host passes `ctx`, but registration needs nothing from
@@ -12,6 +12,7 @@
 import "../scanners/eslint.js";
 import "../scanners/sarif.js";
 import "../scanners/semgrep.js";
+import "../scanners/tsc.js";
 
 export const name = "opencode-dev-framework-semgrep-dsh";
 

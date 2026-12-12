@@ -16,6 +16,7 @@ import { Plugin } from "@opencode/plugin";
 import "./scanners/eslint.js";
 import "./scanners/sarif.js";
 import "./scanners/semgrep.js";
+import "./scanners/tsc.js";
 
 export default Plugin.define({
   id: "opencode-dev-framework-semgrep",

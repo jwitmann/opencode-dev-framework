@@ -18,7 +18,7 @@ foreign ones become a notice and never block. Install it when a
 baseline scanner (Semgrep, ESLint, any SARIF producer) should stop
 punishing the agent for the team's old findings.
 
-Requires `opencode-dev-framework` (`^1.20.0`), installed automatically.
+Requires `opencode-dev-framework` (`^1.21.0`), installed automatically.
 The core registry ships empty — without this companion (or another
 translator), every `format` value fails closed.
 
@@ -162,6 +162,7 @@ gate:
 | `semgrep scan --sarif` | `sarif` | `region` span, columns, `snippet` text (reference interchange) |
 | `semgrep scan --json` | `semgrep-json` | `start`/`end` line and `col`, `extra.lines` snippet |
 | `eslint --format json` | `eslint-json` | `line`/`column`/`endLine`/`endColumn` |
+| `tsc --pretty false --noEmit` | `tsc` | `path(line,col)`, `TS` code, message (no snippet) |
 
 The producer flag must match the translator. `format` is this
 package's registration contract — the closed set of values above.
