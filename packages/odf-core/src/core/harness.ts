@@ -301,7 +301,10 @@ export async function readReviewState(
  * the plugin's own bookkeeping, which the agent did not author — the
  * review artifact itself (always tracked once written; self-reference
  * would be absurd) and the runtime snapshot (plugin-written every
- * continuation; surfaces via git where `.opencode/` is not ignored).
+ * continuation; surfaces via git where `.opencode/` is not ignored) —
+ * plus git's own internals (`.git/`, e.g. worktree admin files mutated
+ * as a side effect of `git worktree` commands), which the agent
+ * likewise did not author and must never be asked to "cover".
  */
 export function coverableChangedFiles(directory: string, changedFiles: string[]): string[] {
   const owned = new Set([
@@ -309,7 +312,9 @@ export function coverableChangedFiles(directory: string, changedFiles: string[])
     LEGACY_REVIEW_ARTIFACT_REL,
     ...RUNTIME_STATUS_RELS.map((rel) => rel),
   ]);
-  return changedFiles.map((f) => normalizeReviewPath(f, directory)).filter((f) => !owned.has(f));
+  return changedFiles
+    .map((f) => normalizeReviewPath(f, directory))
+    .filter((f) => !owned.has(f) && f !== ".git" && !f.startsWith(".git/"));
 }
 
 /**

@@ -1293,6 +1293,27 @@ PROPOSAL until the 52.1 span-bridge design is approved).
 - [ ] 52.4 Companion release (`odf-semgrep-v*`, deliberate user action)
 - [ ] 52.5 Spawn review battery + lead thorough read, reconciled pre-commit
 
+## Phase 54 — Release-policy slim-down + git-internal freshness fix (DONE 2026-12-12)
+
+User verdict: the per-release live loop + specialist battery on
+generated commits is ritual, not verification. Tiered by risk, not
+ceremony.
+
+- [x] 54.1 `.git/` excluded from review-freshness scope
+  (`coverableChangedFiles` + docstring; the release session's block
+  over `.git/worktrees/…/HEAD` was git's own bookkeeping, which the
+  agent did not author). Fail-before proven (3 paths leak pre-fix),
+  `.github/`/`.gitignore` non-regression pinned. Full battery clean
+  (pattern/style/correctness/evidence).
+- [x] 54.2 `docs/dev/releasing.md` tiered policy: live loop only when
+  the release touches loop code, after 3 skipped releases, or on
+  maintainer doubt; release commits are validation-only (no specialist
+  battery); `Last live-checked` record (`v1.22.0`/`v0.3.0`, 2026-12-12).
+- [x] 54.3 Checklist Phases 53 (plan-46 slice tracking) and 54
+  recorded; `/df-init-eslint` listed in every command reference
+  (root README table + server-side sentence, commands.md, dsh.md,
+  pi.md, opencode.md).
+
 ## Phase 53 — Producer init commands + attribution UX (plan 46, DONE 2026-12-12)
 
 Plan: `docs/plans/46-producer-init-commands.md` (thinking/direction,

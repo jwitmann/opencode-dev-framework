@@ -53,11 +53,34 @@ notes. To regenerate history (idempotent):
 Post-`1.0.0` doc-only commits ride the next version; no patch release for
 docs alone.
 
-## Live loop check (pre-tag, plan 36 Feature D)
+## Release-commit review (validation-only, no specialist battery)
+
+Release commits (version bumps, generated changelog, lockfile) are
+exempt from the peer-review specialist battery — `release.sh`
+validation *is* their check. The review artifact for a release session
+records scope (the release commits), the script's validation result,
+and live-check status (or why it was skipped); that is the entire
+cadence. Genuine leftover working-tree changes in a release session get
+the normal cadence. Git-internal noise (`.git/` paths from worktree
+admin and the like) is excluded from review-freshness scope and is
+never a finding.
+
+## Live loop check (conditional, not per release)
 
 Releases prove units, not the loop — and the product *is* an agent loop.
-Before tagging, run one scripted live session asserting block → fix →
-pass. Manual by design; automation is explicitly deferred (slow,
+But re-proving the loop on a release that cannot have broken it is
+ritual, not verification. Run the scripted live session before tagging
+only when one of these holds:
+
+- the release touches loop code since the last live check (`gate.ts`,
+  `harness.ts`, `run-hooks.ts`, `protect.ts`, `block-store.ts`,
+  `runtime-status.ts`, or the adapters' completion wiring — check with
+  `git log --oneline <last-live-tag>..HEAD -- <paths>`);
+- three or more releases have skipped it (hygiene cadence);
+- maintainer doubt (if you are unsure, run it).
+
+Otherwise skip it and say so in the review artifact. Manual by design;
+automation is explicitly deferred (slow,
 model-dependent, flaky).
 
 Pinned model (reproducibility): `kimi-code-plan-global/kimi-for-coding`,
@@ -89,6 +112,10 @@ always passed as an explicit `--model` flag — never the backend default.
 5. Clean up with the printed `git worktree remove --force` command. The
    tag is the record: a pushed tag means the loop passed — there is no
    receipts file to maintain.
+
+Last live-checked: `v1.22.0` / `odf-attribution-v0.3.0` (2026-12-12 —
+loop-proving release; the next live check is due when loop code changes
+or after three skipped releases, whichever comes first).
 
 A run that does not complete the loop fails the release: fix the product
 first, then re-run the check. A red condition the agent cannot satisfy

@@ -10,6 +10,7 @@ import { createChangedFileTracker } from "../src/core/gate";
 import {
   artifactState,
   artifactStateFirst,
+  coverableChangedFiles,
   createFailureMemo,
   createPassCache,
   evaluateCompletion,
@@ -241,6 +242,27 @@ describe("dual-home artifacts (neutral home with legacy fallback)", () => {
     expect(
       await artifactStateFirst(dir, [PREFLIGHT_ARTIFACT_REL, LEGACY_PREFLIGHT_ARTIFACT_REL]),
     ).toBe("missing");
+  });
+});
+
+describe("coverableChangedFiles", () => {
+  it("excludes git-internal bookkeeping the agent did not author", () => {
+    expect(
+      coverableChangedFiles("/repo", [
+        "src/a.ts",
+        ".git/worktrees/odf-live-check/HEAD",
+        ".git/index.lock",
+        ".git",
+        ".dev-framework/review.md",
+      ]),
+    ).toEqual(["src/a.ts"]);
+  });
+
+  it("keeps dotfile paths that merely start with a similar prefix", () => {
+    expect(coverableChangedFiles("/repo", [".github/workflows/ci.yml", ".gitignore"])).toEqual([
+      ".github/workflows/ci.yml",
+      ".gitignore",
+    ]);
   });
 });
 
