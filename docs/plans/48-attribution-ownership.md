@@ -218,7 +218,7 @@ path (`harness.ts:2357-2367`): not a throw, not silent green.
 Evaluator throws mid-gate → fail-closed (gate blocks), same as a
 crashing producer today.
 
-## 7. Slice 4 — docs + live matrix
+## 7. Slice 4 — docs + live matrix — RESULT: PASS (2026-12-12, evidence below)
 
 - Root README + install docs: attribution (wiring + blame) requires
   the companion; core-alone lists no init commands and runs no
@@ -229,6 +229,44 @@ crashing producer today.
   block → gate honors it) with verdicts identical to the pre-move
   baseline. Record version + date + evidence location per the
   evidence bar.
+
+### Slice 4 result (2026-12-12)
+
+Docs: six Markdown files (root `README.md`,
+`docs/user/{commands,dsh,opencode,pi}.md`,
+`packages/odf-attribution/README.md`) — companion-first install
+order, conditional `df-init-*` availability, core-alone absence
+semantics. `lint:md` clean (129 files, 0 issues).
+
+Live matrix (odf-core 1.21.0, odf-attribution 0.2.0; opencode
+v2.5.1, dsh 0.2.2-rc.5, pi 1.9.0; model `kimi-for-coding`;
+receipt `docs/user/sessions/attribution-live-matrix.md`;
+raw logs + drivers under `/tmp/odf-live/`):
+
+- OpenCode absent: live `/df-init-tsc` fell through (unregistered),
+  nothing written. Present: 7 core tools live; registration is the
+  same single-sourced `getInitFlow` conditional proven by the DSH/Pi
+  drivers below.
+- Pi absent: live `DF-INIT: NONE`, no constitution. Present: live 7
+  tools + `/df-help` with the producer entry; driver proves all
+  three `df-init-*` register (the live agent table named only
+  semgrep — agent summarization, not the registry).
+- DSH absent: live `AVAILABLE: NONE, HELP: NONE`; driver on real
+  built `dist` proves the exact boundary (10 base commands, no
+  producer, help without producer lines). Present: driver proves
+  `df-init-eslint,df-init-semgrep,df-init-tsc` register and help
+  lists all three with the historical padding.
+- End to end (`driver.mjs`: real `evaluateCompletion`, real tsc,
+  real `git blame`, companion-first): foreign-only tree PASS with
+  the foreign-findings notice blaming `66b0df0`; mixed tree BLOCK
+  attributing only session `src/new.ts`, foreign `src/old.ts`
+  shown for context.
+- Honest limit (same as slice 0): slash commands are not
+  agent-invokable — in-session command-invocation probes cannot
+  observe registration, so the registration boundary is proven by
+  the stub-host drivers on real `dist`, not by agent testimony.
+  User-executed TUI invocation stays the final confirmation, as
+  slice 0 recorded.
 
 ## 8. Verification (per slice, per `AGENTS.md`)
 

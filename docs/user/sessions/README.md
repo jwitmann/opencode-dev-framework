@@ -37,3 +37,7 @@ removed; prompts and outcomes verbatim.
   repo's own 4-tsconfig tree: a wasted turn, a translator throw on real
   elaboration, and a trial/gate scope mismatch, each fixed and
   re-verified in-session, closing on the live multi-project refusal.
+- [Attribution live matrix](attribution-live-matrix.md) — plan 48
+  slice 4: absent refuses and present blames on all three hosts,
+  registration boundary pinned by stub-host drivers, blame split
+  proven on real `dist`/`tsc`/`git blame`.

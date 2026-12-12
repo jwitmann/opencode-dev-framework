@@ -35,18 +35,22 @@ the only thing that separates a block from a notice. Full rules:
 
 ## Install
 
-Requires **both** plugins, companion listed after core. Registration
-is import-ordered — the entry imports each translator as a side
-effect, so a gate attribution step running before this plugin
-evaluates fails closed with "unknown findings format".
+Requires **both** plugins, companion listed **before** core. Load
+order is the contract: the companion registers its translators,
+flows, and evaluator into core's registries as a side effect of
+loading, and core's adapter setup reads those registries once — so
+the companion must load first. A gate attribution step running
+without the companion fails closed with "unknown findings format",
+and core-alone trees register no `df-init-*` commands and omit them
+from help.
 
 **On DSH:**
 
 Requires DSH `0.2.2-rc.3` or newer (companion layer live-verified on `0.2.2-rc.5`, 2026-12-11).
 
 ```bash
-dsh plugin --profile <name> add opencode-dev-framework
 dsh plugin --profile <name> add opencode-dev-framework-attribution
+dsh plugin --profile <name> add opencode-dev-framework
 ```
 
 The package declares a `dsh.bundle` layer, so no hand-written patch
@@ -54,7 +58,8 @@ is needed — the `odf-attribution` layer mounts after core's `odf-gates`
 and injects no seams (registration-only: translators register at
 import). A layer entry pointing at the OpenCode plugin object instead
 fails at import (`failed to import`); the bundle entry is the
-supported path.
+supported path. Add the companion first so its registrations land
+before core's adapter setup runs.
 
 Full DSH reference: [core DSH](https://github.com/jwitmann/opencode-dev-framework/blob/main/docs/user/dsh.md).
 
@@ -63,14 +68,16 @@ Full DSH reference: [core DSH](https://github.com/jwitmann/opencode-dev-framewor
 Requires Pi `1.7.0` or newer (companion factory live-verified on `1.9.0`, 2026-12-11).
 
 ```bash
-pi install opencode-dev-framework
 pi install opencode-dev-framework-attribution
+pi install opencode-dev-framework
 ```
 
-Then run `pi` from the project directory. The package declares the
-`pi.extensions` entry (`dist/adapters/pi.js`, a factory Pi loads
-with its API — registration itself needs nothing from it). Loading
-the OpenCode plugin object as an extension fails instead
+Then run `pi` from the project directory (the adapter resolves the
+project from `ctx.cwd`). Install the companion first so its
+registrations land before core's extension setup runs. The package
+declares the `pi.extensions` entry (`dist/adapters/pi.js`, a factory
+Pi loads with its API — registration itself needs nothing from it).
+Loading the OpenCode plugin object as an extension instead fails
 (`does not export a valid factory function`); the declared entry is
 the supported path.
 
@@ -78,12 +85,12 @@ Full Pi reference: [core Pi](https://github.com/jwitmann/opencode-dev-framework/
 
 **On OpenCode:**
 
-Requires OpenCode `v2.x` (companion co-loading live-verified on `v2.5.1`, 2026-12-11). Via the v2 plugin manager (core first,
-then the companion):
+Requires OpenCode `v2.x` (companion co-loading live-verified on `v2.5.1`, 2026-12-11). Via the v2 plugin manager (companion first,
+then core):
 
 ```bash
-opencode plugin add opencode-dev-framework
 opencode plugin add opencode-dev-framework-attribution
+opencode plugin add opencode-dev-framework
 ```
 
 Or pin both explicitly — array order is the contract:
@@ -91,7 +98,7 @@ Or pin both explicitly — array order is the contract:
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": ["opencode-dev-framework", "opencode-dev-framework-attribution"]
+  "plugins": ["opencode-dev-framework-attribution", "opencode-dev-framework"]
 }
 ```
 
@@ -118,7 +125,9 @@ In CI the gate commands below run anywhere — no host plugin needed.
 ## Bootstrap
 
 One shape, three producers: run `/df-init-<producer>` in the project
-(or `df init-<producer> [dir]` from a shell). Each command checks
+(or `df init-<producer> [dir]` from a shell). The commands exist only
+where the companion loaded before core — core-alone trees register no
+`df-init-*` commands and omit them from help. Each command checks
 preconditions first (companion translator registered, producer
 runnable — writing nothing unless they pass), trial-runs the exact
 producer string through the real translator, and merges the
@@ -223,7 +232,10 @@ path:startLine[:startColumn][-endLine[:endColumn]] — message[ — "snippet"][ 
   timeout, unparseable output, or zero findings all block on the
   gate's original merits (nothing attributable); the init trial is
   the exception — valid-but-empty output passes it and wires the
-  block active.
+  block active. With no evaluator registered (companion absent or
+  unloaded) there is no analysis to fold, so a wired block also
+  falls through to the gate's original merits — the producer never
+  runs.
 - The producer must be ONE shell-less command (no chaining —
   use a wrapper script when chaining is unavoidable), and
   `{files}` is rejected in both halves (scanners scope

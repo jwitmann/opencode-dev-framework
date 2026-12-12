@@ -26,7 +26,7 @@ independent implementation.
 | Version | What | Install |
 |---|---|---|
 | **Core** | no scanner involved: guardrails, per-edit lint, the completion gate over your real checks, committed config, `df baseline`, the foreign-dirty notice, the review artifact, and your own gate commands (typecheck, tests, lint, plus any checker you chain in — exit code is the contract) | [`opencode-dev-framework` on npm](https://www.npmjs.com/package/opencode-dev-framework), per host below |
-| **[Attribution companion](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-attribution/README.md)** | only fail your agent for its own mess: `sarif` / `semgrep-json` / `eslint-json` / `tsc` resolve through the [companion](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-attribution/README.md) (listed after core) — session-attributed findings block (named in the block), foreign ones become a notice and never block. Without it, `gate.attribution` formats fail closed; it needs the scanner CLI pinned like any dev dependency. | core **plus** [`opencode-dev-framework-attribution`](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-attribution/README.md) (listed after core) |
+| **[Attribution companion](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-attribution/README.md)** | only fail your agent for its own mess: `sarif` / `semgrep-json` / `eslint-json` / `tsc` resolve through the [companion](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-attribution/README.md) (listed before core) — session-attributed findings block (named in the block), foreign ones become a notice and never block. Without it, `gate.attribution` formats fail closed; it needs the scanner CLI pinned like any dev dependency. | core **plus** [`opencode-dev-framework-attribution`](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-attribution/README.md) (listed after core) |
 
 ## Principles
 
@@ -104,7 +104,7 @@ Full Pi reference: [`docs/user/pi.md`](https://github.com/jwitmann/opencode-dev-
 
 **With Semgrep findings:** add the
 [`opencode-dev-framework-attribution`](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-attribution/README.md)
-companion plugin (listed after core) and the gate blames each scanner
+companion plugin **before** core in the plugin list and the gate blames each scanner
 finding — session-attributed findings block, foreign ones notify.
 [Recipe](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-attribution/docs/producer-recipe.md).
 
@@ -143,9 +143,9 @@ Host mechanics: [`OpenCode`](https://github.com/jwitmann/opencode-dev-framework/
 | `/df-verify` | Runs the verification suite manually; pass/fail summary in a modal. |
 | `/df-ignore` | Server-side command: marks scratch files so the gate skips them — globs ignored for this session (`-s` stores to `gate.ignore`, `-l` lists, `-r` removes). See the [scratch pitfall](https://github.com/jwitmann/opencode-dev-framework/blob/main/docs/user/troubleshooting.md). |
 | `/df-init` | Server-side command: scaffolds templates, writes the detected config, trial-runs it, hands the brief to the agent. |
-| `/df-init-semgrep` | Server-side command: wires a Semgrep findings producer (preconditions, trial-run, attribution block). |
-| `/df-init-tsc` | Server-side command: wires a tsc findings producer (preconditions, trial-run, attribution block). |
-| `/df-init-eslint` | Server-side command: wires an ESLint findings producer (preconditions, trial-run, attribution block). |
+| `/df-init-semgrep` | Server-side command (companion): wires a Semgrep findings producer (preconditions, trial-run, attribution block). |
+| `/df-init-tsc` | Server-side command (companion): wires a tsc findings producer (preconditions, trial-run, attribution block). |
+| `/df-init-eslint` | Server-side command (companion): wires an ESLint findings producer (preconditions, trial-run, attribution block). |
 | `/df-update` | Server-side command: backs up overwritten files to `.dev-framework/backup/`, applies all template drift at once (respects `update.exclude`), and reports. Drift is also mentioned once at session startup. |
 | `/df-goal <objective>` | Server-side command: starts a **verified** native goal (requires native `/goal`, a blocking profile, and at least one real check). |
 

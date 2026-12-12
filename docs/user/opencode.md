@@ -18,6 +18,12 @@ companion through `package.json` `exports`. The repo root itself is a
 private workspaces parent and does not resolve as a plugin. For a checkout, see
 [Local loop](../dev/contributing.md#local-loop).
 
+With the [attribution companion](../../packages/odf-attribution/README.md#install),
+list it **before** core: the companion must load first so its
+translators, flows, and evaluator register before the server adapter
+reads them. Core-alone trees register no `df-init-*` commands and run
+no attribution branch.
+
 The server adapter registers the agent-facing `dev_framework_*` tools described
 in the shared [command reference](commands.md#agent-tools).
 

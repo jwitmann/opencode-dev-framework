@@ -32,7 +32,10 @@ wiring is needed:
 pi install opencode-dev-framework
 ```
 
-Then run `pi` from the project directory (the adapter resolves the
+With the [attribution companion](../../packages/odf-attribution/README.md#install),
+install it **before** core so its registrations land before the
+extension setup reads them; core-alone homes register no `df-init-*`
+commands and run no attribution branch. Then run `pi` from the project directory (the adapter resolves the
 project from `ctx.cwd`). A missing or broken config error-logs and mounts
 no enforcement; it never throws at mount. `profile: off` leaves
 enforcement inert (handlers abstain; commands and tools stay
