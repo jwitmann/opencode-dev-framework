@@ -28,6 +28,7 @@ import {
   type DfIgnoreArgs,
   dfIgnore,
   parseBaselineArgs,
+  parseEslintInitArgs,
   parseIgnoreArgs,
   parseIgnoreToolInput,
   parseSemgrepInitArgs,
@@ -2560,11 +2561,11 @@ export function apply(ctx: DshContext): () => void {
     },
   });
 
-  // Template refresh — server-side `/df-update` through
-  // `ctx.commands.register`. Mirrors opencode's `/df-update` with a
-  // `followup` handoff instead of `session.prompt`. The command applies
-  // drift server-side and hands back the report — the invocation is the
-  // consent.
+  // tsc producer setup — server-side `/df-init-tsc` through
+  // `ctx.commands.register`. Mirrors opencode's `/df-init-tsc` with a
+  // `followup` handoff instead of `session.prompt`. The command checks
+  // preconditions, trial-runs the producer, and writes the attribution
+  // block — the invocation is the consent.
   ctx.commands.register({
     name: "df-init-tsc",
     description:
@@ -2610,6 +2611,61 @@ export function apply(ctx: DshContext): () => void {
         return {
           kind: "error",
           text: `df-init-tsc failed: ${(error as Error)?.message ?? error}`,
+        };
+      }
+    },
+  });
+
+  // ESLint producer setup — server-side `/df-init-eslint` through
+  // `ctx.commands.register`. Mirrors opencode's `/df-init-eslint` with
+  // a `followup` handoff instead of `session.prompt`. The command wires
+  // the attribution block server-side and hands back the report — the
+  // invocation is the consent.
+  ctx.commands.register({
+    name: "df-init-eslint",
+    description:
+      "Wire an ESLint findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect config/prefix, rewrite check/producer in place).",
+    handler: async (invocation) => {
+      try {
+        invocation.signal?.throwIfAborted();
+        await reloadConfigIfChanged(state);
+        const { refresh } = parseEslintInitArgs(invocation.rawInput);
+        const { runEslintInitCommand } = await import("../../core/eslint-init.js");
+        const delivered = await runEslintInitCommand({
+          directory: state.directory,
+          run,
+          delivery: undefined,
+          signal: invocation.signal,
+          refresh,
+          checkAlive: () => invocation.signal?.throwIfAborted(),
+          reload: () => forceReloadHookConfig(state),
+          deliver: async (text) => {
+            // Receiver-preserving method call: a bare-function
+            // extraction would drop a `this`-dependent host
+            // implementation (same class as the tools.register fix).
+            const agent = invocation.agent;
+            if (typeof agent.followup !== "function") {
+              throw new Error(
+                "df-init-eslint: the host agent has no followup seam; setup report could not be handed off",
+              );
+            }
+            agent.followup(dshUserMessage(text));
+          },
+          note: async (level, message, extra) => {
+            await safeLog(state, level, message, extra);
+          },
+        });
+        if (!delivered) {
+          return { kind: "success", text: "df-init-eslint: already wired or nothing to do." };
+        }
+        return {
+          kind: "success",
+          text: "df-init-eslint: wiring complete; setup report handed to the session.",
+        };
+      } catch (error) {
+        return {
+          kind: "error",
+          text: `df-init-eslint failed: ${(error as Error)?.message ?? error}`,
         };
       }
     },

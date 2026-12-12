@@ -2,7 +2,8 @@
  * Shared attribution-init machinery: the producer-agnostic half of the
  * `/df-init-*` flows (block read/write/refresh, trial-run, command
  * executor). Extracted from `semgrep-init.ts` (plan 46 decision):
- * per-producer front ends (`semgrep-init.ts`, `tsc-init.ts`) own
+ * per-producer front ends (`semgrep-init.ts`, `tsc-init.ts`,
+ * `eslint-init.ts`) own
  * detection, plan-building, orchestration copy, and report wording;
  * everything here is parameterized by producer `label` (report/error
  * wording) and `format` (translator registry key). Core-owned —
@@ -39,6 +40,55 @@ export interface AttributionPlan {
   check: string;
   producer: string;
   format: string;
+}
+
+export type ProducerVersion =
+  | { ok: true; prefix: string; version: string }
+  | { ok: false; error: string };
+
+async function tryVersion(
+  directory: string,
+  run: RunCommand,
+  command: string[],
+): Promise<{ ok: true; version: string } | { ok: false; error: string }> {
+  let result: CommandResult;
+  try {
+    result = await run(command, { cwd: directory, timeout: TRIAL_RUN_TIMEOUT_SECONDS });
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+  if (result.timedOut || result.exitCode !== 0) {
+    const detail = result.timedOut ? "timed out" : `exit ${result.exitCode}`;
+    const stderr = result.stderr.trim();
+    return { ok: false, error: `${command.join(" ")} ${detail}${stderr ? `: ${stderr}` : ""}` };
+  }
+  return { ok: true, version: result.stdout.split("\n")[0]?.trim() ?? "" };
+}
+
+/**
+ * `<binary> --version` through the host runner, falling back to
+ * `npx --no-install <binary> --version` for project-local installs.
+ * Never throws. Probes run in the target directory so the npx
+ * fallback resolves the project's own install, not the process cwd's.
+ * The winning prefix is wired into the plan so the trial and the gate
+ * run the same binary the check found. The two-step shape lives here
+ * (not in the front ends) so producers sharing it cannot drift apart;
+ * semgrep keeps its own single-step probe (plan 46 non-goal).
+ */
+export async function probeProducerVersion(
+  directory: string,
+  run: RunCommand,
+  binary: string,
+): Promise<ProducerVersion> {
+  const direct = await tryVersion(directory, run, [binary, "--version"]);
+  if (direct.ok) {
+    return { ok: true, prefix: binary, version: direct.version };
+  }
+  const local = await tryVersion(directory, run, ["npx", "--no-install", binary, "--version"]);
+  if (local.ok) {
+    return { ok: true, prefix: `npx --no-install ${binary}`, version: local.version };
+  }
+  return { ok: false, error: `${direct.error}; ${local.error}` };
 }
 
 export type AttributionWriteResult =

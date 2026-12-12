@@ -44,6 +44,7 @@ import {
   type DfIgnoreArgs,
   dfIgnore,
   parseBaselineArgs,
+  parseEslintInitArgs,
   parseIgnoreArgs,
   parseIgnoreToolInput,
   parseSemgrepInitArgs,
@@ -2019,7 +2020,12 @@ export default function (pi: PiApi): void {
    * scaffolded-but-no-handoff error.
    */
   function deliverHandoff(
-    kind: "odf-init-brief" | "odf-update-report" | "odf-semgrep-brief" | "odf-tsc-brief",
+    kind:
+      | "odf-init-brief"
+      | "odf-update-report"
+      | "odf-semgrep-brief"
+      | "odf-tsc-brief"
+      | "odf-eslint-brief",
     text: string,
   ): void {
     pi.sendMessage({ customType: kind, content: text, display: true }, { deliverAs: "nextTurn" });
@@ -2921,6 +2927,57 @@ export default function (pi: PiApi): void {
         }
       } catch (error) {
         await showText(ctx, `df-init-tsc failed: ${(error as Error)?.message ?? error}`, "error");
+      }
+    },
+  });
+
+  // -- df-init-eslint -------------------------------------------------------
+  pi.registerCommand("df-init-eslint", {
+    description:
+      "Wire an ESLint findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect config/prefix, rewrite check/producer in place).",
+    handler: async (args, ctx) => {
+      try {
+        ctx.signal?.throwIfAborted();
+        const { refresh } = parseEslintInitArgs(args);
+        const current = hook !== null && hook.directory === ctx.cwd ? hook : null;
+        if (current !== null) {
+          await reloadConfigIfChanged(current);
+        }
+        const { runEslintInitCommand } = await import("../../core/eslint-init.js");
+        const delivered = await runEslintInitCommand({
+          directory: ctx.cwd,
+          run: runOverExec(ctx, ctx.cwd),
+          delivery: undefined,
+          signal: ctx.signal,
+          refresh,
+          checkAlive: () => ctx.signal?.throwIfAborted(),
+          reload: async () => {
+            const live = hook !== null && hook.directory === ctx.cwd ? hook : null;
+            if (live !== null) {
+              // Throwing reload (not reloadNow): the command's warning
+              // path depends on the throw for broken configs.
+              await forceReloadHookConfig(live);
+            }
+          },
+          deliver: async (text) => {
+            deliverHandoff("odf-eslint-brief", text);
+          },
+          note: makeLog(ctx),
+        });
+        if (!delivered) {
+          await showText(ctx, "df-init-eslint: already wired or nothing to do.");
+        } else {
+          await showText(
+            ctx,
+            "df-init-eslint: wiring complete; setup report handed to the session.",
+          );
+        }
+      } catch (error) {
+        await showText(
+          ctx,
+          `df-init-eslint failed: ${(error as Error)?.message ?? error}`,
+          "error",
+        );
       }
     },
   });

@@ -7,6 +7,7 @@ import {
   changeProfile,
   dfIgnore,
   parseBaselineArgs,
+  parseEslintInitArgs,
   parseIgnoreArgs,
   parseIgnoreToolInput,
   parseSemgrepInitArgs,
@@ -472,6 +473,25 @@ describe("parseTscInitArgs", () => {
   it("rejects unknown arguments", () => {
     expect(() => parseTscInitArgs("--force")).toThrowError("Unexpected /df-init-tsc argument");
     expect(() => parseTscInitArgs("some-dir")).toThrowError("Unexpected /df-init-tsc argument");
+  });
+});
+
+describe("parseEslintInitArgs", () => {
+  it.each([[""], ["df-init-eslint"], ["  "]])("leaves refresh off on %j", (raw) => {
+    expect(parseEslintInitArgs(raw)).toEqual({ refresh: false });
+  });
+
+  it.each([["--refresh"], ["df-init-eslint --refresh"]])("refreshes on %j", (raw) => {
+    expect(parseEslintInitArgs(raw)).toEqual({ refresh: true });
+  });
+
+  it("rejects unknown arguments", () => {
+    expect(() => parseEslintInitArgs("--force")).toThrowError(
+      "Unexpected /df-init-eslint argument",
+    );
+    expect(() => parseEslintInitArgs("some-dir")).toThrowError(
+      "Unexpected /df-init-eslint argument",
+    );
   });
 });
 

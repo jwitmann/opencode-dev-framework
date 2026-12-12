@@ -2371,6 +2371,7 @@ describe("pi adapter slice 5: tools and human commands", () => {
         "df-help",
         "df-ignore",
         "df-init",
+        "df-init-eslint",
         "df-init-semgrep",
         "df-init-tsc",
         "df-profile",
@@ -2635,6 +2636,34 @@ describe("pi adapter slice 5: tools and human commands", () => {
     }
     expect(harness.sent).toHaveLength(1);
     expect(logged.join("\n")).toContain("Unexpected /df-init-tsc argument");
+  });
+
+  it("df-init-eslint hands the precondition report off instead of staying quiet", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const harness = await mountSlice5(dir, "s-1");
+    await harness.command("df-init-eslint");
+    // No translator is loaded in this environment, so the install
+    // guidance reaches the agent as a handoff rather than silence.
+    expect(harness.sent).toHaveLength(1);
+  });
+
+  it("df-init-eslint --refresh parses through and --bogus is rejected", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const harness = await mountSlice5(dir, "s-1");
+    await harness.command("df-init-eslint --refresh");
+    expect(harness.sent).toHaveLength(1);
+    // Parse errors surface locally (no session handoff): capture console.
+    const logged: string[] = [];
+    const errSpy = vi.spyOn(console, "error").mockImplementation((text: unknown) => {
+      logged.push(String(text));
+    });
+    try {
+      await harness.command("df-init-eslint --bogus");
+    } finally {
+      errSpy.mockRestore();
+    }
+    expect(harness.sent).toHaveLength(1);
+    expect(logged.join("\n")).toContain("Unexpected /df-init-eslint argument");
   });
 
   it("hands the update report off on drift and stays silent when current", async () => {

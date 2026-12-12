@@ -121,6 +121,23 @@ describe("OpenCode df-init-semgrep interim toast", () => {
     expect(h.prompt).toHaveBeenCalledOnce();
   });
 
+  it("registers df-init-eslint with its own toast and handoff", async () => {
+    const h = await setup(true);
+    const initEslint = h.defs.find((def) => def.name === "df-init-eslint");
+    expect(initEslint).toBeDefined();
+    await initEslint?.execute({ sessionID: "toast-session", prompt: "", delivery: undefined });
+    expect(h.emit).toHaveBeenCalledOnce();
+    const [event, raw] = h.emit.mock.calls[0] as [
+      unknown,
+      { title: unknown; message: unknown; variant: unknown },
+    ];
+    expect(event).toBe("toast");
+    expect(raw.title).toBe("df-init-eslint");
+    // No eslint translator is loaded here: the flow hands the install
+    // guidance to the session rather than staying silent.
+    expect(h.prompt).toHaveBeenCalledOnce();
+  });
+
   it("runs without interim feedback when the host predates ctx.rpc", async () => {
     const h = await setup(false);
     await h.initSemgrep?.execute({ sessionID: "toast-session", prompt: "", delivery: undefined });

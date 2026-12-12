@@ -28,6 +28,7 @@ import { installDshProfile } from "../dist/core/install-dsh.js";
 import { runCommand } from "../dist/core/host.js";
 import { runSemgrepInit } from "../dist/core/semgrep-init.js";
 import { runTscInit } from "../dist/core/tsc-init.js";
+import { runEslintInit } from "../dist/core/eslint-init.js";
 
 async function getVersion() {
   const packagePath = join(dirname(fileURLToPath(import.meta.url)), "..", "package.json");
@@ -62,6 +63,11 @@ Usage:
                        trial-run, attribution block) into a project
   df init-tsc --refresh [dir]
                        Re-sync a wired block (re-detect tsconfig/prefix,
+                       rewrite check/producer in place)
+  df init-eslint [dir]  Wire an ESLint findings producer (preconditions,
+                       trial-run, attribution block) into a project
+  df init-eslint --refresh [dir]
+                       Re-sync a wired block (re-detect config/prefix,
                        rewrite check/producer in place)
 
 Options:
@@ -265,14 +271,14 @@ async function main() {
     return;
   }
 
-  if (command !== "init" && command !== "status" && command !== "init-semgrep" && command !== "init-tsc") {
+  if (command !== "init" && command !== "status" && command !== "init-semgrep" && command !== "init-tsc" && command !== "init-eslint") {
     console.error(`Unknown command: ${command}`);
     printHelp();
     process.exitCode = 1;
     return;
   }
 
-  if (command === "init-semgrep" || command === "init-tsc") {
+  if (command === "init-semgrep" || command === "init-tsc" || command === "init-eslint") {
     const bad = [...flags].filter((flag) => flag !== "--refresh");
     if (bad.length > 0) {
       console.error(`Unknown flag(s) for df ${command}: ${bad.join(", ")} (only --refresh is supported)`);
@@ -303,6 +309,23 @@ async function main() {
   if (command === "init-tsc") {
     await preloadCompanionTranslators(targetDir);
     const outcome = await runTscInit(targetDir, runCommand, {
+      refresh: flags.has("--refresh"),
+    });
+    for (const line of outcome.lines) {
+      console.log(line);
+    }
+    if (outcome.questions.length > 0) {
+      console.log("");
+      for (const question of outcome.questions) {
+        console.log(`Open: ${question}`);
+      }
+    }
+    return;
+  }
+
+  if (command === "init-eslint") {
+    await preloadCompanionTranslators(targetDir);
+    const outcome = await runEslintInit(targetDir, runCommand, {
       refresh: flags.has("--refresh"),
     });
     for (const line of outcome.lines) {

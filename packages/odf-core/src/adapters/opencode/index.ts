@@ -1549,6 +1549,93 @@ const plugin = Plugin.define({
       );
     }
 
+    // 3c-quater) eslint producer setup — server-side `/df-init-eslint`
+    // through `ctx.command.transform` (same shape as `/df-init-tsc`).
+    // Runs the deterministic half in code (preconditions, detection,
+    // trial-run, attribution write) and submits the report back through
+    // `session.prompt` with the invocation delivery, so the agent does
+    // the judgment half (resolve the open questions). Unconditional
+    // registration: a project with no attribution block yet is exactly
+    // where this command runs.
+    try {
+      trackRegistration(
+        await ctx.command.transform((editor) => {
+          editor.add({
+            name: "df-init-eslint",
+            description:
+              "Wire an ESLint findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect config/prefix, rewrite check/producer in place).",
+            execute: async (invocation) => {
+              if (getActiveState() !== state) {
+                throw new Error(
+                  "Cannot wire eslint attribution: the plugin session state changed " +
+                    "(teardown or reload raced the command); retry /df-init-eslint.",
+                );
+              }
+              // Interim feedback: the TUI shows nothing while the trial
+              // runs, so toast first. Best-effort — a toast failure never
+              // fails the wiring itself.
+              if (notifyToast !== undefined) {
+                await notifyToast({
+                  title: "df-init-eslint",
+                  message:
+                    "df-init-eslint: initializing — checking preconditions and trial-running eslint…",
+                  variant: "info",
+                }).catch(() => undefined);
+              }
+              const [{ runEslintInitCommand }, { extractObjectiveText }, { parseEslintInitArgs }] =
+                await Promise.all([
+                  import("../../core/eslint-init.js"),
+                  import("../../core/goal.js"),
+                  import("../../core/commands.js"),
+                ]);
+              const { refresh } = parseEslintInitArgs(extractObjectiveText(invocation.prompt));
+              const delivered = await runEslintInitCommand({
+                directory: state.directory,
+                run: state.run,
+                delivery: invocation.delivery,
+                refresh,
+                checkAlive: () => {
+                  if (getActiveState() !== state) {
+                    throw new Error(
+                      "eslint wiring was superseded mid-run (teardown or reload raced the command); " +
+                        "retry /df-init-eslint — a re-run reports status without touching anything.",
+                    );
+                  }
+                },
+                reload: () => forceReloadHookConfig(state),
+                deliver: async (text, delivery) => {
+                  await ctx.session.prompt({
+                    sessionID: invocation.sessionID,
+                    text,
+                    delivery,
+                  } as never);
+                },
+                note: async (level, message, extra) => {
+                  await safeLog(state, level, message, extra);
+                },
+              });
+              if (!delivered) {
+                await safeLog(
+                  state,
+                  "info",
+                  "df-init-eslint: already wired or nothing to do, staying silent (no handoff)",
+                );
+              }
+            },
+          });
+        }),
+      );
+    } catch (err) {
+      await safeLog(
+        state,
+        "warn",
+        "could not register df-init-eslint command; eslint setup unavailable",
+        {
+          error: String(err),
+        },
+      );
+    }
+
     // 3d) Template refresh — server-side `/df-update` through
     // `ctx.command.transform` (same shape as `/df-init`). Backs up,
     // applies every drifted template, and hands the report back through

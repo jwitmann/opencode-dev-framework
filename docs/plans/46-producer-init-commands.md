@@ -1,8 +1,9 @@
 # Plan 46 — Producer init commands (tsc, eslint)
 
 Kind: thinking/direction plan. Status: APPROVED (2026-12-12) for the
-tsc slice only — eslint stays proposed. The slice design below is
-gospel for implementation; eslint evolves freely until approved.
+tsc slice; eslint approved the same day (user decision in session).
+Both slice designs below are gospel for implementation; anything
+beyond them evolves freely until approved.
 
 **Decision (2026-12-12, user-approved):** the plan's "machinery
 exists" assumption was half true — the trial runner hardcodes the

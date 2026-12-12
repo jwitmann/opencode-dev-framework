@@ -330,6 +330,35 @@ export function parseTscInitArgs(rawInput: string): DfInitTscArgs {
   return args;
 }
 
+export interface DfInitEslintArgs {
+  refresh: boolean;
+}
+
+/**
+ * Parse `/df-init-eslint` raw input (shared by all harnesses — each
+ * passes its own argument shape). Bare wires when unwired and reports
+ * when already wired; `--refresh` re-detects (config, eslint prefix)
+ * and rewrites the check/producer lines of a wired block in place.
+ * Quote-aware via `splitCommand`, same as `parseBaselineArgs`. The
+ * bare command name is tolerated (some hosts include it in the raw
+ * input); anything else throws a readable error.
+ */
+export function parseEslintInitArgs(rawInput: string): DfInitEslintArgs {
+  const tokens = splitCommand(rawInput);
+  if (tokens[0] === "df-init-eslint") tokens.shift();
+  const args: DfInitEslintArgs = { refresh: false };
+  for (const token of tokens) {
+    if (token === "--refresh") {
+      args.refresh = true;
+    } else {
+      throw new Error(
+        `Unexpected /df-init-eslint argument "${token}". Usage: /df-init-eslint [--refresh]`,
+      );
+    }
+  }
+  return args;
+}
+
 export type BaselineAction = "print" | "write" | "prune";
 
 /**
