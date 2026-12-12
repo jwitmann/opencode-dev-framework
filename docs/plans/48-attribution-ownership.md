@@ -1,6 +1,8 @@
 # Plan 48 — Attribution ownership: flows travel to the companion
 
-Kind: detailed implementation plan. Status: APPROVED (2026-12-12).
+Kind: detailed implementation plan. Status: IMPLEMENTED (2026-12-12) —
+slices 1–4 landed (`e329ef2` seams, `142fe35` init flows, `ea15190`
+evaluator, `4a327a8` docs + live matrix), both suites green, tree clean.
 
 Standalone architectural fix, not Plan 47 related. Problem: core
 registers `df-init-*` commands and carries per-producer init flows for

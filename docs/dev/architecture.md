@@ -29,7 +29,7 @@ see [plan 42](../plans/42-two-package-split.md).
 - `packages/odf-attribution/src/index.ts` — hookless companion entry:
   importing it registers the `sarif` / `semgrep-json` / `eslint-json` /
   `tsc` translators with the core registry (side-effect imports). List it
-  after core.
+  before core.
 - `packages/odf-core/tui.tsx` — **OpenCode-only** TUI companion (Solid): `/df-status`, `/df-help`,
   `/df-profile`, `/df-verify`, and runtime modals. Resolved through
   the core `package.json` `exports` map; one OpenCode `plugins` entry loads

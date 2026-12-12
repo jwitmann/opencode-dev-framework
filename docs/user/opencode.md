@@ -266,8 +266,8 @@ backend so new and continued sessions pick up the new code.
 
 ### Version matrix
 
-Requires OpenCode `v2.x` (`@opencode/plugin` `^2`) — tested on `v2.0.26` and
-`v2.2.0`. On `v1.18.18–1.18.31` use the `v1` branch of this plugin (`plugin`
+Requires OpenCode `v2.x` (`@opencode/plugin` `^2`) — tested on `v2.0.26`,
+`v2.2.0`, and `v2.5.1`. On `v1.18.18–1.18.31` use the `v1` branch of this plugin (`plugin`
 key). The `./tui` companion is auto-discovered from the server entry on `v2`
 (npm and local-path entries alike) — no separate `tui.json` needed.
 
