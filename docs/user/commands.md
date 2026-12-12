@@ -106,6 +106,17 @@ command asks an open question: move it under `gate.attribution` and
 drop it from `commands` so blame — not the plain step — owns the
 verdict.
 
+`df-init-eslint` is the same shape for ESLint projects: it checks a
+translator registered for `eslint-json`, a present ESLint config
+(flat `eslint.config.*` preferred, legacy eslintrc or a `package.json`
+`eslintConfig` key accepted), and a runnable `eslint` (global, else
+project-local via `npx --no-install`), trial-runs
+`eslint --format json .` through the real translator, and merges the
+attribution block — active on pass, inert on failure. When the project
+already runs eslint as a plain `commands.lint` step, the command asks
+an open question: move it under `gate.attribution` and drop it from
+`commands` so blame owns the verdict.
+
 ## Ignore scratch files
 
 `df-ignore` manages the completion-gate ignore hotlist. Bare patterns such as

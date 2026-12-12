@@ -105,7 +105,7 @@ following covers Pi registration and rendering only.
   `pi -p` with no model reply.
 - **`/df-ignore`**: session and stored ignore management with readable
   invalid-input results.
-- **`/df-init` / `/df-update` / `/df-init-semgrep` / `/df-init-tsc`**: deterministic scaffold/apply/wire in
+- **`/df-init` / `/df-update` / `/df-init-semgrep` / `/df-init-tsc` / `/df-init-eslint`**: deterministic scaffold/apply/wire in
   code. An agent-tool call during a running turn returns the report as
   the tool result (never recursively starts another run); a human
   command delivers the report via the spike-proven `nextTurn` path only

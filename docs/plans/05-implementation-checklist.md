@@ -1292,3 +1292,36 @@ PROPOSAL until the 52.1 span-bridge design is approved).
 - [ ] 52.3 Companion README + recipe polish (blocked on 52.1 for config reference)
 - [ ] 52.4 Companion release (`odf-semgrep-v*`, deliberate user action)
 - [ ] 52.5 Spawn review battery + lead thorough read, reconciled pre-commit
+
+## Phase 53 — Producer init commands + attribution UX (plan 46, DONE 2026-12-12)
+
+Plan: `docs/plans/46-producer-init-commands.md` (thinking/direction,
+APPROVED for the tsc slice; eslint approved same day in session).
+
+- [x] 53.1 `df-init-tsc` slice: thin front end over extracted generic
+  machinery (`attribution-init.ts` parameterized by producer label);
+  `semgrep-init.ts` internals touched with zero behavior change
+  (all existing tests pass unchanged).
+- [x] 53.2 `df-init-eslint` slice (4d2012c): flat
+  `eslint.config.*` preferred, legacy eslintrc / `package.json`
+  `eslintConfig` accepted; trial-runs `eslint --format json .`
+  through the real translator; open-question handoff when eslint
+  already runs as a plain `commands.lint` step.
+- [x] 53.3 Post-slice hardening, review-driven (a068247): shared
+  `runProducerInitFlow` with `ProducerInitSpec` descriptor, foreign
+  refresh refused, semgrep cwd probe, deps/parser-alias dedup,
+  executor honesty on `outcome.clean`, pre-trial gate check.
+  Peer-review battery reconciled pre-commit.
+- [x] 53.4 Fix hints / rule links (0beadef): render-only
+  `Finding.ruleUrl` (`sarif` `helpUri`, `semgrep-json` first
+  `extra.metadata.references` entry); tsc/eslint carry no links.
+  Fail-before proven per format; full battery clean.
+- [x] 53.5 Fail-closed messaging (350e25a): untracked / raced /
+  non-git diagnosis sections on attribution blocks, verdict
+  untouched; shared `untrackedOnly` parser mode (also fixes
+  pre-existing quoted-untracked wart). Coordinated fix for two
+  reviewers' converging findings; full battery clean.
+- [x] 53.6 Docs: eslint producer in recipe + companion README
+  (496c56e), `/df-init-eslint` in root README table, commands.md,
+  dsh.md, pi.md, opencode.md; troubleshooting pointer for the
+  53.5 diagnosis sections. Full matrix green at each commit.
