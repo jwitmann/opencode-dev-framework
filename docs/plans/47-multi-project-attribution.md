@@ -236,6 +236,30 @@ the direction is settled):
 
 ## 11. Relation to prior work
 
+## 12. Slice 0 spike — RESULT: GO (2026-12-12, live, read-only, no product edits)
+
+Scope per user choice 2026-12-12: nested proof + matrix sweep over
+available trees/toolchains. Raw logs: `/tmp/odf-47-slice0/`
+(session-scoped); the numbers below are the durable record.
+
+| Matrix row | Producer + version | Tree | Result |
+|------------|--------------------|------|--------|
+| TS monorepo, nested disagreement | `tsc` 7.0.2 (this repo's `node_modules`) | Synthetic `/tmp` pair: root `strict: false` incl. `pkg/**`, member `strict: true` | Root `-p` exit 0, member `-p` exit 1 (`TS2322` on the same file) — same file, different verdict per program; innermost-wins is load-bearing, not academic |
+| TS monorepo, root + members | `tsc` 7.0.2 `--listFilesOnly` | This repo (root + 3 member configs) | 37/37 member-program files also in the root program — every member file sits under two programs, all resolved by §5 |
+| TS monorepo, custom names | `tsc` 7.0.2 `--listFilesOnly` | operator-memory (root + 7 `tsconfig.check.json`, 8 projects enumerated live) | 47/48 helper-program files also in the root program; the 1 member-only file is `packages/helper/scripts/build.ts` (root-excluded script, still exactly-one-program — no overlap) |
+| Go single-module | `go vet` go1.27.5 | finnomena (module `thaifa`, go 1.26.4), animeRSS (module `animeRSS`, go 1.25.0) | `go vet ./...` exit 0 on both, clean |
+| Repo-wide scanner (shape 1) | `semgrep` 1.189.0 | This repo `packages/` (53 TS paths, local probe rule, offline) | One invocation covers the tree, exit 0, 0 findings |
+
+Unavailable — recorded, not failed (no local tree and/or toolchain):
+multi-module Go; Python uv workspace (`uv`/`ruff`/`mypy` absent, no
+`pyproject.toml` trees found); PHP composer (no `composer.json`
+trees, no phpstan); Rust/cargo, Gradle, C#/dotnet, eslint (toolchains
+absent).
+
+Go/no-go: GO for commissioning the detailed plan. No spike result
+contradicts the direction; the unavailable rows stay §9 obligations
+for implementers (or later spikes), not commission blockers.
+
 - Plan 46 (producer init commands): the per-producer front ends this
   reuses per block (inner).
 - Plan 48 (attribution ownership, APPROVED): prerequisite track —
