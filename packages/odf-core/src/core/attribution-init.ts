@@ -513,9 +513,11 @@ export async function trialRunProducer(
 export interface AttributionInitOutcome {
   /** True when the run changed nothing. */
   clean: boolean;
-  /** True when the report must reach the session even when clean
+  /** True when the report must reach the user even when clean
    * (precondition failures carry install guidance — unlike the
-   * already-wired silent path, dropping them misreports). */
+   * already-wired silent path, dropping them misreports). Reaches
+   * the user via deliver (a turn) or, when provided, via notify
+   * (a push — no turn). */
   handoff: boolean;
   lines: string[];
   /** Open questions for the agent/operator, capped like the init brief. */
@@ -538,8 +540,14 @@ export interface AttributionInitCommandDeps {
   reload: () => Promise<void>;
   /** Deliver the report to the session; throws on transport failure. */
   deliver: (text: string, delivery: unknown) => Promise<void>;
+  /** Best-effort push channel (toast); must never throw. When present,
+   * clean+handoff outcomes (nothing changed, but must still be seen:
+   * refusals, precheck failures) notify instead of delivering, so a
+   * deterministic dead-end never costs the session a turn. Absent, the
+   * handoff goes through deliver exactly as before. */
+  notify?: (text: string) => Promise<void>;
   /** Side-channel observe (warn on reload failure). Never throws. */
-  note: (level: "warn", message: string, extra?: Record<string, unknown>) => Promise<void>;
+  note: (level: "info" | "warn", message: string, extra?: Record<string, unknown>) => Promise<void>;
   /** Producer flow: preconditions, detection, trial-run, write, report. */
   runFlow: (
     directory: string,
@@ -584,6 +592,13 @@ export async function runAttributionInitCommand(
       ? ["", "Open:", ...outcome.questions.map((q) => `- ${q}`)]
       : []),
   ].join("\n");
+  if (outcome.clean && outcome.handoff && deps.notify !== undefined) {
+    await deps.notify(text);
+    // The toast is transient: keep the same report in the server log so
+    // a dismissed toast loses nothing. `note` never throws by contract.
+    await deps.note("info", `${commandName} notified without a turn`, { text });
+    return true;
+  }
   try {
     await deps.deliver(text, deps.delivery);
   } catch (error) {

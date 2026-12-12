@@ -7,6 +7,7 @@ import {
   EmptyFindingsError,
   registerFindingTranslator,
 } from "../src/core/attribution.js";
+import { runAttributionInitCommand } from "../src/core/attribution-init.js";
 import type { CommandResult, RunCommand } from "../src/core/host.js";
 import {
   buildTscAttributionPlan,
@@ -404,6 +405,88 @@ describe("runTscInitCommand", () => {
     expect(delivered).toBe(true);
     expect(deliver).toHaveBeenCalledOnce();
     expect(String(deliver.mock.calls[0]?.[0] ?? "")).toContain("df-init-tsc:");
+  });
+
+  it("notifies instead of delivering when a push channel is provided", async () => {
+    const deliver = vi.fn();
+    const notify = vi.fn();
+    const delivered = await runTscInitCommand({
+      directory: dir,
+      run: stubRun(() => TSC_VERSION),
+      delivery: undefined,
+      refresh: false,
+      checkAlive: () => {},
+      reload: vi.fn(),
+      deliver,
+      notify,
+      note: vi.fn(),
+    });
+    expect(delivered).toBe(true);
+    expect(notify).toHaveBeenCalledOnce();
+    expect(String(notify.mock.calls[0]?.[0] ?? "")).toContain("df-init-tsc:");
+    expect(deliver).not.toHaveBeenCalled();
+  });
+
+  it("notifies the translator refusal instead of delivering it", async () => {
+    const deliver = vi.fn();
+    const notify = vi.fn();
+    const note = vi.fn();
+    const delivered = await runAttributionInitCommand({
+      commandName: "df-init-tsc",
+      directory: dir,
+      run: stubRun(() => TSC_VERSION),
+      delivery: undefined,
+      refresh: false,
+      checkAlive: () => {},
+      reload: vi.fn(),
+      deliver,
+      notify,
+      note,
+      runFlow: async () => ({
+        clean: true,
+        handoff: true,
+        lines: ["no translator is registered for format `tsc` — install and re-run."],
+        questions: [],
+      }),
+    });
+    expect(delivered).toBe(true);
+    expect(notify).toHaveBeenCalledOnce();
+    expect(String(notify.mock.calls[0]?.[0] ?? "")).toContain("no translator is registered");
+    expect(deliver).not.toHaveBeenCalled();
+    expect(note).toHaveBeenCalledOnce();
+  });
+
+  it("notifies a failed refresh trial instead of delivering it", async () => {
+    await setupTsconfig();
+    await writeFile(
+      join(dir, ".dev-framework.yml"),
+      [
+        "gate:",
+        "  attribution:",
+        "    findings: true",
+        "    check: tsc --noEmit --pretty false",
+        "    producer: tsc --noEmit --pretty false",
+        "    format: tsc",
+        "",
+      ].join("\n"),
+    );
+    const deliver = vi.fn();
+    const notify = vi.fn();
+    const delivered = await runTscInitCommand({
+      directory: dir,
+      run: happyRun("garbage"),
+      delivery: undefined,
+      refresh: true,
+      checkAlive: () => {},
+      reload: vi.fn(),
+      deliver,
+      notify,
+      note: vi.fn(),
+    });
+    expect(delivered).toBe(true);
+    expect(notify).toHaveBeenCalledOnce();
+    expect(String(notify.mock.calls[0]?.[0] ?? "")).toContain("left untouched");
+    expect(deliver).not.toHaveBeenCalled();
   });
 
   it("returns false without delivering when already wired", async () => {

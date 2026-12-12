@@ -81,7 +81,7 @@ describe("OpenCode df-init-semgrep interim toast", () => {
     expect(ODF_TOAST_EVENT).toBe("rpc.opencode-dev-framework.toast");
   });
 
-  it("emits initializing before the session handoff", async () => {
+  it("emits initializing before the refusal push, with no session handoff", async () => {
     const h = await setup(true);
     expect(h.register).toHaveBeenCalledOnce();
     const definition = h.register.mock.calls[0]?.[0] as
@@ -91,7 +91,10 @@ describe("OpenCode df-init-semgrep interim toast", () => {
     expect(definition?.events).toHaveProperty("toast");
     expect(h.initSemgrep).toBeDefined();
     await h.initSemgrep?.execute({ sessionID: "toast-session", prompt: "", delivery: undefined });
-    expect(h.emit).toHaveBeenCalledOnce();
+    // No semgrep translator is loaded here: interim toast first, then
+    // the refusal pushes — the install guidance reaches the user with
+    // no turn spent.
+    expect(h.emit).toHaveBeenCalledTimes(2);
     const [event, raw] = h.emit.mock.calls[0] as [
       unknown,
       { title: unknown; message: unknown; variant: unknown },
@@ -100,8 +103,30 @@ describe("OpenCode df-init-semgrep interim toast", () => {
     expect(raw.title).toBe("df-init-semgrep");
     expect(String(raw.message)).toContain("initializing");
     expect(raw.variant).toBe("info");
-    expect(h.prompt).toHaveBeenCalledOnce();
-    expect(h.emit.mock.invocationCallOrder[0]).toBeLessThan(h.prompt.mock.invocationCallOrder[0]);
+    const [, refusal] = h.emit.mock.calls[1] as [
+      unknown,
+      { title: unknown; message: unknown; variant: unknown },
+    ];
+    expect(String(refusal.message)).toContain("no translator is registered");
+    expect(h.prompt).not.toHaveBeenCalled();
+  });
+
+  it("pushes refusals as a second toast instead of spending a turn", async () => {
+    const h = await setup(true);
+    expect(h.initSemgrep).toBeDefined();
+    await h.initSemgrep?.execute({ sessionID: "toast-session", prompt: "", delivery: undefined });
+    // No semgrep translator is loaded here: the interim toast fires,
+    // then the refusal pushes as a toast — no session handoff, no turn.
+    expect(h.emit).toHaveBeenCalledTimes(2);
+    const [event, raw] = h.emit.mock.calls[1] as [
+      unknown,
+      { title: unknown; message: unknown; variant: unknown },
+    ];
+    expect(event).toBe("toast");
+    expect(raw.title).toBe("df-init-semgrep");
+    expect(String(raw.message)).toContain("no translator is registered");
+    expect(raw.variant).toBe("info");
+    expect(h.prompt).not.toHaveBeenCalled();
   });
 
   it("registers df-init-tsc with its own toast and handoff", async () => {
@@ -109,16 +134,17 @@ describe("OpenCode df-init-semgrep interim toast", () => {
     const initTsc = h.defs.find((def) => def.name === "df-init-tsc");
     expect(initTsc).toBeDefined();
     await initTsc?.execute({ sessionID: "toast-session", prompt: "", delivery: undefined });
-    expect(h.emit).toHaveBeenCalledOnce();
-    const [event, raw] = h.emit.mock.calls[0] as [
+    expect(h.emit).toHaveBeenCalledTimes(2);
+    const [event, raw] = h.emit.mock.calls[1] as [
       unknown,
       { title: unknown; message: unknown; variant: unknown },
     ];
     expect(event).toBe("toast");
     expect(raw.title).toBe("df-init-tsc");
-    // No tsc translator is loaded here: the flow hands the install
-    // guidance to the session rather than staying silent.
-    expect(h.prompt).toHaveBeenCalledOnce();
+    // No tsc translator is loaded here: the refusal pushes as a toast
+    // instead of spending a turn on the install guidance.
+    expect(String(raw.message)).toContain("no translator is registered");
+    expect(h.prompt).not.toHaveBeenCalled();
   });
 
   it("registers df-init-eslint with its own toast and handoff", async () => {
@@ -126,16 +152,17 @@ describe("OpenCode df-init-semgrep interim toast", () => {
     const initEslint = h.defs.find((def) => def.name === "df-init-eslint");
     expect(initEslint).toBeDefined();
     await initEslint?.execute({ sessionID: "toast-session", prompt: "", delivery: undefined });
-    expect(h.emit).toHaveBeenCalledOnce();
-    const [event, raw] = h.emit.mock.calls[0] as [
+    expect(h.emit).toHaveBeenCalledTimes(2);
+    const [event, raw] = h.emit.mock.calls[1] as [
       unknown,
       { title: unknown; message: unknown; variant: unknown },
     ];
     expect(event).toBe("toast");
     expect(raw.title).toBe("df-init-eslint");
-    // No eslint translator is loaded here: the flow hands the install
-    // guidance to the session rather than staying silent.
-    expect(h.prompt).toHaveBeenCalledOnce();
+    // No eslint translator is loaded here: the refusal pushes as a
+    // toast instead of spending a turn on the install guidance.
+    expect(String(raw.message)).toContain("no translator is registered");
+    expect(h.prompt).not.toHaveBeenCalled();
   });
 
   it("runs without interim feedback when the host predates ctx.rpc", async () => {

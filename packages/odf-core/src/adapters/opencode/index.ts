@@ -1436,6 +1436,19 @@ const plugin = Plugin.define({
                     delivery,
                   } as never);
                 },
+                // Deterministic dead-ends (refusals, precheck failures)
+                // push instead of turning: the user sees the guidance,
+                // the session spends nothing.
+                notify:
+                  notifyToast === undefined
+                    ? undefined
+                    : async (text) => {
+                        await notifyToast({
+                          title: "df-init-semgrep",
+                          message: text,
+                          variant: "info",
+                        }).catch(() => undefined);
+                      },
                 note: async (level, message, extra) => {
                   await safeLog(state, level, message, extra);
                 },
@@ -1523,6 +1536,19 @@ const plugin = Plugin.define({
                     delivery,
                   } as never);
                 },
+                // Deterministic dead-ends (refusals, precheck failures)
+                // push instead of turning: the user sees the guidance,
+                // the session spends nothing.
+                notify:
+                  notifyToast === undefined
+                    ? undefined
+                    : async (text) => {
+                        await notifyToast({
+                          title: "df-init-tsc",
+                          message: text,
+                          variant: "info",
+                        }).catch(() => undefined);
+                      },
                 note: async (level, message, extra) => {
                   await safeLog(state, level, message, extra);
                 },
@@ -1610,6 +1636,19 @@ const plugin = Plugin.define({
                     delivery,
                   } as never);
                 },
+                // Deterministic dead-ends (refusals, precheck failures)
+                // push instead of turning: the user sees the guidance,
+                // the session spends nothing.
+                notify:
+                  notifyToast === undefined
+                    ? undefined
+                    : async (text) => {
+                        await notifyToast({
+                          title: "df-init-eslint",
+                          message: text,
+                          variant: "info",
+                        }).catch(() => undefined);
+                      },
                 note: async (level, message, extra) => {
                   await safeLog(state, level, message, extra);
                 },
