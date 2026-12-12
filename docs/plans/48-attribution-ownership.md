@@ -6,24 +6,46 @@ Standalone architectural fix, not Plan 47 related. Problem: core
 registers `df-init-*` commands and carries per-producer init flows for
 capabilities it cannot run alone (all translators live in
 `odf-attribution`), so companion-less installs show commands that can
-only refuse. End state: the companion owns everything about findings
-(translators already, plus flows and shared init machinery); core owns
-the contract, the registries, dormant enforcement, and the blame duty.
-Commands exist iff their flow is registered iff the companion is
-installed — the list never overstates capability.
+only refuse. End state: the companion owns everything that produces
+or analyzes findings; core owns contracts, registries, enforcement,
+and verdict policy. Commands exist iff their flow is registered iff
+the companion is installed — the list never overstates capability.
+
+Uniform rule (the whole plan is three applications of it): **core
+defines contracts, the companion implements them; presence is
+probed, absence means absence.** Static safety holds on both sides —
+the companion checks its implementations against core's interfaces
+at its build; core checks its consumption at its build. Only
+*presence* is dynamic (probe + catch), which is the point of
+optional.
 
 ## 1. Non-goals
 
-- No contract change: block schema, normalization, blame/split,
-  verdict semantics, translator registry behavior all stay.
+- No contract change: block schema, normalization, blame semantics,
+  verdict policy, translator registry behavior all stay.
 - No Plan 47 work: list-writing is built later, in its final home.
 - No behavior change for companion-installed trees: same commands,
-  same messages, same trial semantics. The only observable change is
-  absence: no companion → no `df-init-*` commands.
+  same messages, same trial semantics, byte-identical gate verdicts.
+  The only observable change is absence: no companion → no `df-init-*`
+  commands, no attribution branch activity.
 
-## 2. Slice 1 — flow registry seam in core (no moves yet)
+## 2. What lives where (end state)
 
-New registry beside the translator one in
+Core keeps: block zod schema (config validation cannot leave core
+without circularity), translator + flow + evaluator registries, the
+gate-time guard + verdict fold, blame/split *policy* application,
+adapters (dispatch, never import implementations), verify/status/
+profile, and everything non-attribution. Companion owns: all
+translators (already), all three init flows, the shared init
+machinery (`attribution-init.ts` — travels with its only
+consumers), and the analysis bulk (below). Duty line, stated once:
+the companion computes attribution mappings (mechanical); core owns
+verdict policy (thresholds: any-own-fails, all-foreign-notes) —
+judgment stays where the gate lives.
+
+## 3. Slice 1 — contract seams in core (no moves yet)
+
+Flow registry beside the translator one in
 `packages/odf-core/src/core/attribution.ts`:
 
 ```ts
@@ -38,27 +60,50 @@ export function getInitFlow(label: string): ProducerInitFlow | undefined;
 export function initFlowLabels(): string[];
 ```
 
+Evaluator contract for the gate-time branch (same file):
+
+```ts
+interface AttributionAnalysis {
+  own: Finding[];
+  foreign: Finding[];
+  unattributable: Finding[];
+}
+interface AttributionEvaluator {
+  evaluate(input: {
+    producer: string;
+    format: string;
+    changedFiles: string[];
+    run: RunCommand;
+    signal?: AbortSignal;
+  }): Promise<AttributionAnalysis>;
+}
+export function registerAttributionEvaluator(evaluator: AttributionEvaluator): void;
+export function getAttributionEvaluator(): AttributionEvaluator | undefined;
+```
+
 Semantics match the translator registry exactly: last registration
 wins, lookup returns undefined when absent, never throws.
-`AttributionInitCommandDeps` and outcome types stay in core
-(contract types travel by import; the companion already depends on
-core one-way).
+`AttributionInitCommandDeps`, outcome types, `Finding`, and
+`RunCommand` stay in core; the companion imports types only.
 
 Adapter rewire (×3 hosts, same pattern each): replace static/dynamic
-imports of `runTscInitCommand` / `runEslintInitCommand` /
-`runSemgrepInitCommand` and `parse{Tsc,Eslint,Semgrep}InitArgs` with a
-registry lookup at command-run time. All host-specific wrapping stays
+imports of `run*InitCommand` and `parse*InitArgs` with registry
+lookup at command-run time. All host-specific wrapping stays
 byte-identical: toasts, delivery, `checkAlive`, reload, session
 scoping, refusal text. Only the flow source changes (import →
 lookup). Core flows self-register on import during this slice, so
 behavior is unchanged and the existing suites prove it.
 
-Fail-before tests (core): lookup of an unregistered label returns
-undefined; last registration wins; adapter dispatch with an absent
-flow degrades exactly as today (precondition refusal path, not a
-throw). Moved-by-reference: no new semantics, only the seam.
+Harness wrapper (thin, stays): the guard
+(`attributionArmed && producer`) plus evaluator lookup plus the
+verdict fold, unchanged in policy. The analysis body (run, translate
+call, blame acquisition/parse, split computation) moves in slice 3.
 
-## 3. Slice 2 — move flows + machinery + tests to the companion
+Fail-before tests (core): unregistered label returns undefined; last
+registration wins; adapter dispatch with an absent flow degrades
+exactly as today (precondition refusal path, not a throw).
+
+## 4. Slice 2 — move flows + machinery + tests to the companion
 
 Move `packages/odf-core/src/core/{tsc,eslint,semgrep,attribution}-init.ts`
 to `packages/odf-attribution/src/init/` (same filenames; machinery
@@ -95,38 +140,57 @@ stubbed probe); probe-hit → identical behavior to today (existing
 adapter init tests, repointed at lookup). Companion suite: moved
 flow tests green; core suite: minus moved files, still green.
 
-## 4. Slice 3 — docs + live matrix
+## 5. Slice 3 — move the analysis bulk behind the evaluator contract
+
+Companion implements `AttributionEvaluator`: run producer through
+the passed `run`, translate via the registry, acquire/parse blame,
+compute the own/foreign/unattributable split, return labels. Core
+harness keeps guard + lookup + fold — verdict policy untouched,
+entry-namespaced keys and notice assembly unchanged in behavior
+(Plan 47 later generalizes keys per entry; this slice preserves
+them byte-identical).
+
+Parity requirement (the slice's proof): same fixture, same verdict
+before and after. The moved suites passing unchanged plus adapter
+gate tests repointed at the evaluator *are* the parity proof — any
+verdict difference fails the gate. Fail-before tests: evaluator
+absent mid-gate with a wired block → today's no-translator path
+(not a throw, not silent green); evaluator throws mid-gate →
+fail-closed (gate blocks), same as a crashing producer today.
+
+## 6. Slice 4 — docs + live matrix
 
 - Root README + install docs: attribution (wiring + blame) requires
-  the companion; core-alone lists no init commands. Command docs
-  (`docs/user/commands.md` — audit exact file at build time) note
-  conditional availability.
+  the companion; core-alone lists no init commands and runs no
+  attribution branch. Command docs note conditional availability.
 - Live verification on all three hosts: companion absent → commands
-  absent from registration and help; companion present → `df-init-tsc`
-  wires a single-project fixture end to end (trial → block → gate
-  honors it). Record version + date + evidence location per the
+  absent from registration and help; companion present →
+  `df-init-tsc` wires a single-project fixture end to end (trial →
+  block → gate honors it) with verdicts identical to the pre-move
+  baseline. Record version + date + evidence location per the
   evidence bar.
 
-## 5. Verification (per slice, per `AGENTS.md`)
+## 7. Verification (per slice, per `AGENTS.md`)
 
 `npm run check`, `lint:md` (touched Markdown), `lint:dup`
 (zero-tolerance on `src/` — a move is delete+add, not copy; flag any
-dup hit as a real finding), `typecheck`, `test` (both suites),
-`build` (both `dist/`s). One full gate run per finished slice batch,
-log saved and reused for views. Fresh review artifact per change
-batch with the battery ledger; docs-only batches get `lint:md` only.
+dup hit as a real finding), `typecheck` (both packages, including
+cross-package interface conformance), `test` (both suites), `build`
+(both `dist/`s). One full gate run per finished slice batch, log
+saved and reused for views. Fresh review artifact per change batch
+with the battery ledger; docs-only batches get `lint:md` only.
 
-## 6. Sequencing
+## 8. Sequencing
 
 This lands before any Plan 47 implementation: list-writing front ends
 get built once, in their final home, not moved twice. No shared
 files with Plan 47 change meaning — Plan 47 stays a pure direction
 plan until its own APPROVED detailed plan is commissioned.
 
-## 7. Open decisions (genuine, not hidden work)
+## 9. Open decisions (genuine, not hidden work)
 
 - Exact `src/init/` layout in the companion (flat four files vs.
   machinery separated) — author's call at build time, note it in the
   commit.
-- Whether `odf-attribution` re-exports flow types for host authors —
-  default no; add only on a real consumer.
+- Whether `odf-attribution` re-exports flow/evaluator types for host
+  authors — default no; add only on a real consumer.
