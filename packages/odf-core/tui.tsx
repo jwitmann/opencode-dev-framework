@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import { Plugin } from "@opencode/plugin/tui";
+import { ODF_TOAST_EVENT } from "./dist/adapters/opencode/notifications.js";
 import {
   type BaselineAction,
   changeProfile,
@@ -16,9 +17,46 @@ import type { Profile } from "./dist/core/types.js";
 
 const PROFILES: Profile[] = ["off", "advisory", "standard", "strict"];
 
+type OdfToast = {
+  readonly title: string;
+  readonly message: string;
+  readonly variant: "info" | "success" | "warning" | "error";
+};
+
+function parseOdfToast(value: unknown): OdfToast | null {
+  if (value === null || typeof value !== "object") return null;
+  if (!("title" in value) || typeof value.title !== "string") return null;
+  if (!("message" in value) || typeof value.message !== "string") return null;
+  if (!("variant" in value) || !isOdfToastVariant(value.variant)) return null;
+  return { title: value.title, message: value.message, variant: value.variant };
+}
+
+function isOdfToastVariant(value: unknown): value is OdfToast["variant"] {
+  return value === "info" || value === "success" || value === "warning" || value === "error";
+}
+
 export default Plugin.define({
   id: "opencode-dev-framework",
   setup(ctx) {
+    // Server→TUI toasts (`rpc.<id>.toast`, emitted by long server
+    // commands as interim feedback). Guarded: hosts without an event
+    // stream run the commands with no interim feedback, unchanged.
+    try {
+      const data = ctx.data as unknown as {
+        listen?: (handler: (event: { details: { type: string; data: unknown } }) => void) => void;
+      };
+      if (typeof data.listen === "function") {
+        data.listen((event) => {
+          if (event.details.type !== ODF_TOAST_EVENT) return;
+          const toast = parseOdfToast(event.details.data);
+          if (toast === null) return;
+          ctx.ui.toast.show({ ...toast, duration: 10_000 });
+        });
+      }
+    } catch {
+      // No event stream — toasts unavailable, commands still work.
+    }
+
     const getDirectory = (): string => {
       const loc = ctx.location as unknown as { directory?: string } | undefined;
       if (loc?.directory) return loc.directory;

@@ -1,0 +1,112 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import plugin from "../src/adapters/opencode/index";
+import { ODF_TOAST_EVENT } from "../src/adapters/opencode/notifications";
+import { clearConfigCache } from "../src/core/config";
+
+vi.mock("../src/core/host", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../src/core/host")>();
+  const runCommand: typeof original.runCommand = async (command) => {
+    if (command[0] === "semgrep") {
+      return { stdout: "", stderr: "not installed", exitCode: 127, timedOut: false };
+    }
+    return { stdout: "", stderr: "", exitCode: 0, timedOut: false };
+  };
+  return { ...original, runCommand };
+});
+
+type Cleanup = () => Promise<void> | void;
+type Hook = (event: unknown) => Promise<void> | void;
+type CommandDef = { name: string; execute: (invocation: unknown) => Promise<unknown> };
+
+describe("OpenCode df-init-semgrep interim toast", () => {
+  let directory: string;
+  let cleanup: Cleanup | undefined;
+
+  beforeEach(() => {
+    directory = mkdtempSync(join(tmpdir(), "df-opencode-toast-"));
+    clearConfigCache();
+  });
+
+  afterEach(async () => {
+    if (cleanup !== undefined) await cleanup();
+    cleanup = undefined;
+    clearConfigCache();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  async function setup(withRpc: boolean) {
+    const emitted: Array<{ event: unknown; data: unknown }> = [];
+    const emit = vi.fn(async (event: unknown, data: unknown) => {
+      emitted.push({ event, data });
+    });
+    const register = vi.fn(async (definition: unknown) => {
+      void definition;
+      return { dispose: async () => {}, events: { emit } };
+    });
+    const prompt = vi.fn(async () => ({}));
+    const defs: CommandDef[] = [];
+    const ctx: Record<string, unknown> = {
+      location: { directory },
+      session: {
+        hook: async () => ({ dispose: async () => {} }),
+        synthetic: async () => ({}),
+        prompt,
+      },
+      permission: { hook: async () => ({ dispose: async () => {} }) },
+      tool: {
+        hook: async (_name: string, _callback: Hook) => ({ dispose: async () => {} }),
+        transform: async () => ({ dispose: async () => {} }),
+      },
+      command: {
+        transform: async (callback: (editor: { add: (def: CommandDef) => void }) => void) => {
+          callback({ add: (def: CommandDef) => defs.push(def) });
+          return { dispose: async () => {} };
+        },
+        list: async () => [],
+      },
+      event: { subscribe: () => ({ [Symbol.asyncIterator]: async function* () {} }) },
+      app: { version: "2.0.26" },
+      ...(withRpc ? { rpc: { register } } : {}),
+    };
+    const mod = plugin as unknown as { setup: (context: unknown) => Promise<Cleanup> };
+    cleanup = await mod.setup(ctx);
+    const initSemgrep = defs.find((def) => def.name === "df-init-semgrep");
+    return { emitted, emit, register, prompt, initSemgrep };
+  }
+
+  it("shares the wire event name with the TUI listener", () => {
+    expect(ODF_TOAST_EVENT).toBe("rpc.opencode-dev-framework.toast");
+  });
+
+  it("emits initializing before the session handoff", async () => {
+    const h = await setup(true);
+    expect(h.register).toHaveBeenCalledOnce();
+    const definition = h.register.mock.calls[0]?.[0] as
+      | { id?: unknown; events?: unknown }
+      | undefined;
+    expect(definition?.id).toBe("opencode-dev-framework");
+    expect(definition?.events).toHaveProperty("toast");
+    expect(h.initSemgrep).toBeDefined();
+    await h.initSemgrep?.execute({ sessionID: "toast-session", prompt: "", delivery: undefined });
+    expect(h.emit).toHaveBeenCalledOnce();
+    const [event, raw] = h.emit.mock.calls[0] as [
+      unknown,
+      { title: unknown; message: unknown; variant: unknown },
+    ];
+    expect(event).toBe("toast");
+    expect(raw.title).toBe("df-init-semgrep");
+    expect(String(raw.message)).toContain("initializing");
+    expect(raw.variant).toBe("info");
+    expect(h.prompt).toHaveBeenCalledOnce();
+    expect(h.emit.mock.invocationCallOrder[0]).toBeLessThan(h.prompt.mock.invocationCallOrder[0]);
+  });
+
+  it("runs without interim feedback when the host predates ctx.rpc", async () => {
+    const h = await setup(false);
+    await h.initSemgrep?.execute({ sessionID: "toast-session", prompt: "", delivery: undefined });
+    expect(h.prompt).toHaveBeenCalledOnce();
+  });
+});

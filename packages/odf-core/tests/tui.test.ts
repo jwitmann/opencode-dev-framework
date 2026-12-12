@@ -219,4 +219,55 @@ describe("TUI plugin module", () => {
     expect(toastMessage).toContain("Usage");
     expect(selectCalled).toBe(false);
   });
+
+  it("toasts server notifications and ignores anything else", async () => {
+    const listeners: Array<(event: { details: { type: string; data: unknown } }) => void> = [];
+    const shown: unknown[] = [];
+    const ctx: Record<string, unknown> = {
+      location: { directory: "/project" },
+      data: {
+        location: { default: () => ({ directory: "/project" }) },
+        listen: (handler: (event: { details: { type: string; data: unknown } }) => void) => {
+          listeners.push(handler);
+          return () => {};
+        },
+      },
+      ui: {
+        dialog: {
+          alert: async () => {},
+          select: async () => undefined,
+          show: () => {},
+          clear: () => {},
+        },
+        toast: {
+          show: (opts: unknown) => {
+            shown.push(opts);
+          },
+        },
+      },
+    };
+    const mod = tuiModule as unknown as { setup: (c: unknown) => Promise<void> };
+    await mod.setup(ctx);
+    expect(listeners).toHaveLength(1);
+    const fire = listeners[0];
+    fire({
+      details: {
+        type: "rpc.opencode-dev-framework.toast",
+        data: { title: "df-init-semgrep", message: "initializing", variant: "info" },
+      },
+    });
+    expect(shown).toHaveLength(1);
+    expect(shown[0]).toMatchObject({ title: "df-init-semgrep", message: "initializing" });
+    fire({ details: { type: "session.status", data: {} } });
+    fire({
+      details: {
+        type: "rpc.opencode-dev-framework.toast",
+        data: { title: "df-init-semgrep", message: 42, variant: "info" },
+      },
+    });
+    fire({
+      details: { type: "rpc.other-plugin.toast", data: { message: "nope", variant: "info" } },
+    });
+    expect(shown).toHaveLength(1);
+  });
 });

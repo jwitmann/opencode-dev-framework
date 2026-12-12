@@ -91,6 +91,7 @@ import {
 import type { ResolvedConfig } from "../../core/types.js";
 import { checkTemplateUpdates, driftMentionLine } from "../../core/update.js";
 import { snapshotEnforceable } from "../../core/weakening.js";
+import { OdfNotifications, type OdfToast } from "./notifications.js";
 
 /**
  * Build the host session lookup for child detection, defensively: older
@@ -297,6 +298,37 @@ const plugin = Plugin.define({
       ) {
         registrations.push(value as DisposableRegistration);
       }
+    }
+
+    // Server→TUI toast channel (`rpc.<id>.toast`, rendered by tui.tsx).
+    // Best-effort and guarded: older cores without `ctx.rpc` run the
+    // server commands with no interim feedback, behavior unchanged.
+    let notifyToast: ((toast: OdfToast) => Promise<void>) | undefined;
+    try {
+      const register = (ctx.rpc as unknown as { register?: unknown } | undefined)?.register;
+      if (typeof register === "function") {
+        const notifications = await (
+          ctx.rpc as unknown as {
+            register: (
+              definition: typeof OdfNotifications,
+              handlers: Record<string, never>,
+            ) => Promise<{
+              dispose: () => Promise<void>;
+              events: { emit: (...args: readonly unknown[]) => Promise<void> };
+            }>;
+          }
+        ).register(OdfNotifications, {});
+        trackRegistration(notifications);
+        notifyToast = async (toast: OdfToast) => {
+          await notifications.events.emit("toast", toast);
+        };
+      }
+    } catch (error) {
+      await log(
+        "warn",
+        "could not register toast notifications; server commands run without interim feedback",
+        { error: String(error) },
+      );
     }
 
     // Stale-hook guard: every closure below captures its own `state` and
@@ -1361,6 +1393,17 @@ const plugin = Plugin.define({
                   "Cannot wire semgrep attribution: the plugin session state changed " +
                     "(teardown or reload raced the command); retry /df-init-semgrep.",
                 );
+              }
+              // Interim feedback: the TUI shows nothing while the trial
+              // runs, so toast first. Best-effort — a toast failure never
+              // fails the wiring itself.
+              if (notifyToast !== undefined) {
+                await notifyToast({
+                  title: "df-init-semgrep",
+                  message:
+                    "df-init-semgrep: initializing — checking preconditions and trial-running semgrep…",
+                  variant: "info",
+                }).catch(() => undefined);
               }
               const [
                 { runSemgrepInitCommand },
