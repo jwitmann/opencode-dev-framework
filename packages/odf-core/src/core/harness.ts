@@ -26,6 +26,7 @@ import {
   type BlameInfo,
   blameFindings,
   blameLineKey,
+  type Finding,
   type FindingSplit,
   findingKey,
   formatForeignFinding,
@@ -329,8 +330,12 @@ export async function uncoveredReviewFiles(
 /**
  * Parse `git status --porcelain=v1` output into repo-relative changed paths.
  * Handles renames (`R  old -> new` — keeps the new path) and dedupes.
+ * With `untrackedOnly`, returns just the `??` entries (directories keep
+ * their trailing slash for prefix matching) and skips tracked handling.
+ * Both branches strip git's surrounding quotes so quoted paths compare
+ * equal to the scanner-relative paths findings carry.
  */
-export function parseGitStatusPorcelain(stdout: string): string[] {
+export function parseGitStatusPorcelain(stdout: string, untrackedOnly = false): string[] {
   const files = new Set<string>();
   for (const line of stdout.split("\n")) {
     if (line.length < 4) continue;
@@ -338,10 +343,11 @@ export function parseGitStatusPorcelain(stdout: string): string[] {
     if (status === "!!") continue; // ignored files are never "changed"
     if (status === "??") {
       // untracked: path starts at column 3
-      const p = line.slice(3).trim();
+      const p = line.slice(3).trim().replace(/^"|"$/g, "");
       if (p !== "") files.add(p);
       continue;
     }
+    if (untrackedOnly) continue;
     let path = line.slice(3);
     const arrow = path.indexOf(" -> ");
     if (arrow !== -1) path = path.slice(arrow + 4);
@@ -367,6 +373,69 @@ export async function gitChangedFiles(
   });
   if (result.timedOut || result.exitCode !== 0) return [];
   return parseGitStatusPorcelain(result.stdout);
+}
+
+/** Inputs for the fail-closed messaging appendix: the verdict never
+ * changes here — these sections only diagnose why session findings
+ * could not be blamed away. */
+export interface AttributionHints {
+  /** Blocking session findings (rows render separately). */
+  session: Finding[];
+  /** findingKey set from blameFindings: regions unverifiable at gate time. */
+  raced: Set<string>;
+  /** Repo-relative untracked paths (`??`; directories end with `/`). */
+  untracked: string[];
+  /** Work-tree probe failed: every finding above is unattributable. */
+  notARepo: boolean;
+}
+
+/**
+ * Diagnose unblamable session findings without touching the verdict:
+ * name uncommitted files (commit them, or ignore scratch via df-ignore),
+ * name files that changed while the gate ran (re-run to re-attribute),
+ * and say plainly when there is no git work tree. Returns "" when there
+ * is nothing to diagnose so clean blocks render exactly as before.
+ */
+export function formatAttributionHints(hints: AttributionHints): string {
+  const sections: string[] = [];
+  const uncommitted = [
+    ...new Set(
+      hints.session
+        .map((finding) => finding.path)
+        .filter((path) =>
+          hints.untracked.some(
+            (entry) => path === entry || (entry.endsWith("/") && path.startsWith(entry)),
+          ),
+        ),
+    ),
+  ].sort();
+  if (uncommitted.length > 0) {
+    sections.push(
+      `Uncommitted files with blocking findings (commit them, or ignore scratch via df-ignore):\n${uncommitted
+        .map((path) => `- ${path}`)
+        .join("\n")}`,
+    );
+  }
+  const racedPaths = [
+    ...new Set(
+      hints.session
+        .filter((finding) => hints.raced.has(findingKey(finding)))
+        .map((finding) => finding.path),
+    ),
+  ].sort();
+  if (racedPaths.length > 0) {
+    sections.push(
+      `Files changed while the gate ran (re-run the gate to re-attribute; blocking until then):\n${racedPaths
+        .map((path) => `- ${path}`)
+        .join("\n")}`,
+    );
+  }
+  if (hints.notARepo) {
+    sections.push(
+      "Note: not a git work tree (or git failed) — blame is unavailable for every finding above; blocking on the check's original merits.",
+    );
+  }
+  return sections.length === 0 ? "" : `\n\n${sections.join("\n\n")}`;
 }
 
 /** Union of tracker and git changed files, sorted and deduped. */
@@ -2248,6 +2317,7 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
       const timeout = config.gate.timeout ?? DEFAULT_GATE_TIMEOUT_SECONDS;
       let split: FindingSplit | undefined;
       let blameByLine = new Map<string, BlameInfo>();
+      let raced = new Set<string>();
       try {
         const producerResult = await deps.run(splitCommand(producer), {
           cwd: directory,
@@ -2271,6 +2341,7 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
           const blamed = await blameFindings(deps.run, directory, findings, timeout, deps.signal);
           if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
           blameByLine = blamed.blame;
+          raced = blamed.raced;
           split = splitFindings(
             findings,
             blamed.blame,
@@ -2332,7 +2403,64 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
                   ),
                 )
                 .join("\n")}`;
-        attributionAppendix = `\n\nSession-attributed findings (blocking):\n${sessionLines.join("\n")}${foreignLines}`;
+        // Fail-closed messaging: diagnose unblamable session findings
+        // without touching the verdict. The two diagnostic reads run only
+        // when some session finding lacks blame (otherwise every section
+        // below would be empty); both degrade to today's undiagnosed
+        // block on failure.
+        let diagnosis = "";
+        // Mirror the split rule's sampling: a finding is
+        // session-attributed when any line in its span lacks usable
+        // blame, so the trigger checks the whole span, not just the
+        // start line.
+        const lacksBlame = (finding: Finding): boolean => {
+          for (let line = finding.startLine; line <= finding.endLine; line += 1) {
+            if ((blameByLine.get(blameLineKey(finding.path, line))?.commit ?? "") === "") {
+              return true;
+            }
+          }
+          return false;
+        };
+        const needsDiagnosis = split.session.some(lacksBlame);
+        if (needsDiagnosis) {
+          let untracked: string[] = [];
+          let notARepo = false;
+          try {
+            const statusResult = await deps.run(
+              ["git", "status", "--porcelain=v1", "--untracked-files=normal"],
+              { cwd: directory, timeout, signal: deps.signal },
+            );
+            if (isAbortedSignal(deps.signal) || statusResult.cancelled === true) {
+              return cancelled(changedFiles);
+            }
+            if (!statusResult.timedOut && statusResult.exitCode === 0) {
+              untracked = parseGitStatusPorcelain(statusResult.stdout, true);
+            }
+            const probeResult = await deps.run(["git", "rev-parse", "--is-inside-work-tree"], {
+              cwd: directory,
+              timeout,
+              signal: deps.signal,
+            });
+            if (isAbortedSignal(deps.signal) || probeResult.cancelled === true) {
+              return cancelled(changedFiles);
+            }
+            notARepo = probeResult.timedOut || probeResult.exitCode !== 0;
+          } catch {
+            if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
+            // Diagnostic reads must never veto the verdict: a spawn failure
+            // means git itself failed, which the sentence already covers.
+            untracked = [];
+            notARepo = true;
+          }
+          if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
+          diagnosis = formatAttributionHints({
+            session: split.session,
+            raced,
+            untracked,
+            notARepo,
+          });
+        }
+        attributionAppendix = `\n\nSession-attributed findings (blocking):\n${sessionLines.join("\n")}${foreignLines}${diagnosis}`;
       }
     }
   }

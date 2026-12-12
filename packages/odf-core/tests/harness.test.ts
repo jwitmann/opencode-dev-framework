@@ -3,6 +3,7 @@ import { chmod, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type Finding, findingKey } from "../src/core/attribution";
 import { createBlockStore, createStuckSnapshotStore } from "../src/core/block-store";
 import { resolveConfig } from "../src/core/config";
 import { createChangedFileTracker } from "../src/core/gate";
@@ -13,6 +14,7 @@ import {
   createPassCache,
   evaluateCompletion,
   filterGateIgnored,
+  formatAttributionHints,
   gitChangedFiles,
   inspectCompletion,
   LEGACY_PREFLIGHT_ARTIFACT_REL,
@@ -21,6 +23,7 @@ import {
   mergeChangedFiles,
   type PassCache,
   PREFLIGHT_ARTIFACT_REL,
+  parseGitStatusPorcelain,
   preflightBlockReason,
   preflightCheckNeeded,
   REVIEW_ARTIFACT_REL,
@@ -268,6 +271,116 @@ describe("parseGitStatusPorcelain (via gitChangedFiles)", () => {
 
   it("unions and dedupes tracker and git files", () => {
     expect(mergeChangedFiles(["b.ts", "a.ts"], ["c.ts", "a.ts"])).toEqual(["a.ts", "b.ts", "c.ts"]);
+  });
+});
+
+describe("parseGitStatusPorcelain untrackedOnly", () => {
+  const fixture = [
+    " M src/a.ts",
+    "M  src/b.ts",
+    "A  src/c.ts",
+    "?? src/new.ts",
+    "?? scratch/",
+    "R  old/name.ts -> src/renamed.ts",
+    "!! ignored.tmp",
+  ].join("\n");
+
+  it("returns only untracked files and directories, sorted", () => {
+    expect(parseGitStatusPorcelain(fixture, true)).toEqual(["scratch/", "src/new.ts"]);
+  });
+
+  it("strips git quoting so quoted paths match findings", () => {
+    expect(parseGitStatusPorcelain('?? "my file.ts"\n?? "scratch dir/"\n', true)).toEqual([
+      "my file.ts",
+      "scratch dir/",
+    ]);
+  });
+
+  it("returns empty when nothing is untracked", () => {
+    expect(parseGitStatusPorcelain(" M src/a.ts\n", true)).toEqual([]);
+    expect(parseGitStatusPorcelain("", true)).toEqual([]);
+  });
+});
+
+describe("formatAttributionHints", () => {
+  const finding = (path: string, startLine = 1): Finding => ({
+    path,
+    startLine,
+    endLine: startLine,
+    ruleId: "no-eval",
+    message: "m",
+  });
+  const clean = {
+    session: [finding("app.py")],
+    raced: new Set<string>(),
+    untracked: [] as string[],
+    notARepo: false,
+  };
+
+  it("returns empty when there is nothing to diagnose", () => {
+    expect(formatAttributionHints(clean)).toBe("");
+  });
+
+  it("names uncommitted files with blocking findings and points at remedies", () => {
+    const out = formatAttributionHints({
+      ...clean,
+      session: [finding("new.py"), finding("src/ok.py")],
+      untracked: ["new.py"],
+    });
+    expect(out).toContain("Uncommitted files with blocking findings");
+    expect(out).toContain("- new.py");
+    expect(out).toContain("df-ignore");
+    expect(out).not.toContain("src/ok.py");
+  });
+
+  it("matches findings under untracked directories", () => {
+    const out = formatAttributionHints({
+      ...clean,
+      session: [finding("scratch/a.py")],
+      untracked: ["scratch/"],
+    });
+    expect(out).toContain("- scratch/a.py");
+  });
+
+  it("does not match tracked-looking prefixes", () => {
+    const out = formatAttributionHints({
+      ...clean,
+      session: [finding("scratchpad/a.py")],
+      untracked: ["scratch"],
+    });
+    expect(out).toBe("");
+  });
+
+  it("names files raced during the gate and steers to a re-run", () => {
+    const raced = finding("app.py", 5);
+    const out = formatAttributionHints({
+      ...clean,
+      session: [raced, finding("src/ok.py")],
+      raced: new Set([findingKey(raced)]),
+    });
+    expect(out).toContain("changed while the gate ran");
+    expect(out).toContain("re-run");
+    expect(out).toContain("- app.py");
+    expect(out).not.toContain("src/ok.py");
+  });
+
+  it("states the non-git diagnosis plainly", () => {
+    const out = formatAttributionHints({ ...clean, notARepo: true });
+    expect(out).toContain("not a git work tree");
+    expect(out).toContain("blocking on the check's original merits");
+  });
+
+  it("combines all three sections", () => {
+    const raced = finding("app.py", 2);
+    const out = formatAttributionHints({
+      session: [finding("new.py"), raced],
+      raced: new Set([findingKey(raced)]),
+      untracked: ["new.py"],
+      notARepo: true,
+    });
+    expect(out).toContain("Uncommitted files with blocking findings");
+    expect(out).toContain("changed while the gate ran");
+    expect(out).toContain("not a git work tree");
   });
 });
 

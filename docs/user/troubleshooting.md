@@ -48,6 +48,10 @@ while unreviewed changes sit in the tree.
 When a block is genuinely just scratch, say so explicitly: `df-ignore scratch/**`
 skips globs for the session, and `-s` stores them in `gate.ignore` for scratch
 that always lives in the tree (details: [`commands.md`](commands.md#ignore-scratch-files)).
+The block message names the uncommitted files carrying blocking findings, and
+names files that changed while the gate ran (re-run the gate to re-attribute
+those) — so a repeated block over the same named files means the findings are
+genuinely yours.
 A future block over unignored files can then only mean real unreviewed work.
 
 ## Review artifact blocks

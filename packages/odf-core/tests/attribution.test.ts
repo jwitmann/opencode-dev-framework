@@ -478,6 +478,8 @@ describe("harness attribution (plan 41)", () => {
       producer?: { stdout?: string; exitCode?: number; timedOut?: boolean };
       sessionStart?: number | undefined;
       profile?: "standard" | "advisory";
+      gitStatus?: string;
+      notARepo?: boolean;
     } = {},
   ) {
     const files = opts.files ?? ["app.py"];
@@ -496,6 +498,14 @@ describe("harness attribution (plan 41)", () => {
           return { stdout: "", stderr: "no such path", exitCode: 128, timedOut: false };
         }
         return { stdout: output, stderr: "", exitCode: 0, timedOut: false };
+      }
+      if (command[0] === "git" && command[1] === "rev-parse") {
+        return opts.notARepo === true
+          ? { stdout: "", stderr: "not a git repository", exitCode: 128, timedOut: false }
+          : { stdout: "true\n", stderr: "", exitCode: 0, timedOut: false };
+      }
+      if (command[0] === "git" && command[1] === "status") {
+        return { stdout: opts.gitStatus ?? "", stderr: "", exitCode: 0, timedOut: false };
       }
       if (command[0] === "git") return { stdout: "", stderr: "", exitCode: 0, timedOut: false };
       const joined = command.join(" ");
@@ -615,6 +625,72 @@ describe("harness attribution (plan 41)", () => {
       sessionStart: SESSION_START_MS,
     });
     expect((await evaluateCompletion(built.deps)).decision).toBe("blocked");
+  });
+
+  it("untracked session finding → names the file and points at remedies", async () => {
+    const built = await build({
+      files: ["new.py"],
+      sarif: sarifDoc([sarifFinding("new.py", 1)]),
+      blame: new Map(),
+      gitStatus: "?? new.py\n",
+      sessionStart: SESSION_START_MS,
+    });
+    const verdict = await evaluateCompletion(built.deps);
+    expect(verdict.decision).toBe("blocked");
+    if (verdict.decision === "blocked") {
+      expect(verdict.summary).toContain("Uncommitted files with blocking findings");
+      expect(verdict.summary).toContain("- new.py");
+      expect(verdict.summary).toContain("df-ignore");
+    }
+  });
+
+  it("tracked blamed session finding → no diagnosis sections, no repo probe", async () => {
+    const blame = new Map([
+      ["mix.py", porcelain([{ line: 9, time: NEW_TIME, commit: NEW_COMMIT }])],
+    ]);
+    const built = await build({
+      files: ["mix.py"],
+      sarif: sarifDoc([sarifFinding("mix.py", 9)]),
+      blame,
+      sessionStart: SESSION_START_MS,
+    });
+    const verdict = await evaluateCompletion(built.deps);
+    expect(verdict.decision).toBe("blocked");
+    if (verdict.decision === "blocked") {
+      expect(verdict.summary).not.toContain("Uncommitted files");
+      expect(verdict.summary).not.toContain("changed while the gate ran");
+      expect(verdict.summary).not.toContain("not a git work tree");
+    }
+    expect(built.calls.some((c) => c[1] === "rev-parse")).toBe(false);
+  });
+
+  it("non-git work tree → explicit sentence instead of blame-unavailable pile", async () => {
+    const built = await build({
+      sarif: sarifDoc([sarifFinding("app.py", 5)]),
+      blame: new Map(),
+      notARepo: true,
+      sessionStart: SESSION_START_MS,
+    });
+    const verdict = await evaluateCompletion(built.deps);
+    expect(verdict.decision).toBe("blocked");
+    if (verdict.decision === "blocked") {
+      expect(verdict.summary).toContain("not a git work tree");
+      expect(verdict.summary).toContain("blocking on the check's original merits");
+    }
+  });
+
+  it("unblamable files in a repo → no non-git sentence, no untracked section", async () => {
+    const built = await build({
+      sarif: sarifDoc([sarifFinding("gone.py", 1)]),
+      blame: new Map(),
+      sessionStart: SESSION_START_MS,
+    });
+    const verdict = await evaluateCompletion(built.deps);
+    expect(verdict.decision).toBe("blocked");
+    if (verdict.decision === "blocked") {
+      expect(verdict.summary).not.toContain("not a git work tree");
+      expect(verdict.summary).not.toContain("Uncommitted files");
+    }
   });
 
   it("empty producer output → blocked (fail-closed)", async () => {
