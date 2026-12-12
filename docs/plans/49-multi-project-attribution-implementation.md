@@ -1,0 +1,170 @@
+# Plan 49 — Multi-project attribution: implementation
+
+Kind: detailed implementation plan. Status: PROPOSAL (2026-12-12) —
+awaits user approval; on approval it is gospel and the §10 leans
+below become decisions.
+
+Implements the direction in `47-multi-project-attribution.md` (which
+stays the research record: demand, shapes, matrix, scope semantics).
+Read it first — this doc states only the how, in slices. Slice 0 is
+done (direction §12: GO). Assumes plan 48 landed: the companion owns
+flows + evaluator, core owns registries, guard, and verdict fold.
+
+## 1. Non-goals
+
+- No stale-baseline detector. Stale detection is an uncommitted
+  direction (`08-notes.md`); this plan builds no tag/threshold/surface
+  machinery and no staleness verdicts.
+- No failure-baseline ×N work. Plan-38 acceptance pairs are
+  (check × file) — file paths already scope them, so the single
+  committed file composes across blocks unchanged. When stale
+  detection is ever proposed, its per-entry tag/commit state lives
+  session-local per the recorded lean — not in the committed file.
+- No new translators (Psalm stays signal-only), no shell fan-out
+  (`splitCommand` stays argv-only), no dependency-graph fan-out
+  (selection is scope-only, direction §5).
+- No behavior change for single-project trees: byte-identical
+  verdicts, messages, and step names (bare `attribution` name,
+  unconditional run). Anything less is a slice failure, not a diff
+  to explain away.
+- No auto-discovery beyond TS + Go in slice 4. All other matrix rows
+  wire by manual declaration until their §9 live proof plus a
+  discovery rule exist.
+
+## 2. Slice 1 — schema + validation + normalization (core `config.ts`)
+
+Zod union (`map | list`) at `gate.attribution`, per direction §4:
+
+- Single map normalizes to a one-entry list with **no scope** —
+  absent scope means unconditional, preserving today's behavior
+  exactly (including the `skip_unchanged: false` + empty-changed-set
+  run). Flat-shape configs carry no attribution keys and stay
+  refused, as today.
+- Per-entry validation generalized out of `assertAttributionConfig`:
+  `findings: true` requires `check` + `producer`; `{files}` rejected
+  per entry. Entry `name` defaults to `scope`; duplicate names
+  refused at load (the name is the key namespace — a collision
+  would merge two blocks' keys silently).
+- Overlap validation at load, within one translator: partial
+  intersection without containment → throw (refuse to wire, loud —
+  it would double-report the intersection); exact duplicate
+  (scope + format + producer) → throw. Containment (nesting) passes —
+  resolution is runtime innermost-wins, not a load error.
+
+Fail-before: single map deep-equals normalized one-entry list;
+missing `check`/`producer` throws per entry; `{files}` throws per
+entry; partial overlap throws; exact duplicate throws; nested
+scopes pass; duplicate names throw.
+
+## 3. Slice 2 — scope selection (core, pure)
+
+New pure module (selection has no host imports): given the
+normalized entries and the session's changed files,
+
+- `scope: dir` compiles through the shared glob matcher and
+  matches `dir` plus descendants (prefix shorthand, not a second
+  matcher). Unscoped entries run unconditionally.
+- Run-if-intersect: a scoped block runs only when changed files
+  intersect its scope. An untouched scoped block **skips** — it
+  never passes, since a skipped scope claims nothing.
+- Innermost-wins: a file under nested scopes belongs to exactly
+  one block per translator — the most specific scope (prefix
+  containment on normalized scope paths).
+- Unmatched files (changed, matching no scope) are reported
+  unattributed. Verdict: **fail-closed**, confirming the recorded
+  lean — the single-block precedent (`labelFinding` is fail-closed:
+  "unattributed proves nothing"; own + unattributable form the
+  blocking session set). The gap is always named; fail-closed
+  additionally flips the verdict.
+
+Fail-before (§9 scope semantics): innermost-wins nesting,
+zero-found (no intersect → all scoped skip), descendant expansion
+(nested files, dotfiles), normalized-root unconditional run,
+present-but-undiscoverable (scope listed, files absent from tree —
+skips loud, never silent), unmatched-file fail-closed with the gap
+named. Overlap/duplicate refusals are slice-1 tests, cited here.
+
+## 4. Slice 3 — gate-time loop + outer aggregator (core fold, companion evaluator)
+
+Core harness, per armed entry: selection (slice 2) → skip
+(recorded) or evaluate. Per-block evaluator input carries the
+entry's **intersected** files (trial ≡ gate scope per Phase 56 —
+the block is tried on exactly what the gate runs). Guard,
+evaluator lookup, and per-block analysis stay as today; what
+changes is the fold:
+
+- Entry-namespaced keys: finding, race, and notice keys gain the
+  entry name, so cross-entry findings never collide and
+  same-file/different-producer findings blame independently.
+- Outer aggregator: evaluate every armed block, AND over
+  post-attribution block verdicts. The all-foreign early-return
+  and single notice key do not survive N blocks — one combined
+  foreign notice fires only when no session-attributed or
+  unattributable failure remains across all blocks. Unmatched
+  files fail the gate per slice 2.
+- Absence/failure paths unchanged: evaluator absent mid-gate →
+  block on the check's original merits (today's
+  unregistered-format path, `harness.ts:2357-2367`); evaluator
+  throws `AttributionError` → fail-closed; empty analysis →
+  block on merits (proves nothing).
+
+Parity (the slice's proof): a normalized single-entry list
+produces byte-identical verdicts and output to today's single
+map on the same fixture — the existing suites passing unchanged
+plus map-vs-1-list parity tests. Any verdict difference fails
+the slice. Adapters (×3 hosts) need no changes — same seam —
+proven by their existing gate tests staying green.
+
+## 5. Slice 4 — init/discovery list-writing (companion flows)
+
+Shared init machinery extended to write lists; per-block trial
+through the real translator (Phase-56 trial ≡ gate, per block),
+then one list write:
+
+- TS: reuse Phase-56 `detectTsconfigProjects` (root + members,
+  custom names user-confirmed, never guessed) → nested blocks,
+  `-p` pinned per project. The Phase-56 multi-project precheck
+  refusal is superseded for TS: wire a list instead of refusing.
+- Go: enumerate `go.mod` files → one block per module (scope =
+  module directory); single `go.mod` keeps today's single block.
+- Every other matrix row: manual declaration only (scope + check +
+  producer + format, trial-validated at write time) until its §9
+  proof plus a discovery rule exist.
+- Single-project trees keep today's exact behavior and messages —
+  one unscoped entry, bare step name; suffixed identities only
+  when N > 1.
+- `--refresh` re-discovers and re-trials, full re-sync: directory
+  gone → loud drop (removal is real, config converges);
+  directory persists but undiscoverable → refuse the write
+  (discovery is broken, fail closed).
+
+Fail-before: TS nested fixture wires N `-p` blocks; Go
+multi-module fixture wires N blocks; refresh drop/refuse paths;
+manual-declaration path trial-validates; single-project output
+byte-identical to today.
+
+## 6. Slice 5 — reporting + docs + live matrix
+
+- Gate output: per-block rows (entry, scope, verdict or
+  skipped-as-out-of-scope, counts); skips named; unmatched files
+  named. Green with skipped blocks must not read as full
+  coverage. Findings trailer (plan 40) renders unchanged.
+- `/df-status`: per-block rows (entry, scope, verdict or
+  skipped, counts).
+- User docs: multi-block wiring in the command reference +
+  companion README flow surface; troubleshooting for the
+  unmatched fail-closed and the overlap refusal.
+- Live matrix (§9 evidence bar, version + date + evidence
+  location per row): TS nested disagreement + root overlap on
+  live trees, Go single-module `go vet` clean, repo-wide
+  semgrep single-invocation — re-run live at implementation
+  time (slice-0 numbers do not carry forward). Unavailable rows
+  stay recorded obligations, not claims.
+- Full gate green (check, lint:md, lint:dup, typecheck, test,
+  build), peer-review battery reconciled, committed locally.
+
+## 7. Tracker
+
+Checklist Phase 57 (appended on approval): 57.1 schema (slice 1),
+57.2 selection (slice 2), 57.3 gate loop (slice 3), 57.4 init
+lists (slice 4), 57.5 reporting + matrix (slice 5), 57.6 battery and commit. No code before approval.
