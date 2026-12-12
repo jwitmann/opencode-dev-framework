@@ -403,8 +403,7 @@ export async function runTscInit(
           ok: false as const,
           lines: [
             `df-init-tsc: ${projects.length} tsconfig projects found ` +
-              `(${formatProjectList(projects)}) — a single producer can't cover them. ` +
-              "Run df-init-tsc in a directory with a single tsconfig project instead. Nothing written.",
+              `(${formatProjectList(projects)}) — a single producer can't cover them. Nothing written.`,
           ],
         };
       }

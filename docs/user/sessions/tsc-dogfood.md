@@ -62,8 +62,10 @@ df-init-tsc: 4 tsconfig projects found (packages/odf-attribution/tsconfig.json, 
   refusal. `tsc` as a gate *check* (`npm run typecheck`) still gates;
   only per-finding blame is missing. Repo-wide producers (semgrep,
   eslint) are unaffected by the hole.
-- The refusal's per-directory suggestion outruns the command — root
-  pinned, single block, so there is nowhere per-directory wiring could
-  go. Wording noted for trim.
+- The refusal's per-directory suggestion outran the command — root
+  pinned, single block, so there was nowhere per-directory wiring
+  could go. Trimmed after this session: the transcript above is the
+  verbatim historical output; the refusal now ends at "Nothing
+  written."
 - This tree is the multi-config direction's reference case: 4 projects,
   live refusal observed, schema holds one block.
