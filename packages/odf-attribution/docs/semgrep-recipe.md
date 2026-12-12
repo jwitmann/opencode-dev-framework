@@ -108,7 +108,7 @@ The companion README embeds the rendered
 Regenerate the SVG from the mermaid block above after any change:
 
 ```bash
-npx @mermaid-js/mermaid-cli -i <(sed -n '/^```mermaid$/,/^```$/p' packages/odf-semgrep/docs/semgrep-recipe.md | sed '1d;$d') -o packages/odf-semgrep/docs/assets/attribution.svg
+npx @mermaid-js/mermaid-cli -i <(sed -n '/^```mermaid$/,/^```$/p' packages/odf-attribution/docs/semgrep-recipe.md | sed '1d;$d') -o packages/odf-attribution/docs/assets/attribution.svg
 ```
 
 Update mermaid, SVG, and README text together.

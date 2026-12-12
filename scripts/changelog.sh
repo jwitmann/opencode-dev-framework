@@ -29,7 +29,7 @@ section_for() {
     # Some historical subjects embed literal \n sequences — keep the head.
     subject="${subject%%\\n*}"
     case "$subject" in
-      Release\ v*|Release\ odf-semgrep-v*) continue ;;
+      Release\ v*|Release\ odf-attribution-v*) continue ;;
     esac
     local type="${subject%%:*}"
     local rest="${subject#*: }"

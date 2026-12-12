@@ -7,7 +7,7 @@ and survives unparking unchanged.
 
 ## 1. Context
 
-The companion (`opencode-dev-framework-semgrep`) is the translator pack:
+The companion (`opencode-dev-framework-attribution`) is the translator pack:
 `sarif` (generic interchange), `semgrep-json`, `eslint-json` — core owns
 the ports, companions register, seam direction enforced by `seams.test.ts`.
 A trufflehog translator (`format: "trufflehog"`, parsing `trufflehog --json`
@@ -43,7 +43,7 @@ is against the project philosophy.)
 
 ## 4. Unpark sketch (not authorized)
 
-1. `packages/odf-semgrep/src/scanners/trufflehog.ts` + side-effect imports
+1. `packages/odf-attribution/src/scanners/trufflehog.ts` + side-effect imports
    in all three composition roots (`index.ts`, `adapters/dsh.ts`,
    `adapters/pi.ts`); `entries.test.ts` + `seams.test.ts` updates.
 2. Unit tests per `translators.test.ts` convention (real captured

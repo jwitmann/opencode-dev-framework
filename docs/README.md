@@ -42,7 +42,7 @@ it — start above, not here.
 - `../README.md` — front door and pure-ODF reference: what it does,
   installation, quickstart, concept map, and the adapter comparison.
   (Also serves as the npm page for `opencode-dev-framework`.)
-- `../packages/odf-semgrep/README.md` + `../packages/odf-semgrep/docs/` —
+- `../packages/odf-attribution/README.md` + `../packages/odf-attribution/docs/` —
   companion: install, the Semgrep recipe, attribution wire-up.
 - `user/opencode.md`, `user/dsh.md`, `user/pi.md` — parallel adapter manuals: host setup,
   registration, enforcement mechanics, limitations, and host-specific

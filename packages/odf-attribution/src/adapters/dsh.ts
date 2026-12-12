@@ -14,7 +14,7 @@ import "../scanners/sarif.js";
 import "../scanners/semgrep.js";
 import "../scanners/tsc.js";
 
-export const name = "opencode-dev-framework-semgrep-dsh";
+export const name = "opencode-dev-framework-attribution-dsh";
 
 export const inject = [] as const;
 

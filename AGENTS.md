@@ -186,8 +186,8 @@ opencode-dev-framework/          # npm-workspaces monorepo (plan 42)
 │   │   ├── templates/          # Project scaffolding templates (.opencode/ inside)
 │   │   ├── rules/              # Bundled constitution (numbered, loaded sorted)
 │   │   └── tests/              # Core unit tests
-│   └── package.json            # name `opencode-dev-framework`, version 1.19.0
-├── packages/odf-semgrep/      # Semgrep companion (published as `opencode-dev-framework-semgrep`)
+│   └── package.json            # name `opencode-dev-framework`, version 1.21.0
+├── packages/odf-attribution/      # Attribution companion (published as `opencode-dev-framework-attribution`)
 │   ├── src/
 │   │   ├── index.ts            # Hookless plugin entry (registers translators)
 │   │   └── scanners/
@@ -195,7 +195,7 @@ opencode-dev-framework/          # npm-workspaces monorepo (plan 42)
 │   │       └── semgrep.ts      # semgrep-json translator (moved from core src/scanners/)
 │   ├── tests/                  # Translator + seam + build-artifact smoke tests
 │   ├── docs/                   # Semgrep recipe + worked baseline session
-│   └── package.json            # name `opencode-dev-framework-semgrep`, version 0.1.0
+│   └── package.json            # name `opencode-dev-framework-attribution`, version 0.2.0
 ├── examples/               # Example project configs (repo root, not shipped)
 │   └── go-service/
 ├── docs/plans/             # Implementation plans

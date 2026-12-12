@@ -7,7 +7,7 @@ the tag is pushed.
 ## Routine release
 
 ```bash
-./scripts/release.sh [core|semgrep] minor   # or: patch | major (all default: patch)
+./scripts/release.sh [core|attribution] minor   # or: patch | major (all default: patch)
 ```
 
 The package argument defaults to `core`. The script runs the target
@@ -15,8 +15,8 @@ package's full validation suite (`check`, `lint:md`, `lint:dup`,
 `typecheck`, `test`, `build`) plus the root gates, bumps the package
 version via `npm version --workspace`, and commits and tags — but does
 **not** push. Tag namespaces are `v*` for core
-(`opencode-dev-framework`) and `odf-semgrep-v*` for the companion
-(`opencode-dev-framework-semgrep`); CI publishes from each namespace
+(`opencode-dev-framework`) and `odf-attribution-v*` for the companion
+(`opencode-dev-framework-attribution`); CI publishes from each namespace
 in its own job. A core release also moves the companion's
 `opencode-dev-framework` dependency floor to the new core version, so
 the range never goes stale. The published core README is the repo-root
@@ -35,7 +35,7 @@ shipped in the repo and the npm tarball. On tag push, CI extracts the
 version's section and attaches it as the GitHub release body (falling back
 to auto-generated notes if the section is missing), so the file and the
 release page never diverge. This flow covers core (`v*`) releases only:
-companion (`odf-semgrep-v*`) releases publish with GitHub auto-generated
+companion (`odf-attribution-v*`) releases publish with GitHub auto-generated
 notes. To regenerate history (idempotent):
 
 ```bash

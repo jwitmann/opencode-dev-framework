@@ -4,8 +4,8 @@
 # Usage:
 #   ./scripts/release.sh [package] [patch|minor|major]
 #
-# Package defaults to `core` (`opencode-dev-framework`); `semgrep`
-# releases `opencode-dev-framework-semgrep`. The bump type defaults to
+# Package defaults to `core` (`opencode-dev-framework`); `attribution`
+# releases `opencode-dev-framework-attribution`. The bump type defaults to
 # `patch`.
 #
 # What it does:
@@ -15,7 +15,7 @@
 #   3. Core releases also move the companion's `opencode-dev-framework`
 #      dependency floor to the new core version (policy: the companion
 #      range tracks core releases so it never goes stale).
-#   4. Commits and creates a git tag (`v*` for core, `odf-semgrep-v*`
+#   4. Commits and creates a git tag (`v*` for core, `odf-attribution-v*`
 #      for the companion — the tag namespace CI publishes from).
 #   5. Prints the push command (does NOT push automatically).
 set -euo pipefail
@@ -25,10 +25,10 @@ if [[ "$PKG" == "core" || "$PKG" == "opencode-dev-framework" ]]; then
   WS="opencode-dev-framework"
   DIR="packages/odf-core"
   TAG_PREFIX="v"
-elif [[ "$PKG" == "semgrep" || "$PKG" == "opencode-dev-framework-semgrep" ]]; then
-  WS="opencode-dev-framework-semgrep"
-  DIR="packages/odf-semgrep"
-  TAG_PREFIX="odf-semgrep-v"
+elif [[ "$PKG" == "attribution" || "$PKG" == "opencode-dev-framework-attribution" ]]; then
+  WS="opencode-dev-framework-attribution"
+  DIR="packages/odf-attribution"
+  TAG_PREFIX="odf-attribution-v"
 else
   # First arg is the bump type; package defaults to core.
   WS="opencode-dev-framework"
@@ -41,7 +41,7 @@ fi
 BUMP="${2:-patch}"
 
 if [[ "$BUMP" != "patch" && "$BUMP" != "minor" && "$BUMP" != "major" ]]; then
-  echo "Usage: $0 [core|semgrep] [patch|minor|major]"
+  echo "Usage: $0 [core|attribution] [patch|minor|major]"
   exit 1
 fi
 
@@ -78,7 +78,7 @@ if [[ "$WS" == "opencode-dev-framework" ]]; then
   echo "==> Tracking core release in the companion dependency floor..."
   node -e "
     const fs = require('node:fs');
-    const path = 'packages/odf-semgrep/package.json';
+    const path = 'packages/odf-attribution/package.json';
     const pkg = JSON.parse(fs.readFileSync(path, 'utf8'));
     pkg.dependencies['opencode-dev-framework'] = '^$NEW_VERSION';
     fs.writeFileSync(path, JSON.stringify(pkg, null, 2) + '\n');
@@ -100,7 +100,7 @@ fi
 echo ""
 echo "==> Committing and tagging..."
 if [[ "$WS" == "opencode-dev-framework" ]]; then
-  git add "$DIR/package.json" packages/odf-semgrep/package.json package-lock.json CHANGELOG.md
+  git add "$DIR/package.json" packages/odf-attribution/package.json package-lock.json CHANGELOG.md
   git commit -m "Release $TAG"
 else
   git add "$DIR/package.json" package-lock.json

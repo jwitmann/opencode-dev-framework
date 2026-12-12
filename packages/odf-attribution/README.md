@@ -1,6 +1,6 @@
-# opencode-dev-framework-semgrep
+# opencode-dev-framework-attribution
 
-[![npm version](https://img.shields.io/npm/v/opencode-dev-framework-semgrep.svg)](https://www.npmjs.com/package/opencode-dev-framework-semgrep) [![License: MIT](https://img.shields.io/npm/l/opencode-dev-framework-semgrep.svg)](https://github.com/jwitmann/opencode-dev-framework/blob/main/LICENSE)
+[![npm version](https://img.shields.io/npm/v/opencode-dev-framework-attribution.svg)](https://www.npmjs.com/package/opencode-dev-framework-attribution) [![License: MIT](https://img.shields.io/npm/l/opencode-dev-framework-attribution.svg)](https://github.com/jwitmann/opencode-dev-framework/blob/main/LICENSE)
 
 **Stop failing your agent for findings it didn't introduce.**
 
@@ -24,14 +24,14 @@ translator), every `format` value fails closed.
 
 ## How attribution decides
 
-![Attribution flow: producer runs on check failure, translator resolves format, blame vs session start decides block or notice](https://raw.githubusercontent.com/jwitmann/opencode-dev-framework/HEAD/packages/odf-semgrep/docs/assets/attribution.svg)
+![Attribution flow: producer runs on check failure, translator resolves format, blame vs session start decides block or notice](https://raw.githubusercontent.com/jwitmann/opencode-dev-framework/HEAD/packages/odf-attribution/docs/assets/attribution.svg)
 
 The producer runs only on the check step's failure and its exit code
 is ignored; unparseable output falls back to the gate's merits,
 unregistered formats fail closed, and blame against session start is
 the only thing that separates a block from a notice. Full rules:
 [contract](#contract); flow source:
-[recipe](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-semgrep/docs/semgrep-recipe.md#attribution-session-blocks-foreign-notifies-team-layer).
+[recipe](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-attribution/docs/semgrep-recipe.md#attribution-session-blocks-foreign-notifies-team-layer).
 
 ## Install
 
@@ -46,11 +46,11 @@ Requires DSH `0.2.2-rc.3` or newer (companion layer live-verified on `0.2.2-rc.5
 
 ```bash
 dsh plugin --profile <name> add opencode-dev-framework
-dsh plugin --profile <name> add opencode-dev-framework-semgrep
+dsh plugin --profile <name> add opencode-dev-framework-attribution
 ```
 
 The package declares a `dsh.bundle` layer, so no hand-written patch
-is needed — the `odf-semgrep` layer mounts after core's `odf-gates`
+is needed — the `odf-attribution` layer mounts after core's `odf-gates`
 and injects no seams (registration-only: translators register at
 import). A layer entry pointing at the OpenCode plugin object instead
 fails at import (`failed to import`); the bundle entry is the
@@ -64,7 +64,7 @@ Requires Pi `1.7.0` or newer (companion factory live-verified on `1.9.0`, 2026-1
 
 ```bash
 pi install opencode-dev-framework
-pi install opencode-dev-framework-semgrep
+pi install opencode-dev-framework-attribution
 ```
 
 Then run `pi` from the project directory. The package declares the
@@ -83,7 +83,7 @@ then the companion):
 
 ```bash
 opencode plugin add opencode-dev-framework
-opencode plugin add opencode-dev-framework-semgrep
+opencode plugin add opencode-dev-framework-attribution
 ```
 
 Or pin both explicitly — array order is the contract:
@@ -91,12 +91,12 @@ Or pin both explicitly — array order is the contract:
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": ["opencode-dev-framework", "opencode-dev-framework-semgrep"]
+  "plugins": ["opencode-dev-framework", "opencode-dev-framework-attribution"]
 }
 ```
 
 From a checkout, the `packages/odf-core` and
-`packages/odf-semgrep` directories work as entries (this is the
+`packages/odf-attribution` directories work as entries (this is the
 spike-proven form).
 
 Coverage: all three hosts load-proofed in-tree (OpenCode
@@ -202,7 +202,7 @@ path:startLine[:startColumn][-endLine[:endColumn]] — message[ — "snippet"] [
   block.
 
 Full recipes — scan wire-up, `--error` load-bearing, baseline
-gate, ESLint attribution: [`docs/semgrep-recipe.md`](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-semgrep/docs/semgrep-recipe.md).
+gate, ESLint attribution: [`docs/semgrep-recipe.md`](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-attribution/docs/semgrep-recipe.md).
 
 ## Develop
 

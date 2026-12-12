@@ -144,10 +144,10 @@ the npm package spec; --dist points at a local build instead.`);
  * "install the companion" message.
  */
 async function preloadSemgrepTranslators(targetDir) {
-  const candidates = ["opencode-dev-framework-semgrep"];
+  const candidates = ["opencode-dev-framework-attribution"];
   try {
     const corePackageDir = dirname(dirname(fileURLToPath(import.meta.url)));
-    candidates.push(join(corePackageDir, "..", "odf-semgrep", "dist", "index.js"));
+    candidates.push(join(corePackageDir, "..", "odf-attribution", "dist", "index.js"));
   } catch {
     // Ignore — the npm and config-derived candidates still apply.
   }
@@ -159,7 +159,11 @@ async function preloadSemgrepTranslators(targetDir) {
       const plugins = Array.isArray(parsed?.plugins) ? parsed.plugins : [];
       for (const entry of plugins) {
         const pkg = typeof entry === "string" ? entry : entry?.package;
-        if (typeof pkg !== "string" || !pkg.toLowerCase().includes("semgrep")) continue;
+        if (typeof pkg !== "string") continue;
+        // "attribution" is the current companion name; "semgrep" keeps
+        // configs written before the rename working.
+        const lower = pkg.toLowerCase();
+        if (!lower.includes("attribution") && !lower.includes("semgrep")) continue;
         if (pkg.startsWith("/") || pkg.startsWith("./") || pkg.startsWith("../")) {
           const abs = isAbsolute(pkg) ? pkg : join(targetDir, pkg);
           candidates.push(pathToFileURL(abs).href);

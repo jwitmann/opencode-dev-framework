@@ -1,5 +1,5 @@
 /**
- * opencode-dev-framework-semgrep plugin entry point (plan 42).
+ * opencode-dev-framework-attribution plugin entry point (plan 42).
  *
  * Hookless companion: importing the translators registers them with
  * the core registry as a side effect; the plugin itself declares no
@@ -19,6 +19,6 @@ import "./scanners/semgrep.js";
 import "./scanners/tsc.js";
 
 export default Plugin.define({
-  id: "opencode-dev-framework-semgrep",
+  id: "opencode-dev-framework-attribution",
   setup() {},
 });

@@ -83,7 +83,7 @@ rule authoring cheap.
 
 Moved companion-side: the scan recipe, the attribution wire-up, and
 the worked baseline session live in the
-[`opencode-dev-framework-semgrep`](../../packages/odf-semgrep/docs/semgrep-recipe.md)
+[`opencode-dev-framework-attribution`](../../packages/odf-attribution/docs/semgrep-recipe.md)
 companion (install both plugins, companion listed after core). The
 attribution mechanism below is core — the Semgrep commands that feed
 it are the companion's.

@@ -47,7 +47,11 @@ describe("two-package seam (core side)", () => {
     for (const file of sourceFiles(ROOT)) {
       const source = readFileSync(file, "utf8");
       for (const spec of importSources(source)) {
-        if (spec.includes("semgrep") || spec.includes("odf-semgrep")) {
+        if (
+          spec.includes("semgrep") ||
+          spec.includes("odf-semgrep") ||
+          spec.includes("odf-attribution")
+        ) {
           violations.push(`${file} imports ${spec}`);
         }
       }

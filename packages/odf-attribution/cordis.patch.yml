@@ -1,13 +1,13 @@
-# opencode-dev-framework-semgrep — DSH bundle layer.
+# opencode-dev-framework-attribution — DSH bundle layer.
 # Auto-applied when the package is installed (`dsh plugin --profile
-# <name> add opencode-dev-framework-semgrep`). Registration-only: the
+# <name> add opencode-dev-framework-attribution`). Registration-only: the
 # translators register at import, so this layer injects no seams and
 # declares none — every entry here must resolve on EVERY profile
 # (headless, tui, web), because a missing injected service pends the
 # whole plugin. Mount after the core `odf-gates` layer (registration
 # itself is order-independent; core-first is the convention).
 - insert:
-    - id: odf-semgrep
-      name: opencode-dev-framework-semgrep/dsh
-- id: odf-semgrep
+    - id: odf-attribution
+      name: opencode-dev-framework-attribution/dsh
+- id: odf-attribution
   inject: []

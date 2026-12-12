@@ -3,7 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
-    tags: ["v*", "odf-semgrep-v*"]
+    tags: ["v*", "odf-attribution-v*"]
   pull_request:
 
 permissions:
@@ -33,10 +33,10 @@ jobs:
       - run: npm run typecheck --workspace opencode-dev-framework
       - run: npm run test --workspace opencode-dev-framework
       - run: npm run build --workspace opencode-dev-framework
-      - run: npm run check --workspace opencode-dev-framework-semgrep
-      - run: npm run typecheck --workspace opencode-dev-framework-semgrep
-      - run: npm run test --workspace opencode-dev-framework-semgrep
-      - run: npm run build --workspace opencode-dev-framework-semgrep
+      - run: npm run check --workspace opencode-dev-framework-attribution
+      - run: npm run typecheck --workspace opencode-dev-framework-attribution
+      - run: npm run test --workspace opencode-dev-framework-attribution
+      - run: npm run build --workspace opencode-dev-framework-attribution
       - run: npm run bench --workspace opencode-dev-framework -- --no-build
       # A green suite must never ship an uninstallable tarball: assert the
       # packed files per package.
@@ -49,11 +49,11 @@ jobs:
           grep -q "rules/00-activation.md" /tmp/pack-core.log
       - name: Assert companion packed files
         run: |
-          npm pack --dry-run --workspace opencode-dev-framework-semgrep 2>&1 | tee /tmp/pack-semgrep.log
-          grep -q "dist/index.js" /tmp/pack-semgrep.log
-          grep -q "dist/scanners/sarif.js" /tmp/pack-semgrep.log
-          grep -q "dist/scanners/semgrep.js" /tmp/pack-semgrep.log
-          grep -q "README.md" /tmp/pack-semgrep.log
+          npm pack --dry-run --workspace opencode-dev-framework-attribution 2>&1 | tee /tmp/pack-attribution.log
+          grep -q "dist/index.js" /tmp/pack-attribution.log
+          grep -q "dist/scanners/sarif.js" /tmp/pack-attribution.log
+          grep -q "dist/scanners/semgrep.js" /tmp/pack-attribution.log
+          grep -q "README.md" /tmp/pack-attribution.log
 
   publish-core:
     name: Publish core to npm
@@ -76,9 +76,9 @@ jobs:
       # Auth is OIDC trusted publishing (id-token: write above) — no token needed.
       - run: npm publish --workspace opencode-dev-framework --provenance --access public
 
-  publish-semgrep:
+  publish-attribution:
     name: Publish companion to npm
-    if: startsWith(github.ref, 'refs/tags/odf-semgrep-v')
+    if: startsWith(github.ref, 'refs/tags/odf-attribution-v')
     needs: validate
     runs-on: ubuntu-latest
     permissions:
@@ -93,13 +93,13 @@ jobs:
           registry-url: https://registry.npmjs.org
 
       - run: npm ci
-      - run: npm run build --workspace opencode-dev-framework-semgrep
+      - run: npm run build --workspace opencode-dev-framework-attribution
       # Auth is OIDC trusted publishing (id-token: write above) — no token needed.
-      - run: npm publish --workspace opencode-dev-framework-semgrep --provenance --access public
+      - run: npm publish --workspace opencode-dev-framework-attribution --provenance --access public
 
   github-release:
     name: GitHub release notes
-    if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/odf-semgrep-v')
+    if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/odf-attribution-v')
     needs: validate
     runs-on: ubuntu-latest
     permissions:

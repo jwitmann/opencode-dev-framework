@@ -620,7 +620,7 @@ export async function runSemgrepInit(
       handoff: true,
       lines: [
         "df-init-semgrep: no translator is registered for format `sarif` — " +
-          "install the opencode-dev-framework-semgrep companion (after core) and re-run. Nothing written.",
+          "install the opencode-dev-framework-attribution companion (after core) and re-run. Nothing written.",
       ],
       questions,
     };

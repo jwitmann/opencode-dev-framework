@@ -1,13 +1,13 @@
 {
   "private": true,
-  "description": "Enforcement gates for AI coding agents (npm-workspaces monorepo: odf-core + odf-semgrep)",
+  "description": "Enforcement gates for AI coding agents (npm-workspaces monorepo: odf-core + odf-attribution)",
   "license": "MIT",
   "type": "module",
   "workspaces": [
     "packages/*"
   ],
   "scripts": {
-    "build": "npm run build --workspace opencode-dev-framework && npm run build --workspace opencode-dev-framework-semgrep",
+    "build": "npm run build --workspace opencode-dev-framework && npm run build --workspace opencode-dev-framework-attribution",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "lint": "biome lint .",
@@ -15,7 +15,7 @@
     "check:fix": "biome check --write .",
     "format:check": "biome format .",
     "lint:md": "markdownlint-cli2 \"**/*.md\"",
-    "lint:dup": "jscpd packages/odf-core/src && jscpd packages/odf-semgrep/src",
+    "lint:dup": "jscpd packages/odf-core/src && jscpd packages/odf-attribution/src",
     "bench": "npm run bench --workspace opencode-dev-framework"
   },
   "devDependencies": {

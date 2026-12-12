@@ -1,0 +1,59 @@
+# Plan 46 — Producer init commands (tsc, eslint)
+
+Kind: thinking/direction plan. Status: PROPOSAL — no implementation
+until approved. Evolves freely; on approval the slice design becomes
+gospel for implementation.
+
+## 1. Goal
+
+`df-init-semgrep` proves the shape: detect → trial-run through the
+real translator → write the `gate.attribution` block → hand off the
+report. Give `tsc` and `eslint` the same treatment as focused,
+producer-specific commands (`df-init-tsc`, `df-init-eslint`) on all
+three hosts (OpenCode server command, DSH command, Pi command —
+the df-init-semgrep parity precedent). `df-init-semgrep` stays as-is:
+it sets up semgrep, accurately named; the new commands do not merge
+into it and it does not generalize into them.
+
+## 2. Why these two, in this order
+
+- **tsc first (smallest surface).** Detect `tsconfig.json`; confirm
+  the `tsc` binary; trial-run `tsc --noEmit --pretty false` through
+  the real `tsc` translator; write `check`/`producer`/`format: tsc`.
+  No baseline tags, no rule presets, no refresh logic. The recipe's
+  wiring rule ships in the handoff text: the plain typecheck step
+  must be dropped for the block/notice split to take effect.
+- **eslint second.** Detect flat config vs legacy eslintrc; confirm
+  binary; trial-run `eslint --format json .`; write the block with
+  `format: eslint-json`. Same recipe note applies where eslint
+  already runs as a lint gate step.
+
+## 3. Shape (mirrors df-init-semgrep, per producer)
+
+Each command: preconditions (translator registered, binary present,
+config detected) → trial-run of the exact producer string through
+the registered translator → idempotent block write (re-run reports
+status, touches nothing — the df-init-semgrep `--refresh`/rerun
+precedent) → handoff report to the session. Shell-less single
+commands only; `{files}` rejected — the producer contract already
+in force. No new core ports: the init machinery (detect, trial,
+write, handoff) exists; these are new producer-specific front ends.
+
+## 4. Relation to other plans
+
+- Plan 44 (frictionless init) targets `/df-init` turn cost — no
+  overlap; these commands are new surface, not a rework.
+- Plan 45 (trufflehog translator) stays parked behind protective-
+  solution vetting; a trufflehog init is not even sketched until
+  the translator itself unparks.
+- Recipe (semgrep-recipe.md) already documents both blocks by hand;
+  the commands mechanize what the recipe teaches. Recipe stays the
+  reference; commands stay thin.
+
+## 5. Non-goals
+
+No generic `df-init-attribution` wizard (detection-everything in one
+command is the complexity this plan avoids); no changes to
+`df-init-semgrep`; no new core ports; no baseline/tag logic for
+producers that need none; no push — release and publish stay
+deliberate user actions.

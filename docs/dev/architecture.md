@@ -5,7 +5,7 @@ The plugin is thin: harness-agnostic logic lives in
 host I/O behind injectable seams. Adapters translate host lifecycle
 events into shared verdicts; unit tests stub those seams rather than
 shelling out to real tools. Scanner specifics live in the
-`packages/odf-semgrep` companion, which imports core ports only —
+`packages/odf-attribution` companion, which imports core ports only —
 see [plan 42](../plans/42-two-package-split.md).
 
 ## Entry points
@@ -26,9 +26,9 @@ see [plan 42](../plans/42-two-package-split.md).
   and optional reviewer subprocess dispatch.
   `packages/odf-core/src/adapters/pi/extract.ts` is the pure
   Pi-envelope extraction boundary.
-- `packages/odf-semgrep/src/index.ts` — hookless companion entry:
-  importing it registers the `sarif` / `semgrep-json` / `eslint-json`
-  translators with the core registry (side-effect imports). List it
+- `packages/odf-attribution/src/index.ts` — hookless companion entry:
+  importing it registers the `sarif` / `semgrep-json` / `eslint-json` /
+  `tsc` translators with the core registry (side-effect imports). List it
   after core.
 - `packages/odf-core/tui.tsx` — **OpenCode-only** TUI companion (Solid): `/df-status`, `/df-help`,
   `/df-profile`, `/df-verify`, and runtime modals. Resolved through

@@ -26,7 +26,7 @@ independent implementation.
 | Version | What | Install |
 |---|---|---|
 | **Core** | no scanner involved: guardrails, per-edit lint, the completion gate over your real checks, committed config, `df baseline`, the foreign-dirty notice, the review artifact, and your own gate commands (typecheck, tests, lint, plus any checker you chain in — exit code is the contract) | [`opencode-dev-framework` on npm](https://www.npmjs.com/package/opencode-dev-framework), per host below |
-| **[Semgrep version](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-semgrep/README.md)** | only fail your agent for its own mess: `sarif` / `semgrep-json` / `eslint-json` resolve through the [companion](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-semgrep/README.md) (listed after core) — session-attributed findings block (named in the block), foreign ones become a notice and never block. Without it, `gate.attribution` formats fail closed; it needs the scanner CLI pinned like any dev dependency. | core **plus** [`opencode-dev-framework-semgrep`](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-semgrep/README.md) (listed after core) |
+| **[Attribution companion](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-attribution/README.md)** | only fail your agent for its own mess: `sarif` / `semgrep-json` / `eslint-json` / `tsc` resolve through the [companion](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-attribution/README.md) (listed after core) — session-attributed findings block (named in the block), foreign ones become a notice and never block. Without it, `gate.attribution` formats fail closed; it needs the scanner CLI pinned like any dev dependency. | core **plus** [`opencode-dev-framework-attribution`](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-attribution/README.md) (listed after core) |
 
 ## Principles
 
@@ -103,10 +103,10 @@ compatible third-party goal provider is loaded (verified with
 Full Pi reference: [`docs/user/pi.md`](https://github.com/jwitmann/opencode-dev-framework/blob/main/docs/user/pi.md).
 
 **With Semgrep findings:** add the
-[`opencode-dev-framework-semgrep`](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-semgrep/README.md)
+[`opencode-dev-framework-attribution`](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-attribution/README.md)
 companion plugin (listed after core) and the gate blames each scanner
 finding — session-attributed findings block, foreign ones notify.
-[Recipe](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-semgrep/docs/semgrep-recipe.md).
+[Recipe](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-attribution/docs/semgrep-recipe.md).
 
 ## Five minutes to a gated session
 
