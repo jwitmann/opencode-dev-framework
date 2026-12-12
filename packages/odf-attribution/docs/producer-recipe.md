@@ -169,6 +169,14 @@ gate:
     format: eslint-json # companion-provided, like sarif and semgrep-json
 ```
 
+Mechanized by `/df-init-eslint` (`df init-eslint [dir]` from a shell)
+— same shape as the semgrep bootstrap: preconditions, trial-run
+through the real translator, block write, handoff. Flat
+`eslint.config.*` is preferred, legacy eslintrc (or a `package.json`
+`eslintConfig` key) is accepted; the trial runs
+`eslint --format json .` while the check fails on any finding
+(`--max-warnings 0`).
+
 Type errors ride the same ports. `tsc --pretty false` is the fourth
 registered interchange format (`format: tsc`) — one finding per
 `path(line,col)` diagnostic, `ruleId` is the `TS` code, no snippets

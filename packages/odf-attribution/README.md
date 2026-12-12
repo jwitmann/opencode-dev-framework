@@ -154,6 +154,18 @@ project already runs tsc as a plain `commands.typecheck` step, the
 command asks an open question: move it under `gate.attribution` so
 blame owns the verdict.
 
+### `/df-init-eslint`
+
+Checks for an ESLint config (flat `eslint.config.*` preferred, legacy
+eslintrc or a `package.json` `eslintConfig` key accepted) and `eslint`
+runnable (global, else project-local via `npx --no-install`),
+trial-runs `eslint --format json .` through the real translator. The
+check fails on any finding (`--max-warnings 0`) while the producer
+emits the JSON the translator parses. When the project already runs
+eslint as a plain `commands.lint` step, the command asks an open
+question: move it under `gate.attribution` so blame owns the
+verdict.
+
 ## Configuration
 
 Attribution runs only when you add the `gate.attribution` block to
