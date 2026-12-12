@@ -226,7 +226,12 @@ Future implementers inherit the evidence bar, generalized from Phase
 Standing detailed-plan decisions (not direction-level questions —
 the direction is settled):
 
-- Unmatched-file verdict: fail closed, or pass with the gap named?
+- Unmatched-file verdict: lean fail-closed, following the single-block
+  precedent — `labelFinding` (`attribution.ts`) is fail-closed
+  ("unattributed proves nothing"), own + unattributable form the
+  blocking session set, and absent session tracking fails closed
+  (`harness.ts`: unattributable findings block). Pass-with-gap-named
+  stays the rejected alternative for the detailed plan to confirm.
 - Baseline parameters per entry: tag/threshold/reporting surface,
   and the state home.
 - The rest is closed: scope form (prefix via shared matcher);
