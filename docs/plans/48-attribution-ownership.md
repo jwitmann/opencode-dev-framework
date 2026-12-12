@@ -187,10 +187,9 @@ get built once, in their final home, not moved twice. No shared
 files with Plan 47 change meaning — Plan 47 stays a pure direction
 plan until its own APPROVED detailed plan is commissioned.
 
-## 9. Open decisions (genuine, not hidden work)
+## 9. Decided (were open, resolved 2026-12-12)
 
-- Exact `src/init/` layout in the companion (flat four files vs.
-  machinery separated) — author's call at build time, note it in the
-  commit.
-- Whether `odf-attribution` re-exports flow/evaluator types for host
-  authors — default no; add only on a real consumer.
+- Companion layout: `src/init/` directory (mirrors `scanners/`;
+  machinery alongside its only consumers).
+- No type re-exports from `odf-attribution` (no consumer; adapters
+  use core's interfaces). Add only on a real consumer.
