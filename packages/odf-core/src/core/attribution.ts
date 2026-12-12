@@ -10,6 +10,15 @@
  * the companion package, which imports from here, never the reverse
  * (per-package `seams` tests enforce the direction). The harness
  * programs to these ports only.
+ *
+ * Slice 1 (plan 48) adds two more ports on the same contract: the init
+ * flow registry (one entry per `/df-init-*` producer flow; the core
+ * producer modules register on import, the companion moves them in
+ * slice 2) and the evaluator registry (gate-time analysis behind a
+ * single-slot port; absent means the inline body owns the verdict).
+ * Both are Map-backed like the translator registry (last registration
+ * wins); unlike the translator consume path, which throws on unknown
+ * format, these lookups return undefined when absent and never throw.
  */
 
 import { stat } from "node:fs/promises";
@@ -61,6 +70,134 @@ const translators = new Map<string, FindingsTranslator>();
 /** Register a producer-output translator (scanner modules call this on import). */
 export function registerFindingTranslator(format: string, translate: FindingsTranslator): void {
   translators.set(format, translate);
+}
+
+/**
+ * Command deps for one producer init flow: the shared executor shape
+ * minus the flow identity (`commandName`) and the flow body
+ * (`runFlow`), which the flow itself supplies at registration. Lives
+ * here (not beside the executor) so the flow registry needs no import
+ * the executor module cannot satisfy without a cycle. The executor's
+ * own deps interface extends this with the two injected fields.
+ */
+export interface ProducerInitCommandDeps {
+  /** Target project directory (the config file lives here). */
+  directory: string;
+  /** Host command runner (trial, version probes). */
+  run: RunCommand;
+  /** Opaque host delivery handle, threaded through to `deliver`. */
+  delivery: unknown;
+  /** Re-sync a wired block instead of refusing it. */
+  refresh: boolean;
+  /** Abort signal for the trial run, where the host exposes one. */
+  signal?: AbortSignal;
+  /** Throws when the owning setup/state went stale mid-run. */
+  checkAlive: () => void;
+  /** Reload the project config after wiring; throws on invalid config. */
+  reload: () => Promise<void>;
+  /** Deliver the report to the session; throws on transport failure. */
+  deliver: (text: string, delivery: unknown) => Promise<void>;
+  /** Best-effort push channel (toast); must never throw. */
+  notify?: (text: string) => Promise<void>;
+  /** Side-channel observe (warn on reload failure). Never throws. */
+  note: (level: "info" | "warn", message: string, extra?: Record<string, unknown>) => Promise<void>;
+}
+
+/**
+ * One `/df-init-*` producer flow, as the adapters dispatch it: identity
+ * plus the two callables the handler needs at command-run time. The
+ * flow module registers its entry on import; adapters side-effect-import
+ * the flow module for registration, then dispatch through the registry
+ * rather than touching the flow body directly — so a tree without the
+ * flow degrades through the miss path instead of failing to load.
+ */
+export interface ProducerInitFlow {
+  /** Producer label (`tsc`, `eslint`, `semgrep` — open string). */
+  label: string;
+  /** Translator registry key the flow trials through. */
+  format: string;
+  /** Parse the raw host argument shape into init args. */
+  parseArgs(raw: string): { refresh: boolean };
+  /** Run the flow end to end; resolves true when the report was handed off. */
+  runCommand(deps: ProducerInitCommandDeps): Promise<boolean>;
+}
+
+const initFlows = new Map<string, ProducerInitFlow>();
+
+/** Register a producer init flow (flow modules call this on import). */
+export function registerInitFlow(flow: ProducerInitFlow): void {
+  initFlows.set(flow.label, flow);
+}
+
+/** Look up a producer init flow by label; undefined when absent, never throws. */
+export function getInitFlow(label: string): ProducerInitFlow | undefined {
+  return initFlows.get(label);
+}
+
+/** Registered flow labels, in registration order. */
+export function initFlowLabels(): string[] {
+  return [...initFlows.keys()];
+}
+
+/** Gate-time attribution split, as an evaluator returns it. */
+export interface AttributionAnalysis {
+  /** Findings introduced this session: block. */
+  own: Finding[];
+  /** Findings predating the session: notice, never block. */
+  foreign: Finding[];
+  /**
+   * Findings the evaluator could not attribute: the harness folds
+   * these into the session block (fail-closed — unattributed proves
+   * nothing), so evaluators report them honestly instead of guessing.
+   */
+  unattributable: Finding[];
+}
+
+/**
+ * Gate-time attribution analysis behind a port: the evaluator runs the
+ * producer, translates, blames, and splits, and the harness folds the
+ * result through the same verdict path as the inline body. The
+ * evaluator owns blame internally and must neither retain nor mutate
+ * the `changedFiles` snapshot (the harness passes a copy). An
+ * all-empty analysis (no own, foreign, or unattributable findings)
+ * folds to unattributable — a failed check with zero findings is
+ * contradictory state, never a pass (the evaluator-side equivalent of
+ * the inline `EmptyFindingsError` rule). Throw `AttributionError` when
+ * the analysis cannot complete, including on timeout: the harness
+ * blocks on the gate's merits. Unknown errors propagate.
+ */
+export interface AttributionEvaluator {
+  evaluate(input: {
+    /** Producer command string, as wired in the attribution block. */
+    producer: string;
+    /** Translator/format key, as wired (interchange default resolved by caller). */
+    format: string;
+    /** Worktree-relative changed files at gate time (a copy; do not retain). */
+    changedFiles: string[];
+    /** Host command runner. */
+    run: RunCommand;
+    /** Abort signal, where the host exposes one. */
+    signal?: AbortSignal;
+    /**
+     * Wall-clock budget in seconds for the evaluator's internal runs
+     * (the resolved gate timeout, default applied by the caller). The
+     * evaluator must bound its producer and blame runs by it — an
+     * unbounded evaluator hangs the gate instead of timing out.
+     */
+    timeout: number;
+  }): Promise<AttributionAnalysis>;
+}
+
+let attributionEvaluator: AttributionEvaluator | undefined;
+
+/** Register the gate-time attribution evaluator; last registration wins. */
+export function registerAttributionEvaluator(evaluator: AttributionEvaluator): void {
+  attributionEvaluator = evaluator;
+}
+
+/** Look up the gate-time attribution evaluator; undefined when absent, never throws. */
+export function getAttributionEvaluator(): AttributionEvaluator | undefined {
+  return attributionEvaluator;
 }
 
 /** Attribution failure: unparseable, empty, or unknown-format output. */

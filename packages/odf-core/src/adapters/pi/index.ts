@@ -37,6 +37,8 @@
 import { existsSync, promises as fsPromises } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { getInitFlow, type ProducerInitCommandDeps } from "../../core/attribution.js";
+import { runMissingInitFlowCommand } from "../../core/attribution-init.js";
 import { createBlockStore, createStuckSnapshotStore } from "../../core/block-store.js";
 import {
   type BaselineAction,
@@ -44,11 +46,8 @@ import {
   type DfIgnoreArgs,
   dfIgnore,
   parseBaselineArgs,
-  parseEslintInitArgs,
   parseIgnoreArgs,
   parseIgnoreToolInput,
-  parseSemgrepInitArgs,
-  parseTscInitArgs,
   runBaselineCommand,
   verifyGate,
 } from "../../core/commands.js";
@@ -2843,18 +2842,19 @@ export default function (pi: PiApi): void {
     handler: async (args, ctx) => {
       try {
         ctx.signal?.throwIfAborted();
-        const { refresh } = parseSemgrepInitArgs(args);
         const current = hook !== null && hook.directory === ctx.cwd ? hook : null;
         if (current !== null) {
           await reloadConfigIfChanged(current);
         }
-        const { runSemgrepInitCommand } = await import("../../core/semgrep-init.js");
-        const delivered = await runSemgrepInitCommand({
+        // Side-effect import: registers the semgrep init flow; the
+        // handler dispatches through the registry below.
+        await import("../../core/semgrep-init.js");
+        const flow = getInitFlow("semgrep");
+        const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = {
           directory: ctx.cwd,
           run: runOverExec(ctx, ctx.cwd),
           delivery: undefined,
           signal: ctx.signal,
-          refresh,
           checkAlive: () => ctx.signal?.throwIfAborted(),
           reload: async () => {
             const live = hook !== null && hook.directory === ctx.cwd ? hook : null;
@@ -2868,7 +2868,11 @@ export default function (pi: PiApi): void {
             deliverHandoff("odf-semgrep-brief", text);
           },
           note: makeLog(ctx),
-        });
+        };
+        const delivered =
+          flow !== undefined
+            ? await flow.runCommand({ ...initDeps, refresh: flow.parseArgs(args).refresh })
+            : await runMissingInitFlowCommand("df-init-semgrep", "semgrep", initDeps);
         if (!delivered) {
           await showText(ctx, "df-init-semgrep: already wired or nothing to do.");
         } else {
@@ -2894,18 +2898,19 @@ export default function (pi: PiApi): void {
     handler: async (args, ctx) => {
       try {
         ctx.signal?.throwIfAborted();
-        const { refresh } = parseTscInitArgs(args);
         const current = hook !== null && hook.directory === ctx.cwd ? hook : null;
         if (current !== null) {
           await reloadConfigIfChanged(current);
         }
-        const { runTscInitCommand } = await import("../../core/tsc-init.js");
-        const delivered = await runTscInitCommand({
+        // Side-effect import: registers the tsc init flow; the handler
+        // dispatches through the registry below.
+        await import("../../core/tsc-init.js");
+        const flow = getInitFlow("tsc");
+        const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = {
           directory: ctx.cwd,
           run: runOverExec(ctx, ctx.cwd),
           delivery: undefined,
           signal: ctx.signal,
-          refresh,
           checkAlive: () => ctx.signal?.throwIfAborted(),
           reload: async () => {
             const live = hook !== null && hook.directory === ctx.cwd ? hook : null;
@@ -2919,7 +2924,11 @@ export default function (pi: PiApi): void {
             deliverHandoff("odf-tsc-brief", text);
           },
           note: makeLog(ctx),
-        });
+        };
+        const delivered =
+          flow !== undefined
+            ? await flow.runCommand({ ...initDeps, refresh: flow.parseArgs(args).refresh })
+            : await runMissingInitFlowCommand("df-init-tsc", "tsc", initDeps);
         if (!delivered) {
           await showText(ctx, "df-init-tsc: already wired or nothing to do.");
         } else {
@@ -2938,18 +2947,19 @@ export default function (pi: PiApi): void {
     handler: async (args, ctx) => {
       try {
         ctx.signal?.throwIfAborted();
-        const { refresh } = parseEslintInitArgs(args);
         const current = hook !== null && hook.directory === ctx.cwd ? hook : null;
         if (current !== null) {
           await reloadConfigIfChanged(current);
         }
-        const { runEslintInitCommand } = await import("../../core/eslint-init.js");
-        const delivered = await runEslintInitCommand({
+        // Side-effect import: registers the eslint init flow; the
+        // handler dispatches through the registry below.
+        await import("../../core/eslint-init.js");
+        const flow = getInitFlow("eslint");
+        const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = {
           directory: ctx.cwd,
           run: runOverExec(ctx, ctx.cwd),
           delivery: undefined,
           signal: ctx.signal,
-          refresh,
           checkAlive: () => ctx.signal?.throwIfAborted(),
           reload: async () => {
             const live = hook !== null && hook.directory === ctx.cwd ? hook : null;
@@ -2963,7 +2973,11 @@ export default function (pi: PiApi): void {
             deliverHandoff("odf-eslint-brief", text);
           },
           note: makeLog(ctx),
-        });
+        };
+        const delivered =
+          flow !== undefined
+            ? await flow.runCommand({ ...initDeps, refresh: flow.parseArgs(args).refresh })
+            : await runMissingInitFlowCommand("df-init-eslint", "eslint", initDeps);
         if (!delivered) {
           await showText(ctx, "df-init-eslint: already wired or nothing to do.");
         } else {

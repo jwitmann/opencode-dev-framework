@@ -20,6 +20,8 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { getInitFlow, type ProducerInitCommandDeps } from "../../core/attribution.js";
+import { runMissingInitFlowCommand } from "../../core/attribution-init.js";
 import { createBlockStore, createStuckSnapshotStore } from "../../core/block-store.js";
 
 import {
@@ -28,11 +30,8 @@ import {
   type DfIgnoreArgs,
   dfIgnore,
   parseBaselineArgs,
-  parseEslintInitArgs,
   parseIgnoreArgs,
   parseIgnoreToolInput,
-  parseSemgrepInitArgs,
-  parseTscInitArgs,
   runBaselineCommand,
   verifyGate,
 } from "../../core/commands.js";
@@ -2519,14 +2518,15 @@ export function apply(ctx: DshContext): () => void {
       try {
         invocation.signal?.throwIfAborted();
         await reloadConfigIfChanged(state);
-        const { refresh } = parseSemgrepInitArgs(invocation.rawInput);
-        const { runSemgrepInitCommand } = await import("../../core/semgrep-init.js");
-        const delivered = await runSemgrepInitCommand({
+        // Side-effect import: registers the semgrep init flow; the
+        // handler dispatches through the registry below.
+        await import("../../core/semgrep-init.js");
+        const flow = getInitFlow("semgrep");
+        const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = {
           directory: state.directory,
           run,
           delivery: undefined,
           signal: invocation.signal,
-          refresh,
           checkAlive: () => invocation.signal?.throwIfAborted(),
           reload: () => forceReloadHookConfig(state),
           deliver: async (text) => {
@@ -2544,7 +2544,14 @@ export function apply(ctx: DshContext): () => void {
           note: async (level, message, extra) => {
             await safeLog(state, level, message, extra);
           },
-        });
+        };
+        const delivered =
+          flow !== undefined
+            ? await flow.runCommand({
+                ...initDeps,
+                refresh: flow.parseArgs(invocation.rawInput).refresh,
+              })
+            : await runMissingInitFlowCommand("df-init-semgrep", "semgrep", initDeps);
         if (!delivered) {
           return { kind: "success", text: "df-init-semgrep: already wired or nothing to do." };
         }
@@ -2574,14 +2581,15 @@ export function apply(ctx: DshContext): () => void {
       try {
         invocation.signal?.throwIfAborted();
         await reloadConfigIfChanged(state);
-        const { refresh } = parseTscInitArgs(invocation.rawInput);
-        const { runTscInitCommand } = await import("../../core/tsc-init.js");
-        const delivered = await runTscInitCommand({
+        // Side-effect import: registers the tsc init flow; the handler
+        // dispatches through the registry below.
+        await import("../../core/tsc-init.js");
+        const flow = getInitFlow("tsc");
+        const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = {
           directory: state.directory,
           run,
           delivery: undefined,
           signal: invocation.signal,
-          refresh,
           checkAlive: () => invocation.signal?.throwIfAborted(),
           reload: () => forceReloadHookConfig(state),
           deliver: async (text) => {
@@ -2599,7 +2607,14 @@ export function apply(ctx: DshContext): () => void {
           note: async (level, message, extra) => {
             await safeLog(state, level, message, extra);
           },
-        });
+        };
+        const delivered =
+          flow !== undefined
+            ? await flow.runCommand({
+                ...initDeps,
+                refresh: flow.parseArgs(invocation.rawInput).refresh,
+              })
+            : await runMissingInitFlowCommand("df-init-tsc", "tsc", initDeps);
         if (!delivered) {
           return { kind: "success", text: "df-init-tsc: already wired or nothing to do." };
         }
@@ -2629,14 +2644,15 @@ export function apply(ctx: DshContext): () => void {
       try {
         invocation.signal?.throwIfAborted();
         await reloadConfigIfChanged(state);
-        const { refresh } = parseEslintInitArgs(invocation.rawInput);
-        const { runEslintInitCommand } = await import("../../core/eslint-init.js");
-        const delivered = await runEslintInitCommand({
+        // Side-effect import: registers the eslint init flow; the
+        // handler dispatches through the registry below.
+        await import("../../core/eslint-init.js");
+        const flow = getInitFlow("eslint");
+        const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = {
           directory: state.directory,
           run,
           delivery: undefined,
           signal: invocation.signal,
-          refresh,
           checkAlive: () => invocation.signal?.throwIfAborted(),
           reload: () => forceReloadHookConfig(state),
           deliver: async (text) => {
@@ -2654,7 +2670,14 @@ export function apply(ctx: DshContext): () => void {
           note: async (level, message, extra) => {
             await safeLog(state, level, message, extra);
           },
-        });
+        };
+        const delivered =
+          flow !== undefined
+            ? await flow.runCommand({
+                ...initDeps,
+                refresh: flow.parseArgs(invocation.rawInput).refresh,
+              })
+            : await runMissingInitFlowCommand("df-init-eslint", "eslint", initDeps);
         if (!delivered) {
           return { kind: "success", text: "df-init-eslint: already wired or nothing to do." };
         }

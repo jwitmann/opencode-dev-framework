@@ -17,6 +17,7 @@
 
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
+import { registerInitFlow } from "./attribution.js";
 import {
   type AttributionBlockState,
   type AttributionInitCommandDeps,
@@ -35,6 +36,7 @@ import {
   trialRunProducer,
   writeAttributionBlock,
 } from "./attribution-init.js";
+import { parseEslintInitArgs } from "./commands.js";
 import { loadConfig } from "./config.js";
 import type { RunCommand } from "./host.js";
 
@@ -260,3 +262,16 @@ export async function runEslintInitCommand(deps: EslintInitCommandDeps): Promise
     runFlow: runEslintInit,
   });
 }
+
+/**
+ * Flow registration (plan 48 slice 1): importing this module registers
+ * the eslint flow so adapters dispatch through the registry. The module
+ * stays core-side in this slice; slice 2 moves it (registration call
+ * included) to the companion.
+ */
+registerInitFlow({
+  label: "eslint",
+  format: ESLINT_JSON_FORMAT,
+  parseArgs: parseEslintInitArgs,
+  runCommand: runEslintInitCommand,
+});

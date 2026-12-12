@@ -26,6 +26,7 @@ import type { Dirent } from "node:fs";
 import { promises as fs } from "node:fs";
 import { join, posix } from "node:path";
 import picomatch from "picomatch";
+import { registerInitFlow } from "./attribution.js";
 import {
   type AttributionBlockState,
   type AttributionInitCommandDeps,
@@ -44,6 +45,7 @@ import {
   trialRunProducer,
   writeAttributionBlock,
 } from "./attribution-init.js";
+import { parseTscInitArgs } from "./commands.js";
 import { loadConfig } from "./config.js";
 import type { RunCommand } from "./host.js";
 
@@ -447,3 +449,16 @@ export type TscInitCommandDeps = Omit<AttributionInitCommandDeps, "commandName" 
 export async function runTscInitCommand(deps: TscInitCommandDeps): Promise<boolean> {
   return runAttributionInitCommand({ ...deps, commandName: "df-init-tsc", runFlow: runTscInit });
 }
+
+/**
+ * Flow registration (plan 48 slice 1): importing this module registers
+ * the tsc flow so adapters dispatch through the registry. The module
+ * stays core-side in this slice; slice 2 moves it (registration call
+ * included) to the companion.
+ */
+registerInitFlow({
+  label: "tsc",
+  format: TSC_FORMAT,
+  parseArgs: parseTscInitArgs,
+  runCommand: runTscInitCommand,
+});

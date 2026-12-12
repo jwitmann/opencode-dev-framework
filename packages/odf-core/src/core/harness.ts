@@ -30,6 +30,7 @@ import {
   type FindingSplit,
   findingKey,
   formatForeignFinding,
+  getAttributionEvaluator,
   splitFindings,
   translateProducerOutput,
 } from "./attribution.js";
@@ -2323,47 +2324,93 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
       let split: FindingSplit | undefined;
       let blameByLine = new Map<string, BlameInfo>();
       let raced = new Set<string>();
-      try {
-        const producerResult = await deps.run(splitCommand(producer), {
-          cwd: directory,
-          timeout,
-          signal: deps.signal,
-        });
-        if (isAbortedSignal(deps.signal) || producerResult.cancelled === true) {
-          return cancelled(changedFiles);
-        }
-        if (!producerResult.timedOut) {
-          // Exit code is ignored (0 and 1 both carry findings) — parse
-          // regardless. Timeout skips attribution: parsing partial
-          // output could under-report and wrongly clear a session
-          // finding (that skip is what keeps this fail-closed).
-          const findings = translateProducerOutput(
-            producerResult.stdout,
+      // Evaluator port (plan 48 slice 1): when a companion registers an
+      // evaluator it owns the run/translate/blame/split computation and
+      // the fold below renders the verdict. Absent, the inline body runs
+      // unchanged. Either way the downstream (notice vs block appendix)
+      // is byte-identical: split/blameByLine/raced are its only inputs.
+      const evaluator = getAttributionEvaluator();
+      if (evaluator !== undefined) {
+        try {
+          const analysis = await evaluator.evaluate({
+            producer,
             // Interchange-convention default (plan 42); unregistered
-            // values fail closed at the registry.
-            attribution.format ?? "sarif",
-          );
-          const blamed = await blameFindings(deps.run, directory, findings, timeout, deps.signal);
+            // values fail closed at the registry — the evaluator owns
+            // that refusal the same way the inline path does.
+            format: attribution.format ?? "sarif",
+            changedFiles: [...changedFiles],
+            run: deps.run,
+            signal: deps.signal,
+            timeout,
+          });
           if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
-          blameByLine = blamed.blame;
-          raced = blamed.raced;
-          split = splitFindings(
-            findings,
-            blamed.blame,
-            blamed.raced,
-            Math.floor(sessionStart / 1000),
-          );
+          if (
+            analysis.own.length === 0 &&
+            analysis.foreign.length === 0 &&
+            analysis.unattributable.length === 0
+          ) {
+            // Empty analysis is contradictory state (a failed check
+            // with zero findings proves nothing), never a pass — the
+            // evaluator-side equivalent of the inline EmptyFindingsError
+            // rule: fall through to block on the gate's original merits.
+            split = undefined;
+          } else {
+            split = {
+              session: [...analysis.own, ...analysis.unattributable],
+              foreign: analysis.foreign,
+            };
+          }
+        } catch (error) {
+          if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
+          // Evaluator failure fails closed like the inline
+          // unattributable path: block on the gate's original merits.
+          // Unknown errors still throw.
+          if (!(error instanceof AttributionError)) throw error;
+          split = undefined;
         }
-      } catch (error) {
-        if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
-        // Unattributable (unknown format, unparseable output, blame
-        // failure, non-git) — and valid-but-empty output
-        // (EmptyFindingsError, a subclass): a failed check with zero
-        // translatable findings is contradictory state, so all fall
-        // through to block on the gate's original merits. Unknown
-        // errors still throw.
-        if (!(error instanceof AttributionError)) throw error;
-        split = undefined;
+      } else {
+        try {
+          const producerResult = await deps.run(splitCommand(producer), {
+            cwd: directory,
+            timeout,
+            signal: deps.signal,
+          });
+          if (isAbortedSignal(deps.signal) || producerResult.cancelled === true) {
+            return cancelled(changedFiles);
+          }
+          if (!producerResult.timedOut) {
+            // Exit code is ignored (0 and 1 both carry findings) — parse
+            // regardless. Timeout skips attribution: parsing partial
+            // output could under-report and wrongly clear a session
+            // finding (that skip is what keeps this fail-closed).
+            const findings = translateProducerOutput(
+              producerResult.stdout,
+              // Interchange-convention default (plan 42); unregistered
+              // values fail closed at the registry.
+              attribution.format ?? "sarif",
+            );
+            const blamed = await blameFindings(deps.run, directory, findings, timeout, deps.signal);
+            if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
+            blameByLine = blamed.blame;
+            raced = blamed.raced;
+            split = splitFindings(
+              findings,
+              blamed.blame,
+              blamed.raced,
+              Math.floor(sessionStart / 1000),
+            );
+          }
+        } catch (error) {
+          if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
+          // Unattributable (unknown format, unparseable output, blame
+          // failure, non-git) — and valid-but-empty output
+          // (EmptyFindingsError, a subclass): a failed check with zero
+          // translatable findings is contradictory state, so all fall
+          // through to block on the gate's original merits. Unknown
+          // errors still throw.
+          if (!(error instanceof AttributionError)) throw error;
+          split = undefined;
+        }
       }
       if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
       if (split !== undefined && split.session.length === 0) {

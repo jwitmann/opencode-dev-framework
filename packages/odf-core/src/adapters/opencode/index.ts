@@ -30,6 +30,8 @@ import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { Plugin } from "@opencode/plugin";
 import type { Context } from "@opencode/plugin/promise/plugin";
+import { getInitFlow, type ProducerInitCommandDeps } from "../../core/attribution.js";
+import { runMissingInitFlowCommand } from "../../core/attribution-init.js";
 import { createBlockStore, createStuckSnapshotStore } from "../../core/block-store.js";
 import { CONFIG_FILE_PRECEDENCE, loadConfig } from "../../core/config.js";
 import { createChangedFileTracker } from "../../core/gate.js";
@@ -1405,21 +1407,16 @@ const plugin = Plugin.define({
                   variant: "info",
                 }).catch(() => undefined);
               }
-              const [
-                { runSemgrepInitCommand },
-                { extractObjectiveText },
-                { parseSemgrepInitArgs },
-              ] = await Promise.all([
-                import("../../core/semgrep-init.js"),
-                import("../../core/goal.js"),
-                import("../../core/commands.js"),
-              ]);
-              const { refresh } = parseSemgrepInitArgs(extractObjectiveText(invocation.prompt));
-              const delivered = await runSemgrepInitCommand({
+              const [{ extractObjectiveText }] = await Promise.all([import("../../core/goal.js")]);
+              // Side-effect import: registers the semgrep init flow;
+              // the handler dispatches through the registry below.
+              await import("../../core/semgrep-init.js");
+              const flow = getInitFlow("semgrep");
+              const rawArgs = extractObjectiveText(invocation.prompt);
+              const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = {
                 directory: state.directory,
                 run: state.run,
                 delivery: invocation.delivery,
-                refresh,
                 checkAlive: () => {
                   if (getActiveState() !== state) {
                     throw new Error(
@@ -1452,7 +1449,11 @@ const plugin = Plugin.define({
                 note: async (level, message, extra) => {
                   await safeLog(state, level, message, extra);
                 },
-              });
+              };
+              const delivered =
+                flow !== undefined
+                  ? await flow.runCommand({ ...initDeps, refresh: flow.parseArgs(rawArgs).refresh })
+                  : await runMissingInitFlowCommand("df-init-semgrep", "semgrep", initDeps);
               if (!delivered) {
                 await safeLog(
                   state,
@@ -1508,18 +1509,16 @@ const plugin = Plugin.define({
                   variant: "info",
                 }).catch(() => undefined);
               }
-              const [{ runTscInitCommand }, { extractObjectiveText }, { parseTscInitArgs }] =
-                await Promise.all([
-                  import("../../core/tsc-init.js"),
-                  import("../../core/goal.js"),
-                  import("../../core/commands.js"),
-                ]);
-              const { refresh } = parseTscInitArgs(extractObjectiveText(invocation.prompt));
-              const delivered = await runTscInitCommand({
+              const [{ extractObjectiveText }] = await Promise.all([import("../../core/goal.js")]);
+              // Side-effect import: registers the tsc init flow; the
+              // handler dispatches through the registry below.
+              await import("../../core/tsc-init.js");
+              const flow = getInitFlow("tsc");
+              const rawArgs = extractObjectiveText(invocation.prompt);
+              const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = {
                 directory: state.directory,
                 run: state.run,
                 delivery: invocation.delivery,
-                refresh,
                 checkAlive: () => {
                   if (getActiveState() !== state) {
                     throw new Error(
@@ -1552,7 +1551,11 @@ const plugin = Plugin.define({
                 note: async (level, message, extra) => {
                   await safeLog(state, level, message, extra);
                 },
-              });
+              };
+              const delivered =
+                flow !== undefined
+                  ? await flow.runCommand({ ...initDeps, refresh: flow.parseArgs(rawArgs).refresh })
+                  : await runMissingInitFlowCommand("df-init-tsc", "tsc", initDeps);
               if (!delivered) {
                 await safeLog(
                   state,
@@ -1608,18 +1611,16 @@ const plugin = Plugin.define({
                   variant: "info",
                 }).catch(() => undefined);
               }
-              const [{ runEslintInitCommand }, { extractObjectiveText }, { parseEslintInitArgs }] =
-                await Promise.all([
-                  import("../../core/eslint-init.js"),
-                  import("../../core/goal.js"),
-                  import("../../core/commands.js"),
-                ]);
-              const { refresh } = parseEslintInitArgs(extractObjectiveText(invocation.prompt));
-              const delivered = await runEslintInitCommand({
+              const [{ extractObjectiveText }] = await Promise.all([import("../../core/goal.js")]);
+              // Side-effect import: registers the eslint init flow; the
+              // handler dispatches through the registry below.
+              await import("../../core/eslint-init.js");
+              const flow = getInitFlow("eslint");
+              const rawArgs = extractObjectiveText(invocation.prompt);
+              const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = {
                 directory: state.directory,
                 run: state.run,
                 delivery: invocation.delivery,
-                refresh,
                 checkAlive: () => {
                   if (getActiveState() !== state) {
                     throw new Error(
@@ -1652,7 +1653,11 @@ const plugin = Plugin.define({
                 note: async (level, message, extra) => {
                   await safeLog(state, level, message, extra);
                 },
-              });
+              };
+              const delivered =
+                flow !== undefined
+                  ? await flow.runCommand({ ...initDeps, refresh: flow.parseArgs(rawArgs).refresh })
+                  : await runMissingInitFlowCommand("df-init-eslint", "eslint", initDeps);
               if (!delivered) {
                 await safeLog(
                   state,

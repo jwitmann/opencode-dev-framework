@@ -21,6 +21,7 @@
 
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
+import { registerInitFlow } from "./attribution.js";
 import {
   type AttributionBlockState,
   type AttributionInitCommandDeps,
@@ -37,6 +38,7 @@ import {
   trialRunProducer,
   writeAttributionBlock,
 } from "./attribution-init.js";
+import { parseSemgrepInitArgs } from "./commands.js";
 import { detectProject } from "./detect.js";
 import type { CommandResult, RunCommand } from "./host.js";
 import { TRIAL_RUN_TIMEOUT_SECONDS } from "./installer.js";
@@ -360,3 +362,16 @@ export async function runSemgrepInitCommand(deps: SemgrepInitCommandDeps): Promi
     runFlow: runSemgrepInit,
   });
 }
+
+/**
+ * Flow registration (plan 48 slice 1): importing this module registers
+ * the semgrep flow so adapters dispatch through the registry. The module
+ * stays core-side in this slice; slice 2 moves it (registration call
+ * included) to the companion.
+ */
+registerInitFlow({
+  label: "semgrep",
+  format: SEMGREP_FORMAT,
+  parseArgs: parseSemgrepInitArgs,
+  runCommand: runSemgrepInitCommand,
+});

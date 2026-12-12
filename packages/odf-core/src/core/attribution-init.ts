@@ -13,6 +13,7 @@
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { isMap, isScalar, Pair, parseDocument, Scalar, YAMLMap } from "yaml";
+import type { ProducerInitCommandDeps } from "./attribution.js";
 import { EmptyFindingsError, translateProducerOutput } from "./attribution.js";
 import { splitCommand } from "./command-utils.js";
 import { docHasNativeKeys, existingConfigPath } from "./config.js";
@@ -524,30 +525,9 @@ export interface AttributionInitOutcome {
   questions: string[];
 }
 
-export interface AttributionInitCommandDeps {
+export interface AttributionInitCommandDeps extends ProducerInitCommandDeps {
   /** Command name for report wording (`df-init-tsc`, `df-init-semgrep`). */
   commandName: string;
-  directory: string;
-  run: RunCommand;
-  delivery: unknown;
-  /** Re-sync a wired block instead of refusing it. */
-  refresh: boolean;
-  /** Abort signal for the trial run, where the host exposes one. */
-  signal?: AbortSignal;
-  /** Throws when the owning setup/state went stale mid-run. */
-  checkAlive: () => void;
-  /** Reload the project config after wiring; throws on invalid config. */
-  reload: () => Promise<void>;
-  /** Deliver the report to the session; throws on transport failure. */
-  deliver: (text: string, delivery: unknown) => Promise<void>;
-  /** Best-effort push channel (toast); must never throw. When present,
-   * clean+handoff outcomes (nothing changed, but must still be seen:
-   * refusals, precheck failures) notify instead of delivering, so a
-   * deterministic dead-end never costs the session a turn. Absent, the
-   * handoff goes through deliver exactly as before. */
-  notify?: (text: string) => Promise<void>;
-  /** Side-channel observe (warn on reload failure). Never throws. */
-  note: (level: "info" | "warn", message: string, extra?: Record<string, unknown>) => Promise<void>;
   /** Producer flow: preconditions, detection, trial-run, write, report. */
   runFlow: (
     directory: string,
@@ -610,6 +590,44 @@ export async function runAttributionInitCommand(
     );
   }
   return true;
+}
+
+/**
+ * Refusal lines for a command whose init flow is not registered (the
+ * adapter looked the label up and found nothing — e.g. the flow module
+ * never loaded). Names the label so the report stays greppable per
+ * command; writes nothing, hands off so the dead end is seen.
+ */
+export function missingInitFlowLines(commandName: string, label: string): string[] {
+  return [
+    `${commandName}: no init flow is registered for label \`${label}\` — ` +
+      "the producer flows load with their modules; without the flow there is nothing to wire. Nothing written.",
+  ];
+}
+
+/**
+ * Adapter miss path: dispatch the unregistered-flow refusal through the
+ * shared executor so delivery, notify, and handoff behave exactly like
+ * every other clean+handoff refusal (no throw — a missing flow is a
+ * precondition outcome, not a crash). Takes the flow-independent deps
+ * only; the refusal needs no refresh flag.
+ */
+export async function runMissingInitFlowCommand(
+  commandName: string,
+  label: string,
+  deps: Omit<ProducerInitCommandDeps, "refresh">,
+): Promise<boolean> {
+  return runAttributionInitCommand({
+    ...deps,
+    refresh: false,
+    commandName,
+    runFlow: async () => ({
+      clean: true as const,
+      handoff: true as const,
+      lines: missingInitFlowLines(commandName, label),
+      questions: [],
+    }),
+  });
 }
 
 /**
