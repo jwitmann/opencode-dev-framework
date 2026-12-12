@@ -110,6 +110,122 @@ describe("detectTsconfigProjects", () => {
     ]);
   });
 
+  it("excludes an extends-only base config", async () => {
+    await writeFile(
+      join(dir, "tsconfig.json"),
+      JSON.stringify({ extends: "./tsconfig.base.json" }) + "\n",
+    );
+    await writeFile(join(dir, "tsconfig.base.json"), "{}\n");
+    await expect(detectTsconfigProjects(dir)).resolves.toEqual(["tsconfig.json"]);
+  });
+
+  it("excludes chained bases and keeps the leaf", async () => {
+    await writeFile(
+      join(dir, "tsconfig.project.json"),
+      JSON.stringify({ extends: "./tsconfig.shared.json" }) + "\n",
+    );
+    await writeFile(
+      join(dir, "tsconfig.shared.json"),
+      JSON.stringify({ extends: "./tsconfig.base.json" }) + "\n",
+    );
+    await writeFile(join(dir, "tsconfig.base.json"), "{}\n");
+    await expect(detectTsconfigProjects(dir)).resolves.toEqual(["tsconfig.project.json"]);
+  });
+
+  it("keeps independent projects sharing one base", async () => {
+    for (const name of ["tsconfig.a.json", "tsconfig.b.json"]) {
+      await writeFile(join(dir, name), JSON.stringify({ extends: "./tsconfig.base.json" }) + "\n");
+    }
+    await writeFile(join(dir, "tsconfig.base.json"), "{}\n");
+    await expect(detectTsconfigProjects(dir)).resolves.toEqual([
+      "tsconfig.a.json",
+      "tsconfig.b.json",
+    ]);
+  });
+
+  it("handles array-form extends", async () => {
+    await writeFile(
+      join(dir, "tsconfig.json"),
+      JSON.stringify({ extends: ["./tsconfig.base.json"] }) + "\n",
+    );
+    await writeFile(join(dir, "tsconfig.base.json"), "{}\n");
+    await expect(detectTsconfigProjects(dir)).resolves.toEqual(["tsconfig.json"]);
+  });
+
+  it("never excludes an unreferenced config", async () => {
+    await writeFile(
+      join(dir, "tsconfig.json"),
+      JSON.stringify({ extends: "@tsconfig/node20/tsconfig.json" }) + "\n",
+    );
+    await writeFile(join(dir, "tsconfig.base.json"), "{}\n");
+    await expect(detectTsconfigProjects(dir)).resolves.toEqual([
+      "tsconfig.base.json",
+      "tsconfig.json",
+    ]);
+  });
+
+  it("keeps configs with unparseable JSON", async () => {
+    await writeFile(
+      join(dir, "tsconfig.json"),
+      JSON.stringify({ extends: "./tsconfig.base.json" }) + "\n",
+    );
+    await writeFile(join(dir, "tsconfig.base.json"), "not json\n");
+    await expect(detectTsconfigProjects(dir)).resolves.toEqual([
+      "tsconfig.base.json",
+      "tsconfig.json",
+    ]);
+  });
+
+  it("resolves extends across workspace directories", async () => {
+    await setupMonorepo(["a"]);
+    await writeFile(
+      join(dir, "packages", "a", "tsconfig.json"),
+      JSON.stringify({ extends: "../../tsconfig.base.json" }) + "\n",
+    );
+    await writeFile(join(dir, "tsconfig.base.json"), "{}\n");
+    await expect(detectTsconfigProjects(dir)).resolves.toEqual([
+      "packages/a/tsconfig.json",
+      "tsconfig.json",
+    ]);
+  });
+
+  it("never demotes a plain tsconfig.json, even when extended", async () => {
+    await setupMonorepo(["a", "b"]);
+    await writeFile(
+      join(dir, "packages", "b", "tsconfig.json"),
+      JSON.stringify({ extends: "../a/tsconfig.json" }) + "\n",
+    );
+    await expect(detectTsconfigProjects(dir)).resolves.toEqual([
+      "packages/a/tsconfig.json",
+      "packages/b/tsconfig.json",
+      "tsconfig.json",
+    ]);
+  });
+
+  it("handles extensionless extends", async () => {
+    await writeFile(
+      join(dir, "tsconfig.json"),
+      JSON.stringify({ extends: "./tsconfig.base" }) + "\n",
+    );
+    await writeFile(join(dir, "tsconfig.base.json"), "{}\n");
+    await expect(detectTsconfigProjects(dir)).resolves.toEqual(["tsconfig.json"]);
+  });
+
+  it("falls back to the full list on an extends cycle", async () => {
+    await writeFile(
+      join(dir, "tsconfig.a.json"),
+      JSON.stringify({ extends: "./tsconfig.b.json" }) + "\n",
+    );
+    await writeFile(
+      join(dir, "tsconfig.b.json"),
+      JSON.stringify({ extends: "./tsconfig.a.json" }) + "\n",
+    );
+    await expect(detectTsconfigProjects(dir)).resolves.toEqual([
+      "tsconfig.a.json",
+      "tsconfig.b.json",
+    ]);
+  });
+
   it("ignores a tsconfig.json path that is a directory", async () => {
     await mkdir(join(dir, "tsconfig.json"));
     await expect(detectTsconfigProjects(dir)).resolves.toEqual([]);
@@ -508,6 +624,19 @@ describe("runTscInit", () => {
     expect(outcome.clean).toBe(true);
     expect(outcome.lines.join("\n")).toContain("2 tsconfig projects");
     await expect(stat(join(dir, ".dev-framework.yml"))).rejects.toThrow();
+  });
+
+  it("wires a base-plus-main tree instead of refusing it as multi-project", async () => {
+    await writeFile(
+      join(dir, "tsconfig.json"),
+      JSON.stringify({ extends: "./tsconfig.base.json" }) + "\n",
+    );
+    await writeFile(join(dir, "tsconfig.base.json"), "{}\n");
+    const outcome = await runTscInit(dir, happyRun(TSC_ERROR));
+    expect(outcome.clean).toBe(false);
+    expect(await readFile(join(dir, ".dev-framework.yml"), "utf8")).toContain(
+      "tsc --noEmit --pretty false -p tsconfig.json",
+    );
   });
 
   it("caps a long project list in the refusal", async () => {

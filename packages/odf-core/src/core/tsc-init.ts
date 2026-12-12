@@ -24,7 +24,7 @@
 
 import type { Dirent } from "node:fs";
 import { promises as fs } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import picomatch from "picomatch";
 import {
   type AttributionBlockState,
@@ -80,6 +80,11 @@ export async function detectTsconfig(directory: string): Promise<string | null> 
  * projects); dot-directories plus `node_modules` are never traversed.
  * Tsconfigs outside the declared workspaces are not projects for this
  * purpose: nothing declares them a separate typecheck.
+ *
+ * Configs that only serve as `extends` bases are not projects either:
+ * a discovered config extended by another discovered config is shared
+ * options, not an independent typecheck (counting it false-refuses
+ * base-plus-main single-project trees as multi-project).
  */
 export async function detectTsconfigProjects(directory: string): Promise<string[]> {
   const projects: string[] = [];
@@ -92,7 +97,8 @@ export async function detectTsconfigProjects(directory: string): Promise<string[
       projects.push(`${rel}/${name}`);
     }
   }
-  return [...new Set(projects)].sort();
+  const unique = [...new Set(projects)].sort();
+  return excludeExtendsBases(directory, unique);
 }
 
 /** Walk cap for `**` workspace patterns, which have no natural depth. */
@@ -117,6 +123,96 @@ async function configNames(dir: string): Promise<string[]> {
 
 function isSiblingConfig(name: string): boolean {
   return name.startsWith("tsconfig.") && name.endsWith(".json");
+}
+
+/**
+ * Drop discovered configs that another discovered config extends.
+ * The exclusion set resolves `extends` relative to each config's
+ * directory (string or array form, with or without the `.json`
+ * suffix); bare package specifiers never match discovered files.
+ * A plain `tsconfig.json` is never demoted — by convention it is the
+ * project itself, and demoting one would collapse a genuinely
+ * multi-project tree into a false single-project write (the dangerous
+ * direction). Only a strict-JSON-parseable target is demoted; JSONC
+ * bases (comments, trailing commas — legal in tsconfig) keep their
+ * vote and degrade to a loud refusal, never to blind wiring.
+ * Unreadable configs keep their vote — detection degrades to today's
+ * count, never to an exclusion. An exclusion that would empty the
+ * list is discarded (an extends cycle is a broken tree; the refusal
+ * path reports it loudly instead of wiring blind).
+ */
+async function excludeExtendsBases(directory: string, projects: string[]): Promise<string[]> {
+  if (projects.length < 2) return projects;
+  const known = new Set(projects);
+  const targets = new Set<string>();
+  await Promise.all(
+    projects.map(async (rel) => {
+      for (const target of await extendsTargets(directory, rel)) {
+        // Only a parseable non-plain config can be demoted to a base —
+        // a plain tsconfig.json is the project itself, and an
+        // unparseable target keeps its vote (never guess).
+        if (
+          known.has(target) &&
+          posix.basename(target) !== "tsconfig.json" &&
+          (await isJsonConfig(directory, target))
+        ) {
+          targets.add(target);
+        }
+      }
+    }),
+  );
+  if (targets.size === 0) return projects;
+  const kept = projects.filter((p) => !targets.has(p));
+  return kept.length > 0 ? kept : projects;
+}
+
+/** True when the discovered config reads and strict-parses as JSON. Never throws. */
+async function isJsonConfig(directory: string, rel: string): Promise<boolean> {
+  try {
+    JSON.parse(await fs.readFile(join(directory, ...rel.split("/")), "utf8"));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * `extends` targets of one discovered config, as project-relative
+ * paths. Both string and array form; each spec resolves against the
+ * config's own directory, emitted with and without the `.json`
+ * suffix (the caller matches against discovered names). Bare package
+ * specifiers and escapes above the root can never match. Unreadable
+ * or unparseable configs yield `[]`. Never throws.
+ */
+async function extendsTargets(directory: string, rel: string): Promise<string[]> {
+  let raw: string;
+  try {
+    raw = await fs.readFile(join(directory, ...rel.split("/")), "utf8");
+  } catch {
+    return [];
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw) as unknown;
+  } catch {
+    return [];
+  }
+  const ext = (parsed as { extends?: unknown } | null)?.extends;
+  const specs =
+    typeof ext === "string"
+      ? [ext]
+      : Array.isArray(ext)
+        ? ext.filter((s): s is string => typeof s === "string")
+        : [];
+  const dirParts = rel.split("/").slice(0, -1);
+  const out: string[] = [];
+  for (const spec of specs) {
+    if (!spec.startsWith("./") && !spec.startsWith("../")) continue;
+    const normalized = posix.normalize([...dirParts, spec].join("/"));
+    out.push(normalized);
+    if (!normalized.endsWith(".json")) out.push(`${normalized}.json`);
+  }
+  return out;
 }
 
 /**
