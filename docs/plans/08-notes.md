@@ -2403,7 +2403,9 @@ baselines × N — coupled to the stale-baseline entry above, which this
 multiplies. It cannot be sliced painlessly (selection, init, baselines
 must land together to make sense), and the hard question — what scopes
 look like — falls out of a real tree, not abstract design. So: no design
-without a requesting user and their repo.
+without a requesting user and their repo. First concrete case,
+2026-12-12: `df-init-tsc` on this repo refuses — root plus
+per-package tsconfig projects, no single `-p` covers it (Phase 56).
 
 ## Possible directions: attribution accuracy + gate UX (2026-12-12, uncommitted)
 

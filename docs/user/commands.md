@@ -97,8 +97,14 @@ from a shell is the scripted equivalent.
 `df-init-tsc` is the same shape for TypeScript projects: it checks a
 translator registered for `tsc`, a present `tsconfig.json`, and a
 runnable `tsc` (global, else project-local via `npx --no-install`),
-trial-runs `tsc --noEmit --pretty false` through the real translator,
-and merges the attribution block — active on pass, inert on failure.
+trial-runs `tsc --noEmit --pretty false -p tsconfig.json` through the
+real translator, and merges the attribution block — active on pass,
+inert on failure. The `-p` pinning is load-bearing: trial and gate run
+the same tsconfig project, the way `eslint .` and `semgrep scan` carry
+their scope. With more than one tsconfig project (per-package
+typechecks in a monorepo) a single producer cannot cover the tree, so
+the command refuses and writes nothing — run it in a directory with a
+single tsconfig project instead.
 `/df-init-tsc --refresh` re-detects (tsconfig, tsc resolution) and
 rewrites the check/producer lines of a wired block in place. When the
 project already runs tsc as a plain `commands.typecheck` step, the

@@ -1314,6 +1314,51 @@ ceremony.
   (root README table + server-side sentence, commands.md, dsh.md,
   pi.md, opencode.md).
 
+## Phase 56 — tsc scope pinning: -p instead of bare (DONE 2026-12-12)
+
+Dogfood lesson from Phase 55: the trial's PASS ("translator parsed
+the output") said nothing about scope fit — post-elaboration-fix, a
+re-run here would have wired ACTIVE with ~390 findings from files the
+per-package `tsc -p` typechecks exclude. The asymmetry with the
+linters: semgrep/eslint carry scope in the command; bare
+`tsc --noEmit` discovers it from the cwd.
+
+- [x] 56.1 `detectTsconfigProjects` (tsc-init.ts): root `tsconfig.json`,
+  root `tsconfig.*.json` siblings, and the same per declared workspace
+  package (`package.json` workspaces, array or `{ packages }` form;
+  unreadable/absent means root only, never a throw). Patterns resolve
+  through picomatch (the guardrail matcher) against full relative
+  paths; walk depth bounded by the deepest pattern; dot-dirs and
+  `node_modules` never traversed. Tsconfigs outside workspaces are
+  not projects — nothing declares them a separate typecheck.
+- [x] 56.2 `buildTscAttributionPlan(prefix, project)` pins `-p`
+  (trial and gate run the same project by construction); precheck
+  refuses multi-project trees (nothing written — no single producer
+  string exists to record, so an inert block would be a trap), naming
+  the projects (capped at 10) with the single-directory workaround.
+  Single-project report names the pinned project. Fail-before: 16
+  red on the feature surface (15 new/updated plus the refresh
+  "current" test, whose fixture now expects the pinned plan), 57/57
+  green after (interim; final state in 56.4).
+- [x] 56.3 Docs: `commands.md` tsc paragraph carries the `-p` command
+  and the refusal; multi-config notes entry gains its first concrete
+  case (this repo). Full battery clean (pattern/style/correctness/
+  evidence).
+- [x] 56.4 Reviewer-driven hardening (code-reviewer should-fix, both
+  applied verbatim): `workspacePatterns` drops empty/blank entries
+  (picomatch throws on `""` — a degenerate workspaces list crashed the
+  precheck with a raw `TypeError` instead of degrading to root-only);
+  globstar patterns walk to `GLOBSTAR_MAX_DEPTH = 10` (bounding by the
+  pattern's own segment count silently missed nested projects —
+  fail-open in the exact direction the refusal guards). 3 tests:
+  empty red pre-fix, globstar red pre-fix, blank as a guard pinning
+  root-only degradation. Notes declined with reason — negations stay
+  OR-ed (fail-closed, npm-barely-accepts); symlinks stay skipped
+  (negligible, and `isDirectory` structurally rules out cycles);
+  no picomatch try/catch (post-filter throws are hypothetical, and
+  catch-to-empty would trade a loud crash for a wrong wiring).
+  Final state: 60/60 tsc-init tests, full suite green (gate56d log).
+
 ## Phase 55 — df-init-tsc live dogfood on this repo (DONE 2026-12-12)
 
 First live `df-init-tsc` run on this tree: deterministic refusal

@@ -10,13 +10,22 @@
  * as a comment) on failure. No baseline tags, no rule presets, no
  * starter scaffold — the compiler needs none of those.
  *
+ * Scope is pinned with `-p`: trial and gate run the same tsconfig
+ * project, so (unlike bare `tsc --noEmit`, whose scope is discovered
+ * from the cwd) they cannot disagree the way eslint's `.` and
+ * semgrep's scan do not. A tree with more than one tsconfig project
+ * (per-package typechecks in a monorepo) is refused — no single
+ * producer string can cover it, and wiring one would be a trap.
+ *
  * The producer-agnostic machinery (block read/write/refresh,
  * trial-run, command executor) lives in `attribution-init.ts`; this
  * module is the tsc front end over it.
  */
 
+import type { Dirent } from "node:fs";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
+import picomatch from "picomatch";
 import {
   type AttributionBlockState,
   type AttributionInitCommandDeps,
@@ -56,6 +65,129 @@ export async function detectTsconfig(directory: string): Promise<string | null> 
 }
 
 /**
+ * Every tsconfig project visible from the directory: the root
+ * `tsconfig.json`, root `tsconfig.*.json` siblings, and the same for
+ * each declared workspace package. Relative POSIX paths, sorted,
+ * deduplicated. A tree with more than one project cannot be served by
+ * a single `-p`-pinned producer — the caller refuses it.
+ *
+ * Workspace membership comes from the root `package.json`
+ * (`workspaces` array or `{ packages: [...] }` object form); any
+ * other shape — absent, unreadable, or unparseable — means root only,
+ * never a throw. Walk depth is bounded by the deepest pattern
+ * (`**` patterns walk to a fixed cap — a globstar has no natural
+ * depth, and trusting its segment count would silently miss nested
+ * projects); dot-directories plus `node_modules` are never traversed.
+ * Tsconfigs outside the declared workspaces are not projects for this
+ * purpose: nothing declares them a separate typecheck.
+ */
+export async function detectTsconfigProjects(directory: string): Promise<string[]> {
+  const projects: string[] = [];
+  for (const name of await configNames(directory)) {
+    projects.push(name);
+  }
+  for (const rel of await workspaceProjectDirs(directory)) {
+    const abs = join(directory, ...rel.split("/"));
+    for (const name of await configNames(abs)) {
+      projects.push(`${rel}/${name}`);
+    }
+  }
+  return [...new Set(projects)].sort();
+}
+
+/** Walk cap for `**` workspace patterns, which have no natural depth. */
+const GLOBSTAR_MAX_DEPTH = 10;
+
+/** `tsconfig.json` plus `tsconfig.*.json` siblings that are files. */
+async function configNames(dir: string): Promise<string[]> {
+  let entries: Dirent[];
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const found: string[] = [];
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    if (entry.name !== "tsconfig.json" && !isSiblingConfig(entry.name)) continue;
+    found.push(entry.name);
+  }
+  return found;
+}
+
+function isSiblingConfig(name: string): boolean {
+  return name.startsWith("tsconfig.") && name.endsWith(".json");
+}
+
+/**
+ * Workspace member directories as relative POSIX paths. Patterns test
+ * against full relative paths through picomatch (the same matcher the
+ * guardrails use), so `packages/*`, exact names, and deeper globs all
+ * resolve — bounded by the deepest pattern's own depth.
+ */
+async function workspaceProjectDirs(directory: string): Promise<string[]> {
+  const patterns = await workspacePatterns(directory);
+  if (patterns.length === 0) return [];
+  const isMatch = picomatch(patterns);
+  // A globstar has no natural depth (packages/** matches packages/a/nested
+  // below its own segment count) — bounding by the pattern's depth would
+  // silently miss nested projects and fail open. Cap generously instead.
+  const maxDepth = patterns.some((p) => p.includes("**"))
+    ? GLOBSTAR_MAX_DEPTH
+    : Math.max(...patterns.map((p) => p.split("/").length));
+  const matched: string[] = [];
+  const visit = async (rel: string, depth: number): Promise<void> => {
+    if (depth > 0 && isMatch(rel)) matched.push(rel);
+    if (depth === maxDepth) return;
+    const abs = rel === "" ? directory : join(directory, ...rel.split("/"));
+    let entries: Dirent[];
+    try {
+      entries = await fs.readdir(abs, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      if (entry.name === "node_modules" || entry.name.startsWith(".")) continue;
+      await visit(rel === "" ? entry.name : `${rel}/${entry.name}`, depth + 1);
+    }
+  };
+  await visit("", 0);
+  return matched;
+}
+
+/** Declared workspace patterns, or []. Never throws. */
+async function workspacePatterns(directory: string): Promise<string[]> {
+  let raw: string;
+  try {
+    raw = await fs.readFile(join(directory, "package.json"), "utf8");
+  } catch {
+    return [];
+  }
+  let workspaces: unknown;
+  try {
+    const pkg = JSON.parse(raw) as { workspaces?: unknown };
+    workspaces = Array.isArray(pkg.workspaces)
+      ? pkg.workspaces
+      : (pkg.workspaces as { packages?: unknown } | undefined)?.packages;
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(workspaces)) return [];
+  // Empty (or blank) entries can never name a package, and picomatch
+  // throws on empty patterns — drop them so detection degrades to
+  // root-only instead of crashing the precheck.
+  return workspaces.filter((p): p is string => typeof p === "string" && p.trim().length > 0);
+}
+
+/** Cap a project list for refusal wording. */
+function formatProjectList(projects: string[]): string {
+  const shown = projects.slice(0, 10);
+  const rest = projects.length - shown.length;
+  return rest === 0 ? shown.join(", ") : `${shown.join(", ")} ... and ${rest} more`;
+}
+
+/**
  * `tsc --version` through the host runner — thin front end over the
  * shared two-step probe (direct, else project-local npx). Never
  * throws. The winning prefix is wired into the plan so the trial and
@@ -70,11 +202,14 @@ export async function checkTscBinary(directory: string, run: RunCommand): Promis
  * same command: tsc exits nonzero on errors and the trial ignores
  * exit codes, so one string serves both. `--pretty false` is
  * load-bearing — pretty output is multi-line and unparseable, and the
- * translator throws on it (fail-closed). Single shell-less commands —
- * the loader rejects chaining and `{files}`.
+ * translator throws on it (fail-closed). `-p` is load-bearing too: it
+ * pins the scope to the named project, so trial and gate run the same
+ * files even though bare `tsc --noEmit` would discover its scope from
+ * the cwd. Single shell-less commands — the loader rejects chaining
+ * and `{files}`.
  */
-export function buildTscAttributionPlan(prefix: string): AttributionPlan {
-  const command = `${prefix} --noEmit --pretty false`;
+export function buildTscAttributionPlan(prefix: string, project: string): AttributionPlan {
+  const command = `${prefix} --noEmit --pretty false -p ${project}`;
   return { check: command, producer: command, format: TSC_FORMAT };
 }
 
@@ -161,10 +296,27 @@ export async function runTscInit(
           ],
         };
       }
+      // One producer, one project: a multi-project tree (per-package
+      // typechecks in a monorepo) cannot be served by a single
+      // `-p`-pinned command, and bare `tsc --noEmit` would typecheck
+      // files the per-package projects exclude. Refuse instead of
+      // wiring a scope the project's own typecheck disowns.
+      const projects = await detectTsconfigProjects(dir);
+      if (projects.length > 1) {
+        return {
+          ok: false as const,
+          lines: [
+            `df-init-tsc: ${projects.length} tsconfig projects found ` +
+              `(${formatProjectList(projects)}) — a single producer can't cover them. ` +
+              "Run df-init-tsc in a directory with a single tsconfig project instead. Nothing written.",
+          ],
+        };
+      }
       const lines = [
         binary.prefix === "tsc"
           ? `tsc ${binary.version}`
           : `tsc ${binary.version} (via ${binary.prefix})`,
+        "project: tsconfig.json (wired with -p, so trial and gate share the scope)",
       ];
       // The recipe's wiring rule, asked only when it bites: a plain
       // commands.typecheck step running tsc fails on any error before the
@@ -183,7 +335,12 @@ export async function runTscInit(
       } catch {
         // Absent or broken config — the writability check reports it.
       }
-      return { ok: true as const, lines, questions, plan: buildTscAttributionPlan(binary.prefix) };
+      return {
+        ok: true as const,
+        lines,
+        questions,
+        plan: buildTscAttributionPlan(binary.prefix, "tsconfig.json"),
+      };
     },
   });
 }

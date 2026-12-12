@@ -14,6 +14,7 @@ import {
   checkTscBinary,
   checkTscWirable,
   detectTsconfig,
+  detectTsconfigProjects,
   readTscAttribution,
   refreshTscAttribution,
   runTscInit,
@@ -63,27 +64,131 @@ describe("detectTsconfig", () => {
 });
 
 describe("buildTscAttributionPlan", () => {
-  it("wires the same command as check and producer, no baseline", () => {
-    expect(buildTscAttributionPlan("tsc")).toEqual({
-      check: "tsc --noEmit --pretty false",
-      producer: "tsc --noEmit --pretty false",
+  it("pins the project with -p so trial and gate share the scope", () => {
+    expect(buildTscAttributionPlan("tsc", "tsconfig.json")).toEqual({
+      check: "tsc --noEmit --pretty false -p tsconfig.json",
+      producer: "tsc --noEmit --pretty false -p tsconfig.json",
       format: TSC_FORMAT,
     });
   });
 
   it("carries a project-local prefix into both commands", () => {
-    const plan = buildTscAttributionPlan("npx --no-install tsc");
-    expect(plan.check).toBe("npx --no-install tsc --noEmit --pretty false");
+    const plan = buildTscAttributionPlan("npx --no-install tsc", "tsconfig.json");
+    expect(plan.check).toBe("npx --no-install tsc --noEmit --pretty false -p tsconfig.json");
     expect(plan.producer).toBe(plan.check);
   });
 
   it("emits single shell-less commands without {files}", () => {
-    for (const plan of [buildTscAttributionPlan("tsc"), buildTscAttributionPlan("npx tsc")]) {
+    for (const plan of [
+      buildTscAttributionPlan("tsc", "tsconfig.json"),
+      buildTscAttributionPlan("npx tsc", "packages/a/tsconfig.json"),
+    ]) {
       for (const command of [plan.check, plan.producer]) {
         expect(command).not.toMatch(/&&|\|\||;/);
         expect(command).not.toContain("{files}");
       }
     }
+  });
+});
+
+describe("detectTsconfigProjects", () => {
+  it("returns an empty list with no tsconfig", async () => {
+    await expect(detectTsconfigProjects(dir)).resolves.toEqual([]);
+  });
+
+  it("lists a lone root tsconfig", async () => {
+    await writeFile(join(dir, "tsconfig.json"), "{}\n");
+    await expect(detectTsconfigProjects(dir)).resolves.toEqual(["tsconfig.json"]);
+  });
+
+  it("lists root sibling configs", async () => {
+    await writeFile(join(dir, "tsconfig.json"), "{}\n");
+    await writeFile(join(dir, "tsconfig.tui.json"), "{}\n");
+    await expect(detectTsconfigProjects(dir)).resolves.toEqual([
+      "tsconfig.json",
+      "tsconfig.tui.json",
+    ]);
+  });
+
+  it("ignores a tsconfig.json path that is a directory", async () => {
+    await mkdir(join(dir, "tsconfig.json"));
+    await expect(detectTsconfigProjects(dir)).resolves.toEqual([]);
+  });
+
+  it("includes workspace package projects", async () => {
+    await setupMonorepo(["a"]);
+    await expect(detectTsconfigProjects(dir)).resolves.toEqual([
+      "packages/a/tsconfig.json",
+      "tsconfig.json",
+    ]);
+  });
+
+  it("skips workspace packages without a tsconfig", async () => {
+    await setupMonorepo(["a", "b"]);
+    await rm(join(dir, "packages", "b", "tsconfig.json"));
+    await expect(detectTsconfigProjects(dir)).resolves.toEqual([
+      "packages/a/tsconfig.json",
+      "tsconfig.json",
+    ]);
+  });
+
+  it("ignores tsconfigs outside the declared workspaces", async () => {
+    await setupMonorepo(["a"]);
+    await mkdir(join(dir, "other"), { recursive: true });
+    await writeFile(join(dir, "other", "tsconfig.json"), "{}\n");
+    await expect(detectTsconfigProjects(dir)).resolves.toEqual([
+      "packages/a/tsconfig.json",
+      "tsconfig.json",
+    ]);
+  });
+
+  it("treats an unreadable package.json as no workspaces", async () => {
+    await writeFile(join(dir, "tsconfig.json"), "{}\n");
+    await writeFile(join(dir, "package.json"), "not json\n");
+    await mkdir(join(dir, "packages", "a"), { recursive: true });
+    await writeFile(join(dir, "packages", "a", "tsconfig.json"), "{}\n");
+    await expect(detectTsconfigProjects(dir)).resolves.toEqual(["tsconfig.json"]);
+  });
+
+  it("supports the object workspaces form", async () => {
+    await writeFile(join(dir, "tsconfig.json"), "{}\n");
+    await writeFile(
+      join(dir, "package.json"),
+      JSON.stringify({ workspaces: { packages: ["packages/*"] } }),
+    );
+    await mkdir(join(dir, "packages", "a"), { recursive: true });
+    await writeFile(join(dir, "packages", "a", "tsconfig.json"), "{}\n");
+    await expect(detectTsconfigProjects(dir)).resolves.toEqual([
+      "packages/a/tsconfig.json",
+      "tsconfig.json",
+    ]);
+  });
+
+  it("drops empty workspace entries instead of throwing", async () => {
+    await writeFile(join(dir, "tsconfig.json"), "{}\n");
+    await writeFile(join(dir, "package.json"), JSON.stringify({ workspaces: [""] }));
+    await expect(detectTsconfigProjects(dir)).resolves.toEqual(["tsconfig.json"]);
+  });
+
+  it("drops blank workspace entries instead of throwing", async () => {
+    await writeFile(join(dir, "tsconfig.json"), "{}\n");
+    await writeFile(join(dir, "package.json"), JSON.stringify({ workspaces: ["   "] }));
+    await mkdir(join(dir, "packages", "a"), { recursive: true });
+    await writeFile(join(dir, "packages", "a", "tsconfig.json"), "{}\n");
+    await expect(detectTsconfigProjects(dir)).resolves.toEqual(["tsconfig.json"]);
+  });
+
+  it("follows globstar patterns past their own segment depth", async () => {
+    await writeFile(join(dir, "tsconfig.json"), "{}\n");
+    await writeFile(join(dir, "package.json"), JSON.stringify({ workspaces: ["packages/**"] }));
+    await mkdir(join(dir, "packages", "a", "nested"), { recursive: true });
+    await writeFile(join(dir, "packages", "a", "tsconfig.json"), "{}\n");
+    await writeFile(join(dir, "packages", "a", "nested", "tsconfig.json"), "{}\n");
+    await expect(detectTsconfigProjects(dir)).resolves.toEqual([
+      "packages/a/nested/tsconfig.json",
+      "packages/a/tsconfig.json",
+      "tsconfig.json",
+    ]);
   });
 });
 
@@ -228,7 +333,7 @@ describe("trialRunTscProducer", () => {
 });
 
 describe("writeTscAttribution", () => {
-  const plan = buildTscAttributionPlan("tsc");
+  const plan = buildTscAttributionPlan("tsc", "tsconfig.json");
 
   it("creates a new config with an active block", async () => {
     const result = await writeTscAttribution(dir, plan, { active: true });
@@ -282,6 +387,15 @@ function happyRun(trialStdout: string): RunCommand {
     if (command[0] === "npx") return TSC_VERSION;
     return { ...TSC_VERSION, stdout: trialStdout };
   });
+}
+
+async function setupMonorepo(members: string[]): Promise<void> {
+  await writeFile(join(dir, "tsconfig.json"), "{}\n");
+  await writeFile(join(dir, "package.json"), JSON.stringify({ workspaces: ["packages/*"] }));
+  for (const member of members) {
+    await mkdir(join(dir, "packages", member), { recursive: true });
+    await writeFile(join(dir, "packages", member, "tsconfig.json"), "{}\n");
+  }
 }
 
 async function setupTsconfig(withTypecheck?: string): Promise<void> {
@@ -364,6 +478,44 @@ describe("runTscInit", () => {
     expect(outcome.clean).toBe(false);
     const text = await readFile(join(dir, ".dev-framework.yml"), "utf8");
     expect(text).toContain("findings: false");
+  });
+
+  it("wires -p pinning on a single-project tree", async () => {
+    await setupTsconfig();
+    const outcome = await runTscInit(dir, happyRun(TSC_ERROR));
+    expect(outcome.clean).toBe(false);
+    expect(await readFile(join(dir, ".dev-framework.yml"), "utf8")).toContain(
+      "tsc --noEmit --pretty false -p tsconfig.json",
+    );
+  });
+
+  it("refuses a multi-project tree, writing nothing", async () => {
+    await setupMonorepo(["a"]);
+    const outcome = await runTscInit(dir, happyRun(TSC_ERROR));
+    expect(outcome.clean).toBe(true);
+    expect(outcome.handoff).toBe(true);
+    const text = outcome.lines.join("\n");
+    expect(text).toContain("2 tsconfig projects");
+    expect(text).toContain("packages/a/tsconfig.json");
+    expect(text).toContain("Nothing written");
+    await expect(stat(join(dir, ".dev-framework.yml"))).rejects.toThrow();
+  });
+
+  it("refuses when root sibling configs make it multi-project", async () => {
+    await writeFile(join(dir, "tsconfig.json"), "{}\n");
+    await writeFile(join(dir, "tsconfig.tui.json"), "{}\n");
+    const outcome = await runTscInit(dir, happyRun(""));
+    expect(outcome.clean).toBe(true);
+    expect(outcome.lines.join("\n")).toContain("2 tsconfig projects");
+    await expect(stat(join(dir, ".dev-framework.yml"))).rejects.toThrow();
+  });
+
+  it("caps a long project list in the refusal", async () => {
+    const members = Array.from({ length: 12 }, (_, i) => `pkg${i}`);
+    await setupMonorepo(members);
+    const outcome = await runTscInit(dir, happyRun(""));
+    expect(outcome.clean).toBe(true);
+    expect(outcome.lines.join("\n")).toContain("more");
   });
 
   it("writes nothing on a cancelled trial", async () => {
@@ -555,8 +707,8 @@ describe("runTscInit refresh", () => {
       "gate:",
       "  attribution:",
       `    findings: ${findings}`,
-      "    check: tsc --noEmit --pretty false",
-      "    producer: tsc --noEmit --pretty false",
+      "    check: tsc --noEmit --pretty false -p tsconfig.json",
+      "    producer: tsc --noEmit --pretty false -p tsconfig.json",
       "    format: tsc",
       "",
     ].join("\n");
