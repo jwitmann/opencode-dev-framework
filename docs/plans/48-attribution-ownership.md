@@ -33,11 +33,14 @@ optional.
 
 Core keeps: block zod schema (config validation cannot leave core
 without circularity), translator + flow + evaluator registries, the
-gate-time guard + verdict fold, blame/split *policy* application,
-adapters (dispatch, never import implementations), verify/status/
-profile, and everything non-attribution. Companion owns: all
-translators (already), all three init flows, the shared init
-machinery (`attribution-init.ts` — travels with its only
+gate-time guard + verdict fold (blame/split semantics unchanged;
+their computation travels, the fold stays), shared pure primitives
+(`findingKey`, blame parsing helpers — single source in core,
+imported by the companion; producer-agnostic utilities, not feature
+code), adapters (dispatch, never import implementations),
+verify/status/profile, and everything non-attribution. Companion
+owns: all translators (already), all three init flows, the shared
+init machinery (`attribution-init.ts` — travels with its only
 consumers), and the analysis bulk (below). Duty line, stated once:
 the companion computes attribution mappings (mechanical); core owns
 verdict policy (thresholds: any-own-fails, all-foreign-notes) —
@@ -88,11 +91,12 @@ wins, lookup returns undefined when absent, never throws.
 
 Adapter rewire (×3 hosts, same pattern each): replace static/dynamic
 imports of `run*InitCommand` and `parse*InitArgs` with registry
-lookup at command-run time. All host-specific wrapping stays
-byte-identical: toasts, delivery, `checkAlive`, reload, session
-scoping, refusal text. Only the flow source changes (import →
-lookup). Core flows self-register on import during this slice, so
-behavior is unchanged and the existing suites prove it.
+lookup at command-run time. Adapter setup retains the (now
+side-effect-only) flow imports during this slice, so registration
+still happens and behavior is unchanged — the existing suites prove
+it. All host-specific wrapping stays byte-identical: toasts,
+delivery, `checkAlive`, reload, session scoping, refusal text. Only
+the flow source changes (import → lookup).
 
 Harness wrapper (thin, stays): the guard
 (`attributionArmed && producer`) plus evaluator lookup plus the
@@ -129,7 +133,14 @@ dependence (core actively probes rather than passively hoping).
 Register each `df-init-*` host command only when its flow is present
 in the registry afterward. Probe-miss registers nothing and throws
 nothing. Module cache makes the probe a no-op when the host already
-loaded the companion.
+loaded the companion. Build-time verification (load-bearing for the
+whole visibility feature): prove package-name resolution from core's
+runtime on a real host install — not just the monorepo, where
+workspaces make everything resolvable. If the host loader cannot
+resolve the companion package, fall back to a registry-presence
+check with a documented load-order requirement (companion first):
+same absence semantics, weaker guarantee. Record which one held and
+where.
 
 Help generation: `core/format-status.ts` (and the TUI help modal —
 audit `tui.tsx`) builds the init-command list from registered flows
@@ -145,18 +156,19 @@ flow tests green; core suite: minus moved files, still green.
 Companion implements `AttributionEvaluator`: run producer through
 the passed `run`, translate via the registry, acquire/parse blame,
 compute the own/foreign/unattributable split, return labels. Core
-harness keeps guard + lookup + fold — verdict policy untouched,
-entry-namespaced keys and notice assembly unchanged in behavior
-(Plan 47 later generalizes keys per entry; this slice preserves
-them byte-identical).
+harness keeps guard + lookup + fold — verdict policy untouched;
+finding/notice keys stay un-namespaced and notice assembly stays
+byte-identical (Plan 47 adds entry namespacing later).
 
 Parity requirement (the slice's proof): same fixture, same verdict
 before and after. The moved suites passing unchanged plus adapter
 gate tests repointed at the evaluator *are* the parity proof — any
 verdict difference fails the gate. Fail-before tests: evaluator
-absent mid-gate with a wired block → today's no-translator path
-(not a throw, not silent green); evaluator throws mid-gate →
-fail-closed (gate blocks), same as a crashing producer today.
+absent mid-gate with a wired block → falls through to block on the
+check's original merits, exactly as today's unregistered-format
+path (`harness.ts:2357-2367`): not a throw, not silent green.
+Evaluator throws mid-gate → fail-closed (gate blocks), same as a
+crashing producer today.
 
 ## 6. Slice 4 — docs + live matrix
 
@@ -177,7 +189,9 @@ fail-closed (gate blocks), same as a crashing producer today.
 dup hit as a real finding), `typecheck` (both packages, including
 cross-package interface conformance), `test` (both suites), `build`
 (both `dist/`s). One full gate run per finished slice batch, log
-saved and reused for views. Fresh review artifact per change batch
+saved and reused for views. Each slice commits independently
+revertible (slices 2–3 are delete+add moves; revert = move back,
+suites prove it). Fresh review artifact per change batch
 with the battery ledger; docs-only batches get `lint:md` only.
 
 ## 8. Sequencing
