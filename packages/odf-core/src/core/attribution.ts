@@ -15,8 +15,9 @@
  * init flow registry (one entry per `/df-init-*` producer flow; slice
  * 2 moved all producer flows to the companion, which registers on
  * import — core holds only the registries) and the evaluator registry
- * (gate-time analysis behind a single-slot port; absent means the
- * inline body owns the verdict).
+ * (gate-time analysis behind a single-slot port; slice 3 moved the
+ * analysis to the companion evaluator, so absent means no analysis to
+ * fold — the gate falls through to the check's original merits).
  * Both are Map-backed like the translator registry (last registration
  * wins); unlike the translator consume path, which throws on unknown
  * format, these lookups return undefined when absent and never throw.
@@ -205,6 +206,20 @@ export interface AttributionAnalysis {
    * nothing), so evaluators report them honestly instead of guessing.
    */
   unattributable: Finding[];
+  /**
+   * Blame info keyed by `blameLineKey`, as `blameFindings` returns it.
+   * The harness renders finding rows through the same formatter as the
+   * retired inline path, so the evaluator must carry the blame map
+   * along — without it the notice/block assembly would silently lose
+   * its blame annotations.
+   */
+  blame: Map<string, BlameInfo>;
+  /**
+   * `findingKey` raced set, as `blameFindings` returns it. Carried for
+   * the same rendering reason (the diagnosis formatter reads it
+   * directly; the split rule was already applied by the evaluator).
+   */
+  raced: Set<string>;
 }
 
 /**
@@ -228,6 +243,18 @@ export interface AttributionEvaluator {
     format: string;
     /** Worktree-relative changed files at gate time (a copy; do not retain). */
     changedFiles: string[];
+    /**
+     * Worktree root: cwd for the producer and blame runs, containment
+     * base for blame. The retired inline body used the harness's
+     * directory; the evaluator needs the same root.
+     */
+    directory: string;
+    /**
+     * Session start in milliseconds (the harness's `sessionStartedAt`).
+     * The split rule samples author-time against it in whole seconds;
+     * the evaluator floors it the same way the inline body did.
+     */
+    sessionStartedAt: number;
     /** Host command runner. */
     run: RunCommand;
     /** Abort signal, where the host exposes one. */
@@ -403,6 +430,67 @@ export interface FindingSplit {
 /** Absurd spans fail closed instead of looping the blame map. */
 const MAX_ATTRIBUTED_SPAN_LINES = 10_000;
 
+/** Per-finding attribution verdict: the rule both split views share. */
+export type FindingLabel = "own" | "foreign" | "unattributable";
+
+/**
+ * Label one finding by blame author-time against session start
+ * (seconds precision; ties → session). The whole region is sampled —
+ * a session-attributed line makes the finding session-attributed, so
+ * a session appending lines to a legacy block cannot hide behind the
+ * legacy start line. Positive session evidence (uncommitted lines,
+ * author-time 0, or author-time at/after session start) dominates:
+ * the finding is `own`. Otherwise missing blame, negative
+ * (synthesized unblamable) author-times, raced regions, or absurd
+ * spans mean the finding could not be attributed —
+ * `unattributable` (fail-closed: unattributed proves nothing). Only
+ * a fully blamed region older than the session is `foreign`.
+ */
+export function labelFinding(
+  finding: Finding,
+  blame: Map<string, BlameInfo>,
+  raced: Set<string>,
+  sessionStartSec: number,
+): FindingLabel {
+  if (raced.has(findingKey(finding))) return "unattributable";
+  if (finding.endLine - finding.startLine > MAX_ATTRIBUTED_SPAN_LINES) return "unattributable";
+  let unattributed = false;
+  for (let line = finding.startLine; line <= finding.endLine; line += 1) {
+    const info = blame.get(blameLineKey(finding.path, line));
+    if (info === undefined || info.authorTime < 0) {
+      unattributed = true;
+      continue;
+    }
+    if (info.authorTime === 0 || info.authorTime >= sessionStartSec) return "own";
+  }
+  return unattributed ? "unattributable" : "foreign";
+}
+
+/**
+ * Three-way split for the evaluator contract: session-attributed
+ * findings as `own`, predating findings as `foreign`, could-not-
+ * attribute findings as `unattributable`. Buckets preserve finding
+ * order. `own` plus `unattributable` is exactly the `session` set
+ * `splitFindings` computes — the rule lives in `labelFinding`, once.
+ */
+export function splitFindingsLabeled(
+  findings: Finding[],
+  blame: Map<string, BlameInfo>,
+  raced: Set<string>,
+  sessionStartSec: number,
+): { own: Finding[]; foreign: Finding[]; unattributable: Finding[] } {
+  const own: Finding[] = [];
+  const foreign: Finding[] = [];
+  const unattributable: Finding[] = [];
+  for (const finding of findings) {
+    const label = labelFinding(finding, blame, raced, sessionStartSec);
+    if (label === "own") own.push(finding);
+    else if (label === "foreign") foreign.push(finding);
+    else unattributable.push(finding);
+  }
+  return { own, foreign, unattributable };
+}
+
 /**
  * Split findings by blame author-time against session start (seconds
  * precision; ties → session). Policy: the whole region is sampled —
@@ -423,23 +511,9 @@ export function splitFindings(
   const session: Finding[] = [];
   const foreign: Finding[] = [];
   for (const finding of findings) {
-    if (raced.has(findingKey(finding))) {
-      session.push(finding);
-      continue;
-    }
-    if (finding.endLine - finding.startLine > MAX_ATTRIBUTED_SPAN_LINES) {
-      session.push(finding);
-      continue;
-    }
-    let isForeign = true;
-    for (let line = finding.startLine; line <= finding.endLine; line += 1) {
-      const info = blame.get(blameLineKey(finding.path, line));
-      if (info === undefined || info.authorTime <= 0 || info.authorTime >= sessionStartSec) {
-        isForeign = false;
-        break;
-      }
-    }
-    (isForeign ? foreign : session).push(finding);
+    (labelFinding(finding, blame, raced, sessionStartSec) === "foreign" ? foreign : session).push(
+      finding,
+    );
   }
   return { session, foreign };
 }

@@ -92,7 +92,7 @@ describe("attribution evaluator registry", () => {
   // prove the default on a re-imported registry instead of the
   // file's own history — and leave the static instance pristine for
   // the harness tests below, which require no evaluator.
-  it("is absent by default (inline analysis owns the verdict)", async () => {
+  it("is absent by default (no analysis without an evaluator)", async () => {
     vi.resetModules();
     const fresh = await import("../src/core/attribution.js");
     expect(fresh.getAttributionEvaluator()).toBeUndefined();
@@ -101,8 +101,15 @@ describe("attribution evaluator registry", () => {
   it("last registration wins", async () => {
     vi.resetModules();
     const fresh = await import("../src/core/attribution.js");
-    const first = { evaluate: async () => ({ own: [], foreign: [], unattributable: [] }) };
-    const second = { evaluate: async () => ({ own: [], foreign: [], unattributable: [] }) };
+    const empty = () => ({
+      own: [],
+      foreign: [],
+      unattributable: [],
+      blame: new Map(),
+      raced: new Set(),
+    });
+    const first = { evaluate: async () => empty() };
+    const second = { evaluate: async () => empty() };
     fresh.registerAttributionEvaluator(first);
     fresh.registerAttributionEvaluator(second);
     expect(fresh.getAttributionEvaluator()).toBe(second);
@@ -170,7 +177,13 @@ describe("flow lookup dispatch (adapter handler mechanism)", () => {
   });
 });
 
-// -- Harness inline path (no evaluator registered in this file) --------
+// -- Harness evaluator-absent path (no evaluator registered in this file) --
+// Slice-3 fail-before: with no evaluator there is no analysis to fold,
+// so a wired block falls through to the gate's original merits —
+// exactly like today's unregistered-format path. Not a throw, not
+// silent green, and the producer never runs (nothing would consume its
+// output). The same all-foreign fixture the inline path used to pass
+// is the discriminating case: it passed before, it blocks after.
 
 registerFindingTranslator("odf-test-seam", (stdout) => {
   const text = stdout.trim();
@@ -242,7 +255,7 @@ function seamDeps(
   resultFor: (command: string[]) => Partial<CommandResult>,
   sessionID: string,
 ) {
-  const { run } = stubRun(resultFor);
+  const { calls, run } = stubRun(resultFor);
   const { entries, log } = stubLog();
   const tracker = createChangedFileTracker();
   tracker.add("src/a.ts");
@@ -272,6 +285,7 @@ function seamDeps(
       log,
       sessionStartedAt: () => Date.now(),
     },
+    calls,
     entries,
   };
 }
@@ -290,7 +304,7 @@ function seamResultFor(stdout: string, authorTime: number) {
   };
 }
 
-describe("harness inline path (no evaluator)", () => {
+describe("harness evaluator-absent path (no evaluator)", () => {
   let dir: string;
 
   beforeEach(async () => {
@@ -303,28 +317,29 @@ describe("harness inline path (no evaluator)", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  it("passes when every finding predates the session", async () => {
-    const { deps, entries } = seamDeps(
+  it("blocks on the check's merits without running the producer", async () => {
+    const { deps, calls, entries } = seamDeps(
       dir,
       seamResultFor("seam-old.ts:3: SEAM001 ancient\n", 1000),
-      "seam-inline-foreign",
+      "seam-absent-foreign",
     );
     const verdict = await evaluateCompletion(deps);
-    expect(verdict.decision).toBe("pass");
-    expect(entries.some((e) => e.message.includes("finding attribution"))).toBe(true);
+    expect(verdict.decision).toBe("blocked");
+    expect(verdict.summary).not.toContain("Session-attributed findings (blocking)");
+    expect(verdict.summary).not.toContain("do not block");
+    expect(entries.some((e) => e.message.includes("finding attribution"))).toBe(false);
+    expect(calls.some((c) => c.command[0] === "odf-test-seam-producer")).toBe(false);
   });
 
-  it("blocks when a finding is session-attributed", async () => {
+  it("blocks on the check's merits for session-attributed output", async () => {
     const authorTime = Math.floor(Date.now() / 1000) + 100;
     const { deps } = seamDeps(
       dir,
       seamResultFor("seam-new.ts:3: SEAM002 fresh\n", authorTime),
-      "seam-inline-own",
+      "seam-absent-own",
     );
-    // The blame stub answers for any path; the finding above is the
-    // session one (future author-time always beats session start).
     const verdict = await evaluateCompletion(deps);
     expect(verdict.decision).toBe("blocked");
-    expect(verdict.summary).toContain("Session-attributed findings (blocking)");
+    expect(verdict.summary).not.toContain("Session-attributed findings (blocking)");
   });
 });

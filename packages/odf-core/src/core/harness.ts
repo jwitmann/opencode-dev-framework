@@ -24,15 +24,12 @@ import { basename, isAbsolute, join, normalize, relative, resolve } from "node:p
 import {
   AttributionError,
   type BlameInfo,
-  blameFindings,
   blameLineKey,
   type Finding,
   type FindingSplit,
   findingKey,
   formatForeignFinding,
   getAttributionEvaluator,
-  splitFindings,
-  translateProducerOutput,
 } from "./attribution.js";
 import {
   type BaselineEntry,
@@ -47,7 +44,7 @@ import {
   writeBaselineFile,
 } from "./baseline.js";
 import type { BlockStore, StuckSnapshot, StuckSnapshotStore } from "./block-store.js";
-import { compileGlobMatchers, splitCommand } from "./command-utils.js";
+import { compileGlobMatchers } from "./command-utils.js";
 import {
   ATTRIBUTION_STEP_NAME,
   type ChangedFileTracker,
@@ -2297,10 +2294,12 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
     }
   }
   // Session-scoped finding attribution (plan 41): on a still-blocking
-  // gate failure that includes the attribution check step, run the
-  // producer, translate, blame, and split. All foreign → pass with
-  // note (shared finalizer); any session-attributed → fall through
-  // to the normal block path with an appendix naming both groups.
+  // gate failure that includes the attribution check step, delegate the
+  // producer run, translate, blame, and split to the registered
+  // evaluator (plan 48 slice 3 — the harness only folds the result).
+  // All foreign → pass with note (shared finalizer); any
+  // session-attributed → fall through to the normal block path with an
+  // appendix naming both groups.
   // Blocking-path only, same conjunction as the baseline guard —
   // attribution must never waive review/preflight duties.
   let attributionAppendix = "";
@@ -2324,21 +2323,29 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
       let split: FindingSplit | undefined;
       let blameByLine = new Map<string, BlameInfo>();
       let raced = new Set<string>();
-      // Evaluator port (plan 48 slice 1): when a companion registers an
-      // evaluator it owns the run/translate/blame/split computation and
-      // the fold below renders the verdict. Absent, the inline body runs
-      // unchanged. Either way the downstream (notice vs block appendix)
-      // is byte-identical: split/blameByLine/raced are its only inputs.
+      // Evaluator port (plan 48 slice 3): the companion owns the
+      // run/translate/blame/split computation and the fold below
+      // renders the verdict. Absent, there is no analysis to fold, so
+      // the gate falls through to the check's original merits —
+      // exactly like the unregistered-format path. Either way the
+      // downstream (notice vs block appendix) is byte-identical:
+      // split/blameByLine/raced are its only inputs.
       const evaluator = getAttributionEvaluator();
-      if (evaluator !== undefined) {
+      if (evaluator === undefined) {
+        // No evaluator, no analysis: block on the gate's merits. Not a
+        // throw, not silent green — and the producer never runs,
+        // because nothing would consume its output.
+      } else {
         try {
           const analysis = await evaluator.evaluate({
             producer,
             // Interchange-convention default (plan 42); unregistered
             // values fail closed at the registry — the evaluator owns
-            // that refusal the same way the inline path does.
+            // that refusal the same way the inline path did.
             format: attribution.format ?? "sarif",
             changedFiles: [...changedFiles],
+            directory,
+            sessionStartedAt: sessionStart,
             run: deps.run,
             signal: deps.signal,
             timeout,
@@ -2351,63 +2358,23 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
           ) {
             // Empty analysis is contradictory state (a failed check
             // with zero findings proves nothing), never a pass — the
-            // evaluator-side equivalent of the inline EmptyFindingsError
-            // rule: fall through to block on the gate's original merits.
+            // evaluator-side equivalent of the retired inline
+            // EmptyFindingsError rule: fall through to block on the
+            // gate's original merits.
             split = undefined;
           } else {
             split = {
               session: [...analysis.own, ...analysis.unattributable],
               foreign: analysis.foreign,
             };
+            blameByLine = analysis.blame;
+            raced = analysis.raced;
           }
         } catch (error) {
           if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
-          // Evaluator failure fails closed like the inline
+          // Evaluator failure fails closed like the retired inline
           // unattributable path: block on the gate's original merits.
           // Unknown errors still throw.
-          if (!(error instanceof AttributionError)) throw error;
-          split = undefined;
-        }
-      } else {
-        try {
-          const producerResult = await deps.run(splitCommand(producer), {
-            cwd: directory,
-            timeout,
-            signal: deps.signal,
-          });
-          if (isAbortedSignal(deps.signal) || producerResult.cancelled === true) {
-            return cancelled(changedFiles);
-          }
-          if (!producerResult.timedOut) {
-            // Exit code is ignored (0 and 1 both carry findings) — parse
-            // regardless. Timeout skips attribution: parsing partial
-            // output could under-report and wrongly clear a session
-            // finding (that skip is what keeps this fail-closed).
-            const findings = translateProducerOutput(
-              producerResult.stdout,
-              // Interchange-convention default (plan 42); unregistered
-              // values fail closed at the registry.
-              attribution.format ?? "sarif",
-            );
-            const blamed = await blameFindings(deps.run, directory, findings, timeout, deps.signal);
-            if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
-            blameByLine = blamed.blame;
-            raced = blamed.raced;
-            split = splitFindings(
-              findings,
-              blamed.blame,
-              blamed.raced,
-              Math.floor(sessionStart / 1000),
-            );
-          }
-        } catch (error) {
-          if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
-          // Unattributable (unknown format, unparseable output, blame
-          // failure, non-git) — and valid-but-empty output
-          // (EmptyFindingsError, a subclass): a failed check with zero
-          // translatable findings is contradictory state, so all fall
-          // through to block on the gate's original merits. Unknown
-          // errors still throw.
           if (!(error instanceof AttributionError)) throw error;
           split = undefined;
         }

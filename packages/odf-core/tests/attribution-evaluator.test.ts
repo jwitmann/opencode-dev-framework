@@ -44,13 +44,29 @@ type EvaluatorBehavior =
   | { kind: "analysis"; analysis: AttributionAnalysis }
   | { kind: "throw"; error: unknown };
 
+function stubAnalysis(
+  own: Finding[],
+  foreign: Finding[],
+  unattributable: Finding[],
+): AttributionAnalysis {
+  return { own, foreign, unattributable, blame: new Map(), raced: new Set() };
+}
+
 let behavior: EvaluatorBehavior = {
   kind: "analysis",
-  analysis: { own: [], foreign: [], unattributable: [] },
+  analysis: stubAnalysis([], [], []),
 };
 
 let seenInput:
-  | { producer: string; format: string; changedFiles: string[]; hasRun: boolean; timeout: number }
+  | {
+      producer: string;
+      format: string;
+      changedFiles: string[];
+      directory: string;
+      sessionStartedAt: number;
+      hasRun: boolean;
+      timeout: number;
+    }
   | undefined;
 
 let abortDuringEvaluate: (() => void) | undefined;
@@ -61,6 +77,8 @@ registerAttributionEvaluator({
       producer: input.producer,
       format: input.format,
       changedFiles: input.changedFiles,
+      directory: input.directory,
+      sessionStartedAt: input.sessionStartedAt,
       hasRun: typeof input.run === "function",
       timeout: input.timeout,
     };
@@ -123,7 +141,7 @@ describe("harness evaluator path", () => {
     abortDuringEvaluate = undefined;
     behavior = {
       kind: "analysis",
-      analysis: { own: [], foreign: [], unattributable: [] },
+      analysis: stubAnalysis([], [], []),
     };
   });
 
@@ -170,13 +188,15 @@ describe("harness evaluator path", () => {
   it("passes the producer, format, changed files, and timeout through to the evaluator", async () => {
     behavior = {
       kind: "analysis",
-      analysis: { own: [], foreign: [FOREIGN_FINDING], unattributable: [] },
+      analysis: stubAnalysis([], [FOREIGN_FINDING], []),
     };
     const { deps } = drive("seam-eval-input", 137);
     await evaluateCompletion(deps);
     expect(seenInput?.producer).toBe(EVAL_PRODUCER);
     expect(seenInput?.format).toBe("odf-test-eval");
     expect(seenInput?.changedFiles).toContain("src/a.ts");
+    expect(seenInput?.directory).toBe(deps.directory);
+    expect(seenInput?.sessionStartedAt).toBeGreaterThan(0);
     expect(seenInput?.hasRun).toBe(true);
     expect(seenInput?.timeout).toBe(137);
   });
@@ -184,7 +204,7 @@ describe("harness evaluator path", () => {
   it("never reruns the producer when the evaluator owns the analysis", async () => {
     behavior = {
       kind: "analysis",
-      analysis: { own: [], foreign: [FOREIGN_FINDING], unattributable: [] },
+      analysis: stubAnalysis([], [FOREIGN_FINDING], []),
     };
     const { deps, calls } = drive("seam-eval-norun");
     await evaluateCompletion(deps);
@@ -194,7 +214,7 @@ describe("harness evaluator path", () => {
   it("passes when every finding is foreign", async () => {
     behavior = {
       kind: "analysis",
-      analysis: { own: [], foreign: [FOREIGN_FINDING], unattributable: [] },
+      analysis: stubAnalysis([], [FOREIGN_FINDING], []),
     };
     const { deps, entries } = drive("seam-eval-foreign");
     const verdict = await evaluateCompletion(deps);
@@ -208,7 +228,7 @@ describe("harness evaluator path", () => {
     // inline EmptyFindingsError rule.
     behavior = {
       kind: "analysis",
-      analysis: { own: [], foreign: [], unattributable: [] },
+      analysis: stubAnalysis([], [], []),
     };
     const { deps } = drive("seam-eval-empty");
     const verdict = await evaluateCompletion(deps);
@@ -219,7 +239,7 @@ describe("harness evaluator path", () => {
   it("blocks when a finding is session-attributed", async () => {
     behavior = {
       kind: "analysis",
-      analysis: { own: [OWN_FINDING], foreign: [FOREIGN_FINDING], unattributable: [] },
+      analysis: stubAnalysis([OWN_FINDING], [FOREIGN_FINDING], []),
     };
     const { deps } = drive("seam-eval-own");
     const verdict = await evaluateCompletion(deps);
@@ -230,7 +250,7 @@ describe("harness evaluator path", () => {
   it("folds unattributable findings into the session block", async () => {
     behavior = {
       kind: "analysis",
-      analysis: { own: [], foreign: [], unattributable: [OWN_FINDING] },
+      analysis: stubAnalysis([], [], [OWN_FINDING]),
     };
     const { deps } = drive("seam-eval-unattr");
     const verdict = await evaluateCompletion(deps);
@@ -260,7 +280,7 @@ describe("harness evaluator path", () => {
     abortDuringEvaluate = () => controller.abort();
     behavior = {
       kind: "analysis",
-      analysis: { own: [OWN_FINDING], foreign: [], unattributable: [] },
+      analysis: stubAnalysis([OWN_FINDING], [], []),
     };
     const { deps } = drive("seam-eval-abort");
     const verdict = await evaluateCompletion({ ...deps, signal: controller.signal });

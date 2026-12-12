@@ -6,13 +6,16 @@ import {
   AttributionError,
   type BlameInfo,
   blameFindings,
+  blameLineKey,
   EmptyFindingsError,
   type Finding,
   formatForeignFinding,
   normalizeColumns,
   parseBlamePorcelain,
+  registerAttributionEvaluator,
   registerFindingTranslator,
   splitFindings,
+  splitFindingsLabeled,
   translateProducerOutput,
 } from "../src/core/attribution";
 import { createBlockStore, createStuckSnapshotStore } from "../src/core/block-store";
@@ -170,6 +173,65 @@ describe("split rule (canned author-times — the genuine fail-before)", () => {
     const { session, foreign } = splitFindings(span, old, new Set(), 1000);
     expect(session).toHaveLength(0);
     expect(foreign).toHaveLength(1);
+  });
+});
+
+describe("splitFindingsLabeled (three-way view of the same rule)", () => {
+  const findings = [findingAt("app.py", 5), findingAt("legacy.py", 2)];
+  const blame = new Map<string, BlameInfo>([
+    ["app.py:5", { authorTime: 2000, commit: "abc123" }],
+    ["legacy.py:2", { authorTime: 500, commit: "def456" }],
+  ]);
+
+  it("labels session-proof as own, older blame as foreign", () => {
+    const { own, foreign, unattributable } = splitFindingsLabeled(findings, blame, new Set(), 1000);
+    expect(own.map((f) => f.path)).toEqual(["app.py"]);
+    expect(foreign.map((f) => f.path)).toEqual(["legacy.py"]);
+    expect(unattributable).toHaveLength(0);
+  });
+
+  it("labels missing blame as unattributable, not foreign", () => {
+    const { own, foreign, unattributable } = splitFindingsLabeled(
+      findings,
+      new Map(),
+      new Set(),
+      1000,
+    );
+    expect(own).toHaveLength(0);
+    expect(foreign).toHaveLength(0);
+    expect(unattributable.map((f) => f.path)).toEqual(["app.py", "legacy.py"]);
+  });
+
+  it("session evidence dominates partial blame gaps", () => {
+    const span = [findingAt("mix.py", 10, 12)];
+    const mixed = new Map<string, BlameInfo>([
+      ["mix.py:10", { authorTime: 2000, commit: "new" }],
+      ["mix.py:12", { authorTime: 500, commit: "old" }],
+    ]);
+    const { own, foreign, unattributable } = splitFindingsLabeled(span, mixed, new Set(), 1000);
+    expect(own).toHaveLength(1);
+    expect(foreign).toHaveLength(0);
+    expect(unattributable).toHaveLength(0);
+  });
+
+  it("uncommitted lines (author-time 0) are own, negative times unattributable", () => {
+    const uncommitted = new Map<string, BlameInfo>([
+      ["app.py:5", { authorTime: 0, commit: "0".repeat(40) }],
+    ]);
+    const negative = new Map<string, BlameInfo>([["app.py:5", { authorTime: -1, commit: "" }]]);
+    expect(
+      splitFindingsLabeled([findingAt("app.py", 5)], uncommitted, new Set(), 1000).own,
+    ).toHaveLength(1);
+    expect(
+      splitFindingsLabeled([findingAt("app.py", 5)], negative, new Set(), 1000).unattributable,
+    ).toHaveLength(1);
+  });
+
+  it("own plus unattributable is exactly the splitFindings session set", () => {
+    const { session } = splitFindings(findings, blame, new Set(["legacy.py:2-2"]), 1000);
+    const labeled = splitFindingsLabeled(findings, blame, new Set(["legacy.py:2-2"]), 1000);
+    expect(new Set([...labeled.own, ...labeled.unattributable])).toEqual(new Set(session));
+    expect(labeled.foreign).toHaveLength(0);
   });
 });
 
@@ -424,8 +486,54 @@ describe("harness attribution (plan 41)", () => {
   const OLD_COMMIT = "f".repeat(40);
   const NEW_COMMIT = "a".repeat(40);
 
+  // Plan 48 slice 3: the analysis body moved to the companion
+  // evaluator, so these harness tests program to the port — a mutable
+  // stub evaluator, test-registered, never the moved one. Label
+  // fixtures go through the `test-sarif` translator directly, so the
+  // fold sees byte-identical Finding objects; blame maps mirror the
+  // retired porcelain shape per line. The fixture→labels direction is
+  // pinned by the companion evaluator suite on the same fixtures.
+  let evalLabels: { own: Finding[]; foreign: Finding[]; unattributable: Finding[] } = {
+    own: [],
+    foreign: [],
+    unattributable: [],
+  };
+  let evalBlame = new Map<string, BlameInfo>();
+  let evalRaced = new Set<string>();
+
+  registerAttributionEvaluator({
+    evaluate: async () => ({
+      own: evalLabels.own,
+      foreign: evalLabels.foreign,
+      unattributable: evalLabels.unattributable,
+      blame: evalBlame,
+      raced: evalRaced,
+    }),
+  });
+
+  function resetEvaluator(): void {
+    evalLabels = { own: [], foreign: [], unattributable: [] };
+    evalBlame = new Map();
+    evalRaced = new Set();
+  }
+
+  /** Findings exactly as the `test-sarif` translator builds them. */
+  function translated(results: ReturnType<typeof sarifFinding>[]): Finding[] {
+    return translateProducerOutput(sarifDoc(results), "test-sarif");
+  }
+
+  /** Blame map mirroring the retired porcelain shape, per line. */
+  function blamed(lines: { path: string; line: number; time: number; commit: string }[]) {
+    const map = new Map<string, BlameInfo>();
+    for (const { path, line, time, commit } of lines) {
+      map.set(blameLineKey(path, line), { authorTime: time, commit });
+    }
+    return map;
+  }
+
   let dir = "";
   afterEach(async () => {
+    resetEvaluator();
     if (dir !== "") await rm(dir, { recursive: true, force: true });
     dir = "";
   });
@@ -449,21 +557,6 @@ describe("harness attribution (plan 41)", () => {
     return JSON.stringify({ version: "2.1.0", runs: [{ results }] });
   }
 
-  function porcelain(lines: { line: number; time: number; commit: string }[]): string {
-    return `${lines
-      .map(({ line, time, commit }) =>
-        [
-          `${commit} 1 ${line} 1`,
-          "author Test",
-          `author-time ${time}`,
-          "filename f",
-          "\tcode",
-          "",
-        ].join("\n"),
-      )
-      .join("\n")}\n`;
-  }
-
   interface LogEntry {
     level: LogLevel;
     message: string;
@@ -473,9 +566,6 @@ describe("harness attribution (plan 41)", () => {
   async function build(
     opts: {
       files?: string[];
-      sarif?: string;
-      blame?: Map<string, string>;
-      producer?: { stdout?: string; exitCode?: number; timedOut?: boolean };
       sessionStart?: number | undefined;
       profile?: "standard" | "advisory";
       gitStatus?: string;
@@ -489,16 +579,11 @@ describe("harness attribution (plan 41)", () => {
       await writeFile(join(dir, file), "x = 1\n");
     }
     const calls: string[][] = [];
+    // The stub evaluator never runs the producer or git blame — the run
+    // stub serves only the gate check plus the fold's own diagnostic
+    // git reads (status, rev-parse).
     const run: RunCommand = async (command) => {
       calls.push(command);
-      if (command[0] === "git" && command[1] === "blame") {
-        const path = command[command.length - 1];
-        const output = opts.blame?.get(path);
-        if (output === undefined) {
-          return { stdout: "", stderr: "no such path", exitCode: 128, timedOut: false };
-        }
-        return { stdout: output, stderr: "", exitCode: 0, timedOut: false };
-      }
       if (command[0] === "git" && command[1] === "rev-parse") {
         return opts.notARepo === true
           ? { stdout: "", stderr: "not a git repository", exitCode: 128, timedOut: false }
@@ -511,14 +596,6 @@ describe("harness attribution (plan 41)", () => {
       const joined = command.join(" ");
       if (joined === CHECK)
         return { stdout: "check failed", stderr: "", exitCode: 1, timedOut: false };
-      if (joined === PRODUCER) {
-        return {
-          stdout: opts.producer?.stdout ?? opts.sarif ?? "",
-          stderr: "",
-          exitCode: opts.producer?.exitCode ?? 0,
-          timedOut: opts.producer?.timedOut ?? false,
-        };
-      }
       return { stdout: "", stderr: "", exitCode: 0, timedOut: false };
     };
     const entries: LogEntry[] = [];
@@ -564,14 +641,9 @@ describe("harness attribution (plan 41)", () => {
   }
 
   it("all foreign → pass with note, state parity, dedupe silences the second warn", async () => {
-    const blame = new Map([
-      ["app.py", porcelain([{ line: 5, time: OLD_TIME, commit: OLD_COMMIT }])],
-    ]);
-    const built = await build({
-      sarif: sarifDoc([sarifFinding("app.py", 5)]),
-      blame,
-      sessionStart: SESSION_START_MS,
-    });
+    evalLabels = { own: [], foreign: translated([sarifFinding("app.py", 5)]), unattributable: [] };
+    evalBlame = blamed([{ path: "app.py", line: 5, time: OLD_TIME, commit: OLD_COMMIT }]);
+    const built = await build({ sessionStart: SESSION_START_MS });
     const first = await evaluateCompletion(built.deps);
     expect(first.decision).toBe("pass");
     if (first.decision === "pass") {
@@ -597,17 +669,16 @@ describe("harness attribution (plan 41)", () => {
   });
 
   it("mixed findings → block naming session findings, foreign as context", async () => {
-    const blame = new Map([
-      [
-        "mix.py",
-        porcelain([
-          { line: 2, time: OLD_TIME, commit: OLD_COMMIT },
-          { line: 9, time: NEW_TIME, commit: NEW_COMMIT },
-        ]),
-      ],
+    const [foreignFinding, ownFinding] = translated([
+      sarifFinding("mix.py", 2),
+      sarifFinding("mix.py", 9),
     ]);
-    const sarif = sarifDoc([sarifFinding("mix.py", 2), sarifFinding("mix.py", 9)]);
-    const built = await build({ files: ["mix.py"], sarif, blame, sessionStart: SESSION_START_MS });
+    evalLabels = { own: [ownFinding], foreign: [foreignFinding], unattributable: [] };
+    evalBlame = blamed([
+      { path: "mix.py", line: 2, time: OLD_TIME, commit: OLD_COMMIT },
+      { path: "mix.py", line: 9, time: NEW_TIME, commit: NEW_COMMIT },
+    ]);
+    const built = await build({ files: ["mix.py"], sessionStart: SESSION_START_MS });
     const verdict = await evaluateCompletion(built.deps);
     expect(verdict.decision).toBe("blocked");
     if (verdict.decision === "blocked") {
@@ -619,19 +690,19 @@ describe("harness attribution (plan 41)", () => {
   });
 
   it("unblamable file → blocked (fail-closed)", async () => {
-    const built = await build({
-      sarif: sarifDoc([sarifFinding("gone.py", 1)]),
-      blame: new Map(),
-      sessionStart: SESSION_START_MS,
-    });
+    evalLabels = {
+      own: [],
+      foreign: [],
+      unattributable: translated([sarifFinding("gone.py", 1)]),
+    };
+    const built = await build({ sessionStart: SESSION_START_MS });
     expect((await evaluateCompletion(built.deps)).decision).toBe("blocked");
   });
 
   it("untracked session finding → names the file and points at remedies", async () => {
+    evalLabels = { own: translated([sarifFinding("new.py", 1)]), foreign: [], unattributable: [] };
     const built = await build({
       files: ["new.py"],
-      sarif: sarifDoc([sarifFinding("new.py", 1)]),
-      blame: new Map(),
       gitStatus: "?? new.py\n",
       sessionStart: SESSION_START_MS,
     });
@@ -645,13 +716,10 @@ describe("harness attribution (plan 41)", () => {
   });
 
   it("tracked blamed session finding → no diagnosis sections, no repo probe", async () => {
-    const blame = new Map([
-      ["mix.py", porcelain([{ line: 9, time: NEW_TIME, commit: NEW_COMMIT }])],
-    ]);
+    evalLabels = { own: translated([sarifFinding("mix.py", 9)]), foreign: [], unattributable: [] };
+    evalBlame = blamed([{ path: "mix.py", line: 9, time: NEW_TIME, commit: NEW_COMMIT }]);
     const built = await build({
       files: ["mix.py"],
-      sarif: sarifDoc([sarifFinding("mix.py", 9)]),
-      blame,
       sessionStart: SESSION_START_MS,
     });
     const verdict = await evaluateCompletion(built.deps);
@@ -665,9 +733,8 @@ describe("harness attribution (plan 41)", () => {
   });
 
   it("non-git work tree → explicit sentence instead of blame-unavailable pile", async () => {
+    evalLabels = { own: translated([sarifFinding("app.py", 5)]), foreign: [], unattributable: [] };
     const built = await build({
-      sarif: sarifDoc([sarifFinding("app.py", 5)]),
-      blame: new Map(),
       notARepo: true,
       sessionStart: SESSION_START_MS,
     });
@@ -680,11 +747,12 @@ describe("harness attribution (plan 41)", () => {
   });
 
   it("unblamable files in a repo → no non-git sentence, no untracked section", async () => {
-    const built = await build({
-      sarif: sarifDoc([sarifFinding("gone.py", 1)]),
-      blame: new Map(),
-      sessionStart: SESSION_START_MS,
-    });
+    evalLabels = {
+      own: [],
+      foreign: [],
+      unattributable: translated([sarifFinding("gone.py", 1)]),
+    };
+    const built = await build({ sessionStart: SESSION_START_MS });
     const verdict = await evaluateCompletion(built.deps);
     expect(verdict.decision).toBe("blocked");
     if (verdict.decision === "blocked") {
@@ -693,66 +761,27 @@ describe("harness attribution (plan 41)", () => {
     }
   });
 
-  it("empty producer output → blocked (fail-closed)", async () => {
-    const built = await build({ sarif: "", blame: new Map(), sessionStart: SESSION_START_MS });
-    expect((await evaluateCompletion(built.deps)).decision).toBe("blocked");
-  });
+  // Empty and timed-out producer output are evaluator-internal now:
+  // the companion suite pins the translator-empty → throw and the
+  // timeout → throw directions, and the evaluator-seam suite pins
+  // empty-analysis → block and throw → block on the merits. Nothing
+  // fold-side remains to test here.
 
-  it("valid-but-empty producer output → blocked (fail-closed)", async () => {
-    const built = await build({
-      sarif: sarifDoc([]),
-      blame: new Map(),
-      sessionStart: SESSION_START_MS,
-    });
-    expect((await evaluateCompletion(built.deps)).decision).toBe("blocked");
-  });
-
-  it("producer exit 1 with valid SARIF still attributes", async () => {
-    const blame = new Map([
-      ["app.py", porcelain([{ line: 5, time: OLD_TIME, commit: OLD_COMMIT }])],
-    ]);
-    const built = await build({
-      sarif: sarifDoc([sarifFinding("app.py", 5)]),
-      blame,
-      sessionStart: SESSION_START_MS,
-      producer: { exitCode: 1 },
-    });
+  it("foreign labels → pass (producer outcome is the evaluator's business)", async () => {
+    evalLabels = { own: [], foreign: translated([sarifFinding("app.py", 5)]), unattributable: [] };
+    evalBlame = blamed([{ path: "app.py", line: 5, time: OLD_TIME, commit: OLD_COMMIT }]);
+    const built = await build({ sessionStart: SESSION_START_MS });
     expect((await evaluateCompletion(built.deps)).decision).toBe("pass");
   });
 
-  it("producer timeout → blocked (partial output must not clear)", async () => {
-    const blame = new Map([
-      ["app.py", porcelain([{ line: 5, time: OLD_TIME, commit: OLD_COMMIT }])],
-    ]);
-    const built = await build({
-      sarif: sarifDoc([sarifFinding("app.py", 5)]),
-      blame,
-      sessionStart: SESSION_START_MS,
-      producer: { timedOut: true },
-    });
-    expect((await evaluateCompletion(built.deps)).decision).toBe("blocked");
-  });
-
   it("advisory → pass, producer never invoked", async () => {
-    const built = await build({
-      profile: "advisory",
-      sarif: sarifDoc([sarifFinding("app.py", 5)]),
-      blame: new Map([["app.py", porcelain([{ line: 5, time: OLD_TIME, commit: OLD_COMMIT }])]]),
-      sessionStart: SESSION_START_MS,
-    });
+    const built = await build({ profile: "advisory", sessionStart: SESSION_START_MS });
     expect((await evaluateCompletion(built.deps)).decision).toBe("pass");
     expect(built.calls.some((c) => c.join(" ") === PRODUCER)).toBe(false);
   });
 
   it("missing session start → blocked (fail-closed)", async () => {
-    const blame = new Map([
-      ["app.py", porcelain([{ line: 5, time: OLD_TIME, commit: OLD_COMMIT }])],
-    ]);
-    const built = await build({
-      sarif: sarifDoc([sarifFinding("app.py", 5)]),
-      blame,
-      sessionStart: undefined,
-    });
+    const built = await build({ sessionStart: undefined });
     expect((await evaluateCompletion(built.deps)).decision).toBe("blocked");
   });
 });
