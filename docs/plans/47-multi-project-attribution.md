@@ -175,17 +175,19 @@ Future implementers inherit the evidence bar, generalized from Phase
 
 ## 10. Open questions
 
-1. Lost-project on refresh: refuse the write, or drop loudly with a
-   re-add path?
+None standing. Closed:
 
-(Closed at review: scope key form — directory prefix compiling through
-`compileGlobMatchers`, no second matcher. Closed in session: baselines
-are per-block-optional, not a second system — each block declares its
-own baseline or none, since tags grandfather (how old) while blame
-attributes (whose); green blocks need no baseline. No separate
-baselines plan. Closed in session: no per-block kill-switch question —
-`findings` already governs arming per block today, scope-intersection
-governs selection; the list replicates both, no new flag.)
+- Scope key form — directory prefix compiling through
+  `compileGlobMatchers`, no second matcher.
+- Baselines are per-block-optional, not a second system — each block
+  declares its own baseline or none (tags grandfather, blame
+  attributes; green blocks need no baseline). No separate plan.
+- No kill-switch question — `findings` governs arming, scope governs
+  selection; the list replicates both.
+- Lost-project on refresh — drop-if-gone (directory no longer exists:
+  removal is real, drop loudly, config converges), refuse-if-present
+  (directory exists but undiscoverable: discovery is broken, fail
+  closed).
 
 ## 11. Relation to prior work
 
