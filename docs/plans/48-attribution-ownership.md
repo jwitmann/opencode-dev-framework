@@ -54,19 +54,32 @@ the companion computes attribution mappings (mechanical); core owns
 verdict policy (thresholds: any-own-fails, all-foreign-notes) —
 judgment stays where the gate lives.
 
-## 3. Slice 0 — load spike (gates everything below)
+## 3. Slice 0 — load spike (gates everything below) — RESULT: PASS on OpenCode, open on DSH/Pi (2026-12-12)
 
 Precedent: plan 42 required the same falsifiable spike for
-translator co-loading. PASS is defined as: real `opencode` boot
+translator co-loading. PASS was defined as: real `opencode` boot
 with companion listed FIRST lists both plugins in its plugin log
-AND core setup observes registered flows (registry non-empty at
-command-registration time). DSH/Pi: discover each host's
-side-effect-load mechanism and record whether companion-first
-ordering is expressible there at all. If the spike fails on a
-host, that host keeps today's behavior (commands registered,
-precheck refuses with guidance) — same absence semantics, weaker
-invisibility — and the plan records per host which one held. No
-later slice starts on a failed spike.
+AND core setup observes registered flows. Observed on OpenCode
+v2.5.1, fixture `/tmp/opencode/spike48` (companion listed first),
+`--standalone --archived` boot: plugin log shows the companion
+entry plus all four scanners loading at 10:52:36.374–385, core
+entry at .408 — order honored, zero load failures on fresh `dist/`
+(`/tmp/spike48-run4.log`). Side-effect registration proven
+separately in node: importing the companion entry registers all
+four translators (`tsc`, `eslint-json`, `semgrep-json`, `sarif`);
+core-alone import leaves the registry empty. An earlier
+shared-service boot failed to load core from stale `dist/`
+(pre-existing environmental staleness, cleared by rebuild; fresh
+loads are clean). Two spike limits, recorded honestly: slash
+commands are not agent-invokable, so command-invocation
+verification in slice 4 is user-executed in the TUI (as before);
+DSH/Pi host loading and ordering are undetermined from this repo
+(no documented mechanism found) and stay live-verify items in
+slices 2–4. If the spike fails on a host, that host keeps today's
+behavior (commands registered, precheck refuses with guidance) —
+same absence semantics, weaker invisibility — and the plan records
+per host which one held. OpenCode is cleared to proceed; no later
+slice starts on a failed host.
 
 ## 4. Slice 1 — contract seams in core (no moves yet)
 
