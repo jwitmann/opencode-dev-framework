@@ -115,25 +115,29 @@ function`), and semgrep 1.189.0.
 
 In CI the gate commands below run anywhere — no host plugin needed.
 
-## Bootstrap (`/df-init-semgrep`)
+## Bootstrap
 
-The fastest way to wire all of the above: run `/df-init-semgrep` in the
-project (or `df init-semgrep [dir]` from a shell). It checks both
-preconditions first (companion translator registered, `semgrep`
-runnable — writing nothing unless they pass), detects local rules
-(`.semgrep/`, `.semgrep.yaml`, `.semgrep.yml`, `semgrep.yaml`,
-`semgrep.yml`, first hit wins, else registry-only `--config auto`),
-trial-runs the exact producer string through the real translator, and
-merges the attribution block — active on pass (including a clean
-tree: zero findings pass the trial), inert (`findings: false`
-with the reason as a comment) on failure. A starter example rule is
-scaffolded only when the project has no local rules and the trial
-passed. Safe to re-run: an already-wired project reports status
-instead of an unrequested rewrite. After tagging a release,
-`/df-init-semgrep --refresh` (or `df init-semgrep --refresh [dir]`
-from a shell) re-detects the release tag and local rules and
-rewrites the check/producer lines in place — findings and comments
-untouched; a failed trial leaves the existing block intact.
+One shape, three producers: run `/df-init-<producer>` in the project
+(or `df init-<producer> [dir]` from a shell). Each command checks
+preconditions first (companion translator registered, producer
+runnable — writing nothing unless they pass), trial-runs the exact
+producer string through the real translator, and merges the
+attribution block — active on pass (including a clean tree: zero
+findings pass the trial), inert (`findings: false` with the reason as
+a comment) on failure. Safe to re-run: an already-wired project
+reports status instead of an unrequested rewrite.
+`--refresh` (or `df init-<producer> --refresh [dir]` from a shell)
+re-detects and rewrites the check/producer lines in place — findings
+and comments untouched; a failed trial leaves the existing block
+intact.
+
+### `/df-init-semgrep`
+
+Detects local rules (`.semgrep/`, `.semgrep.yaml`, `.semgrep.yml`,
+`semgrep.yaml`, `semgrep.yml`, first hit wins, else registry-only
+`--config auto`). A starter example rule is scaffolded only when the
+project has no local rules and the trial passed. Refresh re-detects
+the release tag and local rules.
 Live-proven 2026-12-11 (semgrep 1.189.0): clean-tree trial passed
 with 0 findings through the real `sarif` translator, tag re-sync
 kept the gate active with the baseline pinned — worked end to end
@@ -141,22 +145,14 @@ in the [quiet-gate session](https://github.com/jwitmann/opencode-dev-framework/b
 and the same flow triaged 281 findings to zero before tagging in the
 [loaded-triage session](https://github.com/jwitmann/opencode-dev-framework/blob/main/docs/user/sessions/semgrep-loaded-triage.md).
 
-## Bootstrap (`/df-init-tsc`)
+### `/df-init-tsc`
 
-The tsc equivalent: run `/df-init-tsc` in the project (or
-`df init-tsc [dir]` from a shell). It checks preconditions first
-(companion translator registered for `tsc`, `tsconfig.json` present,
-`tsc` runnable — global, else project-local via `npx --no-install`),
-trial-runs `tsc --noEmit --pretty false` through the real translator,
-and merges the attribution block — active on pass, inert
-(`findings: false` with the reason as a comment) on failure. Safe to
-re-run: an already-wired project reports status instead of an
-unrequested rewrite. `/df-init-tsc --refresh` (or
-`df init-tsc --refresh [dir]`) re-detects (tsconfig, tsc resolution)
-and rewrites the check/producer lines in place. When the project
-already runs tsc as a plain `commands.typecheck` step, the command
-asks an open question: move it under `gate.attribution` so blame owns
-the verdict.
+Checks `tsconfig.json` present and `tsc` runnable (global, else
+project-local via `npx --no-install`), trial-runs
+`tsc --noEmit --pretty false` through the real translator. When the
+project already runs tsc as a plain `commands.typecheck` step, the
+command asks an open question: move it under `gate.attribution` so
+blame owns the verdict.
 
 ## Configuration
 
