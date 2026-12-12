@@ -175,9 +175,7 @@ Future implementers inherit the evidence bar, generalized from Phase
 
 ## 10. Open questions
 
-1. Per-block `findings:` kill-switch, or is scope-intersection enough
-   control?
-2. Lost-project on refresh: refuse the write, or drop loudly with a
+1. Lost-project on refresh: refuse the write, or drop loudly with a
    re-add path?
 
 (Closed at review: scope key form — directory prefix compiling through
@@ -185,7 +183,9 @@ Future implementers inherit the evidence bar, generalized from Phase
 are per-block-optional, not a second system — each block declares its
 own baseline or none, since tags grandfather (how old) while blame
 attributes (whose); green blocks need no baseline. No separate
-baselines plan.)
+baselines plan. Closed in session: no per-block kill-switch question —
+`findings` already governs arming per block today, scope-intersection
+governs selection; the list replicates both, no new flag.)
 
 ## 11. Relation to prior work
 
