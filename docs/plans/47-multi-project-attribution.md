@@ -232,8 +232,10 @@ the direction is settled):
   blocking session set, and absent session tracking fails closed
   (`harness.ts`: unattributable findings block). Pass-with-gap-named
   stays the rejected alternative for the detailed plan to confirm.
-- Baseline parameters per entry: tag/threshold/reporting surface,
-  and the state home.
+- Baseline parameters per entry: tag/threshold/reporting surface
+  still open; state home leans session-local/private (a resolved
+  commit is per-member refresh-time state, not committed data — cf.
+  runtime snapshots, block-store) for the detailed plan to confirm.
 - The rest is closed: scope form (prefix via shared matcher);
   baselines per-block-optional; no kill-switch question (`findings`
   governs arming, scope governs selection); refresh drop-if-gone /
