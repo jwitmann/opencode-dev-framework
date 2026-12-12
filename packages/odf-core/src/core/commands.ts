@@ -272,8 +272,38 @@ export async function dfIgnore(
   };
 }
 
-export interface DfInitSemgrepArgs {
+export interface DfInitArgs {
   refresh: boolean;
+}
+
+export type DfInitSemgrepArgs = DfInitArgs;
+
+export type DfInitTscArgs = DfInitArgs;
+
+export type DfInitEslintArgs = DfInitArgs;
+
+/**
+ * Shared `/df-init-*` argument parser (all harnesses pass their own
+ * argument shape). Bare wires when unwired and reports when already
+ * wired; `--refresh` re-detects and rewrites the check/producer lines
+ * of a wired block in place. Quote-aware via `splitCommand`, same as
+ * `parseBaselineArgs`. The bare command name is tolerated (some hosts
+ * include it in the raw input); anything else throws a readable error.
+ */
+export function parseInitArgs(rawInput: string, commandName: string): DfInitArgs {
+  const tokens = splitCommand(rawInput);
+  if (tokens[0] === commandName) tokens.shift();
+  const args: DfInitArgs = { refresh: false };
+  for (const token of tokens) {
+    if (token === "--refresh") {
+      args.refresh = true;
+    } else {
+      throw new Error(
+        `Unexpected /${commandName} argument "${token}". Usage: /${commandName} [--refresh]`,
+      );
+    }
+  }
+  return args;
 }
 
 /**
@@ -286,23 +316,7 @@ export interface DfInitSemgrepArgs {
  * input); anything else throws a readable error.
  */
 export function parseSemgrepInitArgs(rawInput: string): DfInitSemgrepArgs {
-  const tokens = splitCommand(rawInput);
-  if (tokens[0] === "df-init-semgrep") tokens.shift();
-  const args: DfInitSemgrepArgs = { refresh: false };
-  for (const token of tokens) {
-    if (token === "--refresh") {
-      args.refresh = true;
-    } else {
-      throw new Error(
-        `Unexpected /df-init-semgrep argument "${token}". Usage: /df-init-semgrep [--refresh]`,
-      );
-    }
-  }
-  return args;
-}
-
-export interface DfInitTscArgs {
-  refresh: boolean;
+  return parseInitArgs(rawInput, "df-init-semgrep");
 }
 
 /**
@@ -315,23 +329,7 @@ export interface DfInitTscArgs {
  * input); anything else throws a readable error.
  */
 export function parseTscInitArgs(rawInput: string): DfInitTscArgs {
-  const tokens = splitCommand(rawInput);
-  if (tokens[0] === "df-init-tsc") tokens.shift();
-  const args: DfInitTscArgs = { refresh: false };
-  for (const token of tokens) {
-    if (token === "--refresh") {
-      args.refresh = true;
-    } else {
-      throw new Error(
-        `Unexpected /df-init-tsc argument "${token}". Usage: /df-init-tsc [--refresh]`,
-      );
-    }
-  }
-  return args;
-}
-
-export interface DfInitEslintArgs {
-  refresh: boolean;
+  return parseInitArgs(rawInput, "df-init-tsc");
 }
 
 /**
@@ -344,19 +342,7 @@ export interface DfInitEslintArgs {
  * input); anything else throws a readable error.
  */
 export function parseEslintInitArgs(rawInput: string): DfInitEslintArgs {
-  const tokens = splitCommand(rawInput);
-  if (tokens[0] === "df-init-eslint") tokens.shift();
-  const args: DfInitEslintArgs = { refresh: false };
-  for (const token of tokens) {
-    if (token === "--refresh") {
-      args.refresh = true;
-    } else {
-      throw new Error(
-        `Unexpected /df-init-eslint argument "${token}". Usage: /df-init-eslint [--refresh]`,
-      );
-    }
-  }
-  return args;
+  return parseInitArgs(rawInput, "df-init-eslint");
 }
 
 export type BaselineAction = "print" | "write" | "prune";

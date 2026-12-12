@@ -119,22 +119,41 @@ describe("starterRuleFor", () => {
 describe("checkSemgrepBinary", () => {
   it("reports the version on success", async () => {
     const run = stubRun(() => SEMGREP_VERSION);
-    await expect(checkSemgrepBinary(run)).resolves.toEqual({ ok: true, version: "1.189.0" });
+    await expect(checkSemgrepBinary(dir, run)).resolves.toEqual({ ok: true, version: "1.189.0" });
+  });
+
+  it("probes in the target directory, not the process cwd", async () => {
+    const seen: Array<{ command: string[]; options?: unknown }> = [];
+    const run = (async (command: string[], options?: unknown) => {
+      seen.push({ command, options });
+      return SEMGREP_VERSION;
+    }) as RunCommand;
+    await checkSemgrepBinary(dir, run);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.command).toEqual(["semgrep", "--version"]);
+    expect(seen[0]?.options).toMatchObject({ cwd: dir });
   });
 
   it("fails closed on spawn errors, timeouts, and nonzero exits", async () => {
     await expect(
       checkSemgrepBinary(
+        dir,
         stubRun(() => {
           throw new Error("spawn ENOENT");
         }),
       ),
     ).resolves.toEqual({ ok: false, error: "spawn ENOENT" });
     await expect(
-      checkSemgrepBinary(stubRun(() => ({ ...SEMGREP_VERSION, timedOut: true }))),
+      checkSemgrepBinary(
+        dir,
+        stubRun(() => ({ ...SEMGREP_VERSION, timedOut: true })),
+      ),
     ).resolves.toEqual({ ok: false, error: expect.stringContaining("timed out") });
     await expect(
-      checkSemgrepBinary(stubRun(() => ({ ...SEMGREP_VERSION, exitCode: 1, stderr: "boom" }))),
+      checkSemgrepBinary(
+        dir,
+        stubRun(() => ({ ...SEMGREP_VERSION, exitCode: 1, stderr: "boom" })),
+      ),
     ).resolves.toEqual({ ok: false, error: expect.stringContaining("exit 1") });
   });
 });

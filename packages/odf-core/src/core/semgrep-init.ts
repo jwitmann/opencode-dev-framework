@@ -23,6 +23,7 @@ import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import {
   type AttributionBlockState,
+  type AttributionInitCommandDeps,
   type AttributionInitOutcome,
   type AttributionRefreshResult,
   type AttributionTrialResult,
@@ -31,12 +32,13 @@ import {
   readAttributionBlock,
   refreshAttributionBlock,
   runAttributionInitCommand,
+  runProducerInitFlow,
   translatorRegistered,
   trialRunProducer,
   writeAttributionBlock,
 } from "./attribution-init.js";
 import { detectProject } from "./detect.js";
-import { type CommandResult, isAbortedSignal, type RunCommand } from "./host.js";
+import type { CommandResult, RunCommand } from "./host.js";
 import { TRIAL_RUN_TIMEOUT_SECONDS } from "./installer.js";
 
 export { translatorRegistered };
@@ -74,13 +76,20 @@ export async function detectSemgrepRules(directory: string): Promise<string | nu
   return null;
 }
 
-/** `semgrep --version` through the host runner. Never throws. */
+/**
+ * `semgrep --version` through the host runner, in the target directory
+ * so monorepo use probes the right environment. Never throws.
+ */
 export async function checkSemgrepBinary(
+  directory: string,
   run: RunCommand,
 ): Promise<{ ok: true; version: string } | { ok: false; error: string }> {
   let result: CommandResult;
   try {
-    result = await run(["semgrep", "--version"], { timeout: TRIAL_RUN_TIMEOUT_SECONDS });
+    result = await run(["semgrep", "--version"], {
+      cwd: directory,
+      timeout: TRIAL_RUN_TIMEOUT_SECONDS,
+    });
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
@@ -244,120 +253,57 @@ export async function runSemgrepInit(
   run: RunCommand,
   opts: { signal?: AbortSignal; refresh?: boolean } = {},
 ): Promise<SemgrepInitOutcome> {
-  const lines: string[] = [];
-  const questions: string[] = [];
-  if (!translatorRegistered(SEMGREP_FORMAT)) {
-    return {
-      clean: true,
-      handoff: true,
-      lines: [
-        "df-init-semgrep: no translator is registered for format `sarif` — " +
-          "install the opencode-dev-framework-attribution companion (after core) and re-run. Nothing written.",
-      ],
-      questions,
-    };
-  }
-  const binary = await checkSemgrepBinary(run);
-  if (!binary.ok) {
-    return {
-      clean: true,
-      handoff: true,
-      lines: [
-        `df-init-semgrep: semgrep is not runnable (${binary.error}) — ` +
-          "install it (`pip install semgrep` or `brew install semgrep`) and re-run. Nothing written.",
-      ],
-      questions,
-    };
-  }
-  lines.push(`semgrep ${binary.version}`);
-  const { language } = detectProject(directory);
-  const rulesSource = await detectSemgrepRules(directory);
-  lines.push(
-    rulesSource === null
-      ? "Local rules: none found — registry only (`--config auto`)."
-      : `Local rules: ${rulesSource} (layered after --config auto).`,
-  );
-  const releaseTag = await detectReleaseTag(directory, run);
-  if (releaseTag === null) {
-    questions.push(
-      "No release tag detected — the producer scans without --baseline-commit. " +
-        "Add `--baseline-commit <tag>` to both commands once you tag a release.",
-    );
-  } else {
-    lines.push(`Baseline: --baseline-commit ${releaseTag}.`);
-  }
-  const plan = buildSemgrepAttributionPlan(rulesSource, releaseTag);
-  // Shape check before the trial: a flat-shape or JSON-broken config
-  // would fail at the write anyway — fail before spending the trial.
-  await checkSemgrepWirable(directory);
-  // Refresh reads the wired block up front (same readable errors as
-  // the writers); absent means this refresh is plain init.
-  const wired = opts.refresh ? await readSemgrepAttribution(directory) : undefined;
-  const trial = await trialRunSemgrepProducer(directory, run, plan.producer, {
-    signal: opts.signal,
-  });
-  // Transport-independent abort check: runners may surface an abort as
-  // 127, a timeout, or a throw — re-reading the caller's signal after
-  // the await catches every representation. Cancelled never writes.
-  if (trial.cancelled === true || isAbortedSignal(opts.signal)) {
-    return {
-      clean: true,
-      handoff: false,
-      lines: ["Trial cancelled — nothing written."],
-      questions,
-    };
-  }
-  if (wired !== undefined) {
-    if (!trial.ok) {
+  // Starter scaffold context: computed in precheck, consumed in
+  // postWrite. Only semgrep scaffolds (local-rules onboarding).
+  let scaffold: { rulesSource: string | null; language: string | null } | null = null;
+  return runProducerInitFlow(directory, run, opts, {
+    commandName: "df-init-semgrep",
+    label: "semgrep",
+    format: SEMGREP_FORMAT,
+    precheck: async (dir, r) => {
+      const binary = await checkSemgrepBinary(dir, r);
+      if (!binary.ok) {
+        return {
+          ok: false as const,
+          lines: [
+            `df-init-semgrep: semgrep is not runnable (${binary.error}) — ` +
+              "install it (`pip install semgrep` or `brew install semgrep`) and re-run. Nothing written.",
+          ],
+        };
+      }
+      const lines = [`semgrep ${binary.version}`];
+      const questions: string[] = [];
+      const { language } = detectProject(dir);
+      const rulesSource = await detectSemgrepRules(dir);
       lines.push(
-        `Trial-run: FAIL (${trial.error ?? `producer exit ${trial.exitCode}`}) — existing block left untouched.`,
+        rulesSource === null
+          ? "Local rules: none found — registry only (`--config auto`)."
+          : `Local rules: ${rulesSource} (layered after --config auto).`,
       );
-      return { clean: true, handoff: true, lines, questions };
-    }
-    lines.push(
-      `Trial-run: PASS (${trial.findings ?? 0} finding(s) through the ${SEMGREP_FORMAT} translator).`,
-    );
-    const refreshed = await refreshSemgrepAttribution(wired, plan);
-    if (refreshed.action === "current") {
-      lines.push(
-        "Config: gate.attribution already current (matches fresh detection) — nothing written.",
-      );
-      return { clean: true, handoff: false, lines, questions };
-    }
-    lines.push(
-      `Config: gate.attribution refreshed (${refreshed.changes.join(", ")}) — findings preserved (${wired.findings ? "stays active" : "stays inert"})` +
-        (wired.findings ? "." : " (trial passes now — flip findings: true when ready)."),
-    );
-    if (rulesSource === null && trial.ok) {
-      lines.push(...(await scaffoldStarter(directory, language)));
-    }
-    return { clean: false, handoff: true, lines, questions };
-  }
-  const active = trial.ok;
-  if (trial.ok) {
-    lines.push(
-      `Trial-run: PASS (${trial.findings ?? 0} finding(s) through the ${SEMGREP_FORMAT} translator).`,
-    );
-  } else {
-    lines.push(
-      `Trial-run: FAIL (${trial.error ?? `exit ${trial.exitCode}`}) — writing the block inert.`,
-    );
-  }
-  const write = await writeSemgrepAttribution(directory, plan, {
-    active,
-    reason: trial.error ?? `producer exit ${trial.exitCode}`,
+      const releaseTag = await detectReleaseTag(dir, r);
+      if (releaseTag === null) {
+        questions.push(
+          "No release tag detected — the producer scans without --baseline-commit. " +
+            "Add `--baseline-commit <tag>` to both commands once you tag a release.",
+        );
+      } else {
+        lines.push(`Baseline: --baseline-commit ${releaseTag}.`);
+      }
+      scaffold = { rulesSource, language };
+      return {
+        ok: true as const,
+        lines,
+        questions,
+        plan: buildSemgrepAttributionPlan(rulesSource, releaseTag),
+      };
+    },
+    postWrite: async (dir, _r, trialOk) => {
+      if (scaffold?.rulesSource === null && trialOk) {
+        return scaffoldStarter(dir, scaffold.language);
+      }
+      return [];
+    },
   });
-  if (write.action === "skipped-present") {
-    lines.push("Config: gate.attribution already present — left untouched (remove it to re-wire).");
-    return { clean: true, handoff: false, lines, questions };
-  }
-  lines.push(
-    `Config: gate.attribution ${write.action} (${active ? "active" : "inert: findings: false — flip to true after fixing the trial"}).`,
-  );
-  if (rulesSource === null && trial.ok) {
-    lines.push(...(await scaffoldStarter(directory, language)));
-  }
-  return { clean: false, handoff: true, lines, questions };
 }
 
 /**
@@ -403,23 +349,8 @@ export async function scaffoldStarter(
   }
 }
 
-export interface SemgrepInitCommandDeps {
-  directory: string;
-  run: RunCommand;
-  delivery: unknown;
-  /** Re-sync a wired block (re-detect tag/rules, rewrite check/producer in place). */
-  refresh: boolean;
-  /** Abort signal for the trial run, where the host exposes one. */
-  signal?: AbortSignal;
-  /** Throws when the owning setup/state went stale mid-run. */
-  checkAlive: () => void;
-  /** Reload the project config after wiring; throws on invalid config. */
-  reload: () => Promise<void>;
-  /** Deliver the report to the session; throws on transport failure. */
-  deliver: (text: string, delivery: unknown) => Promise<void>;
-  /** Side-channel observe (warn on reload failure). Never throws. */
-  note: (level: "warn", message: string, extra?: Record<string, unknown>) => Promise<void>;
-}
+/** Command deps — the shared shape minus the injected command identity. */
+export type SemgrepInitCommandDeps = Omit<AttributionInitCommandDeps, "commandName" | "runFlow">;
 
 /** Command executor — semgrep front end over the shared executor. */
 export async function runSemgrepInitCommand(deps: SemgrepInitCommandDeps): Promise<boolean> {

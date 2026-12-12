@@ -19,6 +19,7 @@ import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import {
   type AttributionBlockState,
+  type AttributionInitCommandDeps,
   type AttributionInitOutcome,
   type AttributionPlan,
   type AttributionRefreshResult,
@@ -30,12 +31,12 @@ import {
   readAttributionBlock,
   refreshAttributionBlock,
   runAttributionInitCommand,
-  translatorRegistered,
+  runProducerInitFlow,
   trialRunProducer,
   writeAttributionBlock,
 } from "./attribution-init.js";
 import { loadConfig } from "./config.js";
-import { isAbortedSignal, type RunCommand } from "./host.js";
+import type { RunCommand } from "./host.js";
 
 /** Format this command wires. One finding per `path(line,col)` diagnostic. */
 export const TSC_FORMAT = "tsc";
@@ -135,149 +136,60 @@ export async function runTscInit(
   run: RunCommand,
   opts: { signal?: AbortSignal; refresh?: boolean } = {},
 ): Promise<AttributionInitOutcome> {
-  const lines: string[] = [];
-  const questions: string[] = [];
-  if (!translatorRegistered(TSC_FORMAT)) {
-    return {
-      clean: true,
-      handoff: true,
-      lines: [
-        "df-init-tsc: no translator is registered for format `tsc` — " +
-          "install the opencode-dev-framework-attribution companion (after core) and re-run. Nothing written.",
-      ],
-      questions,
-    };
-  }
-  const tsconfig = await detectTsconfig(directory);
-  if (tsconfig === null) {
-    return {
-      clean: true,
-      handoff: true,
-      lines: [
-        `df-init-tsc: no tsconfig.json in ${directory} — ` +
-          "tsc has nothing to typecheck. Add one, then re-run. Nothing written.",
-      ],
-      questions,
-    };
-  }
-  const binary = await checkTscBinary(directory, run);
-  if (!binary.ok) {
-    return {
-      clean: true,
-      handoff: true,
-      lines: [
-        `df-init-tsc: tsc is not runnable (${binary.error}) — ` +
-          "install it (`npm i -D typescript`) and re-run. Nothing written.",
-      ],
-      questions,
-    };
-  }
-  lines.push(
-    binary.prefix === "tsc"
-      ? `tsc ${binary.version}`
-      : `tsc ${binary.version} (via ${binary.prefix})`,
-  );
-  // The recipe's wiring rule, asked only when it bites: a plain
-  // commands.typecheck step running tsc fails on any error before the
-  // attribution split. A broken config reads as absent — the shape
-  // check below throws readably before the trial anyway.
-  try {
-    const typecheck = loadConfig(directory).commands?.typecheck;
-    if (typeof typecheck === "string" && typecheck.includes("tsc")) {
-      questions.push(
-        `commands.typecheck still runs tsc (\`${typecheck}\`) — the plain step fails on any type ` +
-          "error before the block/notice split. Move it under gate.attribution and drop it from " +
-          "commands so blame owns the verdict (strictness is preserved — the check still fails on any error).",
-      );
-    }
-  } catch {
-    // Absent or broken config — the writability check reports it.
-  }
-  const plan = buildTscAttributionPlan(binary.prefix);
-  // Shape check before the trial: a flat-shape or JSON-broken config
-  // would fail at the write anyway — fail before spending the trial.
-  await checkTscWirable(directory);
-  // Refresh reads the wired block up front (same readable errors as
-  // the writers); absent means this refresh is plain init.
-  const wired = opts.refresh ? await readTscAttribution(directory) : undefined;
-  const trial = await trialRunTscProducer(directory, run, plan.producer, {
-    signal: opts.signal,
+  return runProducerInitFlow(directory, run, opts, {
+    commandName: "df-init-tsc",
+    label: "tsc",
+    format: TSC_FORMAT,
+    precheck: async (dir, r) => {
+      const tsconfig = await detectTsconfig(dir);
+      if (tsconfig === null) {
+        return {
+          ok: false as const,
+          lines: [
+            `df-init-tsc: no tsconfig.json in ${dir} — ` +
+              "tsc has nothing to typecheck. Add one, then re-run. Nothing written.",
+          ],
+        };
+      }
+      const binary = await checkTscBinary(dir, r);
+      if (!binary.ok) {
+        return {
+          ok: false as const,
+          lines: [
+            `df-init-tsc: tsc is not runnable (${binary.error}) — ` +
+              "install it (`npm i -D typescript`) and re-run. Nothing written.",
+          ],
+        };
+      }
+      const lines = [
+        binary.prefix === "tsc"
+          ? `tsc ${binary.version}`
+          : `tsc ${binary.version} (via ${binary.prefix})`,
+      ];
+      // The recipe's wiring rule, asked only when it bites: a plain
+      // commands.typecheck step running tsc fails on any error before the
+      // attribution split. A broken config reads as absent — the shape
+      // check below throws readably before the trial anyway.
+      const questions: string[] = [];
+      try {
+        const typecheck = loadConfig(dir).commands?.typecheck;
+        if (typeof typecheck === "string" && typecheck.includes("tsc")) {
+          questions.push(
+            `commands.typecheck still runs tsc (\`${typecheck}\`) — the plain step fails on any type ` +
+              "error before the block/notice split. Move it under gate.attribution and drop it from " +
+              "commands so blame owns the verdict (strictness is preserved — the check still fails on any error).",
+          );
+        }
+      } catch {
+        // Absent or broken config — the writability check reports it.
+      }
+      return { ok: true as const, lines, questions, plan: buildTscAttributionPlan(binary.prefix) };
+    },
   });
-  // Transport-independent abort check: runners may surface an abort as
-  // 127, a timeout, or a throw — re-reading the caller's signal after
-  // the await catches every representation. Cancelled never writes.
-  if (trial.cancelled === true || isAbortedSignal(opts.signal)) {
-    return {
-      clean: true,
-      handoff: false,
-      lines: ["Trial cancelled — nothing written."],
-      questions,
-    };
-  }
-  if (wired !== undefined) {
-    if (!trial.ok) {
-      lines.push(
-        `Trial-run: FAIL (${trial.error ?? `producer exit ${trial.exitCode}`}) — existing block left untouched.`,
-      );
-      return { clean: true, handoff: true, lines, questions };
-    }
-    lines.push(
-      `Trial-run: PASS (${trial.findings ?? 0} finding(s) through the ${TSC_FORMAT} translator).`,
-    );
-    const refreshed = await refreshTscAttribution(wired, plan);
-    if (refreshed.action === "current") {
-      lines.push(
-        "Config: gate.attribution already current (matches fresh detection) — nothing written.",
-      );
-      return { clean: true, handoff: false, lines, questions };
-    }
-    lines.push(
-      `Config: gate.attribution refreshed (${refreshed.changes.join(", ")}) — findings preserved (${wired.findings ? "stays active" : "stays inert"})` +
-        (wired.findings ? "." : " (trial passes now — flip findings: true when ready)."),
-    );
-    return { clean: false, handoff: true, lines, questions };
-  }
-  const active = trial.ok;
-  if (trial.ok) {
-    lines.push(
-      `Trial-run: PASS (${trial.findings ?? 0} finding(s) through the ${TSC_FORMAT} translator).`,
-    );
-  } else {
-    lines.push(
-      `Trial-run: FAIL (${trial.error ?? `exit ${trial.exitCode}`}) — writing the block inert.`,
-    );
-  }
-  const write = await writeTscAttribution(directory, plan, {
-    active,
-    reason: trial.error ?? `producer exit ${trial.exitCode}`,
-  });
-  if (write.action === "skipped-present") {
-    lines.push("Config: gate.attribution already present — left untouched (remove it to re-wire).");
-    return { clean: true, handoff: false, lines, questions };
-  }
-  lines.push(
-    `Config: gate.attribution ${write.action} (${active ? "active" : "inert: findings: false — flip to true after fixing the trial"}).`,
-  );
-  return { clean: false, handoff: true, lines, questions };
 }
 
-export interface TscInitCommandDeps {
-  directory: string;
-  run: RunCommand;
-  delivery: unknown;
-  /** Re-sync a wired block (rewrite check/producer in place). */
-  refresh: boolean;
-  /** Abort signal for the trial run, where the host exposes one. */
-  signal?: AbortSignal;
-  /** Throws when the owning setup/state went stale mid-run. */
-  checkAlive: () => void;
-  /** Reload the project config after wiring; throws on invalid config. */
-  reload: () => Promise<void>;
-  /** Deliver the report to the session; throws on transport failure. */
-  deliver: (text: string, delivery: unknown) => Promise<void>;
-  /** Side-channel observe (warn on reload failure). Never throws. */
-  note: (level: "warn", message: string, extra?: Record<string, unknown>) => Promise<void>;
-}
+/** Command deps — the shared shape minus the injected command identity. */
+export type TscInitCommandDeps = Omit<AttributionInitCommandDeps, "commandName" | "runFlow">;
 
 /** Command executor — tsc front end over the shared executor. */
 export async function runTscInitCommand(deps: TscInitCommandDeps): Promise<boolean> {

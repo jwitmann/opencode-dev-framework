@@ -16,7 +16,7 @@ import { isMap, isScalar, Pair, parseDocument, Scalar, YAMLMap } from "yaml";
 import { EmptyFindingsError, translateProducerOutput } from "./attribution.js";
 import { splitCommand } from "./command-utils.js";
 import { docHasNativeKeys, existingConfigPath } from "./config.js";
-import type { CommandResult, RunCommand } from "./host.js";
+import { type CommandResult, isAbortedSignal, type RunCommand } from "./host.js";
 import { TRIAL_RUN_TIMEOUT_SECONDS } from "./installer.js";
 
 /**
@@ -326,6 +326,12 @@ export async function refreshAttributionBlock(
   label: string,
 ): Promise<AttributionRefreshResult> {
   const changes: string[] = [];
+  if (state.format !== plan.format) {
+    throw new Error(
+      `Cannot refresh ${label} attribution in ${state.configPath}: block is wired for format \`${state.format}\` — ` +
+        "owned by another producer. Remove it (or re-wire without --refresh) to switch producers.",
+    );
+  }
   if (state.check !== plan.check) changes.push("check");
   if (state.producer !== plan.producer) changes.push("producer");
   if (state.format !== plan.format) changes.push("format");
@@ -583,10 +589,165 @@ export async function runAttributionInitCommand(
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     throw new Error(
-      `${commandName} wired the config but the handoff back to the session failed (${detail}); re-run to review.`,
+      outcome.clean
+        ? `${commandName} wrote nothing but the handoff back to the session failed (${detail}); re-run to review.`
+        : `${commandName} wired the config but the handoff back to the session failed (${detail}); re-run to review.`,
     );
   }
   return true;
+}
+
+/**
+ * Per-producer hook set for the shared init flow. Identity (label +
+ * format) is bound once here — not passed as loose strings per call —
+ * so a flow cannot trial one format while writing another. The front
+ * end owns detection, plan-building, and report wording (the plan 46
+ * boundary); the flow owns the skeleton all producers share.
+ */
+export interface ProducerInitSpec {
+  /** Command name for report wording (`df-init-tsc`). */
+  commandName: string;
+  /** Producer label for shared-function wording (`tsc`). */
+  label: string;
+  /** Translator registry key (`tsc`, `eslint-json`, `sarif`). */
+  format: string;
+  /**
+   * Detection, binary check, plan, and describe/question lines. Either
+   * a precondition failure (nothing written) or the plan plus the
+   * lines the report opens with. Runs before the writability check so
+   * a broken config reads as absent — the shape check below throws
+   * readably before the trial anyway.
+   */
+  precheck: (
+    directory: string,
+    run: RunCommand,
+  ) => Promise<
+    | { ok: false; lines: string[]; questions?: string[] }
+    | { ok: true; lines: string[]; questions: string[]; plan: AttributionPlan }
+  >;
+  /** Extra report lines after a write (semgrep starter scaffold). */
+  postWrite?: (directory: string, run: RunCommand, trialOk: boolean) => Promise<string[]>;
+}
+
+/**
+ * Shared init flow: translator precondition, producer precheck,
+ * writability shape-check, refresh-read, trial, abort gate,
+ * refresh/write, report. Writes nothing unless the preconditions
+ * pass. Never throws on a failed trial — that is the inert-write
+ * path, not an error. Shape failures throw a readable error (fix the
+ * config, then re-run).
+ *
+ * With `refresh`, a wired block is re-synced instead of refused;
+ * a failed trial leaves the existing block untouched (fail closed —
+ * refresh never disarms an active gate). A wired block owned by
+ * another producer (format mismatch) refuses instead of converting.
+ * Refresh on an unwired directory is plain init.
+ *
+ * Cancellation contract: the abort gate runs once after the trial —
+ * an abort landing during the final write still completes it, so
+ * cancellation means "no new trial work", not "no write".
+ */
+export async function runProducerInitFlow(
+  directory: string,
+  run: RunCommand,
+  opts: { signal?: AbortSignal; refresh?: boolean },
+  spec: ProducerInitSpec,
+): Promise<AttributionInitOutcome> {
+  const { commandName, label, format } = spec;
+  const lines: string[] = [];
+  const questions: string[] = [];
+  if (!translatorRegistered(format)) {
+    return {
+      clean: true,
+      handoff: true,
+      lines: [
+        `${commandName}: no translator is registered for format \`${format}\` — ` +
+          "install the opencode-dev-framework-attribution companion (after core) and re-run. Nothing written.",
+      ],
+      questions,
+    };
+  }
+  const pre = await spec.precheck(directory, run);
+  if (!pre.ok) {
+    return { clean: true, handoff: true, lines: pre.lines, questions: pre.questions ?? [] };
+  }
+  lines.push(...pre.lines);
+  questions.push(...pre.questions);
+  // Shape check before the trial: a flat-shape or JSON-broken config
+  // would fail at the write anyway — fail before spending the trial.
+  await checkAttributionWirable(directory, label);
+  // Refresh reads the wired block up front (same readable errors as
+  // the writers, plus the foreign-format refusal); absent means this
+  // refresh is plain init.
+  const wired = opts.refresh ? await readAttributionBlock(directory, label) : undefined;
+  const trial = await trialRunProducer(directory, run, pre.plan.producer, format, {
+    signal: opts.signal,
+  });
+  // Transport-independent abort check: runners may surface an abort as
+  // 127, a timeout, or a throw — re-reading the caller's signal after
+  // the await catches every representation. Cancelled never writes.
+  if (trial.cancelled === true || isAbortedSignal(opts.signal)) {
+    return {
+      clean: true,
+      handoff: false,
+      lines: ["Trial cancelled — nothing written."],
+      questions,
+    };
+  }
+  if (wired !== undefined) {
+    if (!trial.ok) {
+      lines.push(
+        `Trial-run: FAIL (${trial.error ?? `producer exit ${trial.exitCode}`}) — existing block left untouched.`,
+      );
+      return { clean: true, handoff: true, lines, questions };
+    }
+    lines.push(
+      `Trial-run: PASS (${trial.findings ?? 0} finding(s) through the ${format} translator).`,
+    );
+    const refreshed = await refreshAttributionBlock(wired, pre.plan, label);
+    if (refreshed.action === "current") {
+      lines.push(
+        "Config: gate.attribution already current (matches fresh detection) — nothing written.",
+      );
+      return { clean: true, handoff: false, lines, questions };
+    }
+    lines.push(
+      `Config: gate.attribution refreshed (${refreshed.changes.join(", ")}) — findings preserved (${wired.findings ? "stays active" : "stays inert"})` +
+        (wired.findings ? "." : " (trial passes now — flip findings: true when ready)."),
+    );
+    if (spec.postWrite !== undefined) lines.push(...(await spec.postWrite(directory, run, true)));
+    return { clean: false, handoff: true, lines, questions };
+  }
+  const active = trial.ok;
+  if (trial.ok) {
+    lines.push(
+      `Trial-run: PASS (${trial.findings ?? 0} finding(s) through the ${format} translator).`,
+    );
+  } else {
+    lines.push(
+      `Trial-run: FAIL (${trial.error ?? `exit ${trial.exitCode}`}) — writing the block inert.`,
+    );
+  }
+  const write = await writeAttributionBlock(
+    directory,
+    pre.plan,
+    {
+      active,
+      reason: trial.error ?? `producer exit ${trial.exitCode}`,
+    },
+    label,
+  );
+  if (write.action === "skipped-present") {
+    lines.push("Config: gate.attribution already present — left untouched (remove it to re-wire).");
+    return { clean: true, handoff: false, lines, questions };
+  }
+  lines.push(
+    `Config: gate.attribution ${write.action} (${active ? "active" : "inert: findings: false — flip to true after fixing the trial"}).`,
+  );
+  if (spec.postWrite !== undefined) {
+    lines.push(...(await spec.postWrite(directory, run, trial.ok)));
+  }
+  return { clean: false, handoff: true, lines, questions };
 }
 
 /**
@@ -611,11 +772,18 @@ export async function checkAttributionWirable(directory: string, label: string):
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
       throw new Error(`Cannot wire ${label} attribution in ${existing}: root is not an object.`);
     }
+    if ("gate" in parsed && (typeof parsed.gate !== "object" || parsed.gate === null)) {
+      throw new Error(`Cannot wire ${label} attribution in ${existing}: gate is not a mapping.`);
+    }
     return;
   }
   const doc = parseDocument(await fs.readFile(existing, "utf8"));
   if (doc.contents !== null && !isMap(doc.contents)) {
     throw new Error(`Cannot wire ${label} attribution in ${existing}: root is not a mapping.`);
+  }
+  const gateValue = doc.contents !== null ? doc.get("gate", true) : undefined;
+  if (gateValue !== undefined && !isMap(gateValue)) {
+    throw new Error(`Cannot wire ${label} attribution in ${existing}: gate is not a mapping.`);
   }
   assertNativeShape(doc, existing, label);
 }

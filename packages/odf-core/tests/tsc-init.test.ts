@@ -521,6 +521,19 @@ describe("runTscInit refresh", () => {
     expect(await readFile(join(dir, ".dev-framework.yml"), "utf8")).toContain("findings: true");
   });
 
+  it("refuses refresh on a foreign producer's block instead of converting it", async () => {
+    await setupTsconfig();
+    await writeFile(
+      join(dir, ".dev-framework.yml"),
+      wiredYaml(true).replaceAll("format: tsc", "format: eslint-json"),
+    );
+    const before = await readFile(join(dir, ".dev-framework.yml"), "utf8");
+    await expect(runTscInit(dir, happyRun(TSC_ERROR), { refresh: true })).rejects.toThrowError(
+      "another producer",
+    );
+    expect(await readFile(join(dir, ".dev-framework.yml"), "utf8")).toBe(before);
+  });
+
   it("refuses malformed attribution blocks with a readable error", async () => {
     await setupTsconfig();
     await writeFile(join(dir, ".dev-framework.yml"), "gate:\n  attribution: 42\n");

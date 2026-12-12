@@ -19,6 +19,7 @@ import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import {
   type AttributionBlockState,
+  type AttributionInitCommandDeps,
   type AttributionInitOutcome,
   type AttributionPlan,
   type AttributionRefreshResult,
@@ -30,12 +31,12 @@ import {
   readAttributionBlock,
   refreshAttributionBlock,
   runAttributionInitCommand,
-  translatorRegistered,
+  runProducerInitFlow,
   trialRunProducer,
   writeAttributionBlock,
 } from "./attribution-init.js";
 import { loadConfig } from "./config.js";
-import { isAbortedSignal, type RunCommand } from "./host.js";
+import type { RunCommand } from "./host.js";
 
 /** Format this command wires. ESLint's JSON formatter output. */
 export const ESLINT_JSON_FORMAT = "eslint-json";
@@ -190,150 +191,66 @@ export async function runEslintInit(
   run: RunCommand,
   opts: { signal?: AbortSignal; refresh?: boolean } = {},
 ): Promise<AttributionInitOutcome> {
-  const lines: string[] = [];
-  const questions: string[] = [];
-  if (!translatorRegistered(ESLINT_JSON_FORMAT)) {
-    return {
-      clean: true,
-      handoff: true,
-      lines: [
-        "df-init-eslint: no translator is registered for format `eslint-json` — " +
-          "install the opencode-dev-framework-attribution companion (after core) and re-run. Nothing written.",
-      ],
-      questions,
-    };
-  }
-  const config = await detectEslintConfig(directory);
-  if (config === null) {
-    return {
-      clean: true,
-      handoff: true,
-      lines: [
-        `df-init-eslint: no ESLint config in ${directory} — ` +
-          "eslint has nothing to lint. Add an eslint.config.js, then re-run. Nothing written.",
-      ],
-      questions,
-    };
-  }
-  const binary = await checkEslintBinary(directory, run);
-  if (!binary.ok) {
-    return {
-      clean: true,
-      handoff: true,
-      lines: [
-        `df-init-eslint: eslint is not runnable (${binary.error}) — ` +
-          "install it (`npm i -D eslint`) and re-run. Nothing written.",
-      ],
-      questions,
-    };
-  }
-  lines.push(
-    `ESLint ${config.kind} config ${config.file}; ` +
-      (binary.prefix === "eslint"
-        ? `eslint ${binary.version}`
-        : `eslint ${binary.version} (via ${binary.prefix})`),
-  );
-  // The recipe's wiring rule, asked only when it bites: a plain
-  // commands.lint step running eslint fails on any finding before the
-  // attribution split. A broken config reads as absent — the shape
-  // check below throws readably before the trial anyway.
-  try {
-    const lint = loadConfig(directory).commands?.lint;
-    if (typeof lint === "string" && lint.includes("eslint")) {
-      questions.push(
-        `commands.lint still runs eslint (\`${lint}\`) — the plain step fails on any finding ` +
-          "before the block/notice split. Move it under gate.attribution and drop it from " +
-          "commands so blame owns the verdict (strictness is preserved — the check still fails on any finding).",
-      );
-    }
-  } catch {
-    // Absent or broken config — the writability check reports it.
-  }
-  const plan = buildEslintAttributionPlan(binary.prefix);
-  // Shape check before the trial: a flat-shape or JSON-broken config
-  // would fail at the write anyway — fail before spending the trial.
-  await checkEslintWirable(directory);
-  // Refresh reads the wired block up front (same readable errors as
-  // the writers); absent means this refresh is plain init.
-  const wired = opts.refresh ? await readEslintAttribution(directory) : undefined;
-  const trial = await trialRunEslintProducer(directory, run, plan.producer, {
-    signal: opts.signal,
+  return runProducerInitFlow(directory, run, opts, {
+    commandName: "df-init-eslint",
+    label: "eslint",
+    format: ESLINT_JSON_FORMAT,
+    precheck: async (dir, r) => {
+      const config = await detectEslintConfig(dir);
+      if (config === null) {
+        return {
+          ok: false as const,
+          lines: [
+            `df-init-eslint: no ESLint config in ${dir} — ` +
+              "eslint has nothing to lint. Add an eslint.config.js, then re-run. Nothing written.",
+          ],
+        };
+      }
+      const binary = await checkEslintBinary(dir, r);
+      if (!binary.ok) {
+        return {
+          ok: false as const,
+          lines: [
+            `df-init-eslint: eslint is not runnable (${binary.error}) — ` +
+              "install it (`npm i -D eslint`) and re-run. Nothing written.",
+          ],
+        };
+      }
+      const lines = [
+        `ESLint ${config.kind} config ${config.file}; ` +
+          (binary.prefix === "eslint"
+            ? `eslint ${binary.version}`
+            : `eslint ${binary.version} (via ${binary.prefix})`),
+      ];
+      // The recipe's wiring rule, asked only when it bites: a plain
+      // commands.lint step running eslint fails on any finding before the
+      // attribution split. A broken config reads as absent — the shape
+      // check below throws readably before the trial anyway.
+      const questions: string[] = [];
+      try {
+        const lint = loadConfig(dir).commands?.lint;
+        if (typeof lint === "string" && lint.includes("eslint")) {
+          questions.push(
+            `commands.lint still runs eslint (\`${lint}\`) — the plain step fails on any finding ` +
+              "before the block/notice split. Move it under gate.attribution and drop it from " +
+              "commands so blame owns the verdict (strictness is preserved — the check still fails on any finding).",
+          );
+        }
+      } catch {
+        // Absent or broken config — the writability check reports it.
+      }
+      return {
+        ok: true as const,
+        lines,
+        questions,
+        plan: buildEslintAttributionPlan(binary.prefix),
+      };
+    },
   });
-  // Transport-independent abort check: runners may surface an abort as
-  // 127, a timeout, or a throw — re-reading the caller's signal after
-  // the await catches every representation. Cancelled never writes.
-  if (trial.cancelled === true || isAbortedSignal(opts.signal)) {
-    return {
-      clean: true,
-      handoff: false,
-      lines: ["Trial cancelled — nothing written."],
-      questions,
-    };
-  }
-  if (wired !== undefined) {
-    if (!trial.ok) {
-      lines.push(
-        `Trial-run: FAIL (${trial.error ?? `producer exit ${trial.exitCode}`}) — existing block left untouched.`,
-      );
-      return { clean: true, handoff: true, lines, questions };
-    }
-    lines.push(
-      `Trial-run: PASS (${trial.findings ?? 0} finding(s) through the ${ESLINT_JSON_FORMAT} translator).`,
-    );
-    const refreshed = await refreshEslintAttribution(wired, plan);
-    if (refreshed.action === "current") {
-      lines.push(
-        "Config: gate.attribution already current (matches fresh detection) — nothing written.",
-      );
-      return { clean: true, handoff: false, lines, questions };
-    }
-    lines.push(
-      `Config: gate.attribution refreshed (${refreshed.changes.join(", ")}) — findings preserved (${wired.findings ? "stays active" : "stays inert"})` +
-        (wired.findings ? "." : " (trial passes now — flip findings: true when ready)."),
-    );
-    return { clean: false, handoff: true, lines, questions };
-  }
-  const active = trial.ok;
-  if (trial.ok) {
-    lines.push(
-      `Trial-run: PASS (${trial.findings ?? 0} finding(s) through the ${ESLINT_JSON_FORMAT} translator).`,
-    );
-  } else {
-    lines.push(
-      `Trial-run: FAIL (${trial.error ?? `exit ${trial.exitCode}`}) — writing the block inert.`,
-    );
-  }
-  const write = await writeEslintAttribution(directory, plan, {
-    active,
-    reason: trial.error ?? `producer exit ${trial.exitCode}`,
-  });
-  if (write.action === "skipped-present") {
-    lines.push("Config: gate.attribution already present — left untouched (remove it to re-wire).");
-    return { clean: true, handoff: false, lines, questions };
-  }
-  lines.push(
-    `Config: gate.attribution ${write.action} (${active ? "active" : "inert: findings: false — flip to true after fixing the trial"}).`,
-  );
-  return { clean: false, handoff: true, lines, questions };
 }
 
-export interface EslintInitCommandDeps {
-  directory: string;
-  run: RunCommand;
-  delivery: unknown;
-  /** Re-sync a wired block (rewrite check/producer in place). */
-  refresh: boolean;
-  /** Abort signal for the trial run, where the host exposes one. */
-  signal?: AbortSignal;
-  /** Throws when the owning setup/state went stale mid-run. */
-  checkAlive: () => void;
-  /** Reload the project config after wiring; throws on invalid config. */
-  reload: () => Promise<void>;
-  /** Deliver the report to the session; throws on transport failure. */
-  deliver: (text: string, delivery: unknown) => Promise<void>;
-  /** Side-channel observe (warn on reload failure). Never throws. */
-  note: (level: "warn", message: string, extra?: Record<string, unknown>) => Promise<void>;
-}
+/** Command deps — the shared shape minus the injected command identity. */
+export type EslintInitCommandDeps = Omit<AttributionInitCommandDeps, "commandName" | "runFlow">;
 
 /** Command executor — eslint front end over the shared executor. */
 export async function runEslintInitCommand(deps: EslintInitCommandDeps): Promise<boolean> {

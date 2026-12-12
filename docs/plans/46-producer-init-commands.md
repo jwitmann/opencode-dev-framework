@@ -69,3 +69,37 @@ command is the complexity this plan avoids); no changes to
 `df-init-semgrep`; no new core ports; no baseline/tag logic for
 producers that need none; no push — release and publish stay
 deliberate user actions.
+
+## 6. Post-slice hardening (review-driven, 2026-12-12)
+
+Two independent reviews of the three-slice tree converged; fixed:
+
+- **Shared flow.** `run*Init` orchestration (×3, ~80 identical lines)
+  extracted to `runProducerInitFlow` in `attribution-init.ts` with a
+  `ProducerInitSpec` descriptor (commandName/label/format bound once,
+  `precheck` + optional `postWrite` hooks). Front ends keep detection,
+  plan-building, and wording — the §3 boundary, one level up.
+- **Foreign refresh refused.** `refreshAttributionBlock` throws when
+  `state.format !== plan.format` instead of silently converting
+  another producer's block.
+- **Semgrep cwd.** `checkSemgrepBinary(directory, run)` probes the
+  target directory (was process cwd). Single-step shape kept — no
+  `npx` fallback for a pip/brew binary (deliberate).
+- **Identity/deps/parser dedup.** `*InitCommandDeps` are
+  `Omit<AttributionInitCommandDeps, ...>` aliases; `parse*InitArgs`
+  are aliases over `parseInitArgs(rawInput, commandName)`.
+- **Executor honesty.** Deliver-failure error branches on
+  `outcome.clean` (nothing-written vs wired).
+- **Pre-trial gate check.** `checkAttributionWirable` refuses scalar
+  `gate:` (JSON + YAML), matching the writers.
+
+Parked (not now): per-adapter registration descriptor loops (3
+adapters + `bin/df` — bigger, riskier, separate change); release-tag
+charset validation (touches semgrep behavior); abort-contract doc
+beyond the flow comment.
+
+Exception to the §5 "no changes to `df-init-semgrep`": the cwd probe
+fix and the mechanical flow rewire touch its internals. Surface is
+preserved — same exports, byte-identical messages, same trial
+semantics — proven by its suite passing unmodified (214/214 across
+the five init/command suites; 1474/1474 full).
