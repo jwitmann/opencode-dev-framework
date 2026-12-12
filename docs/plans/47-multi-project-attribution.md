@@ -6,7 +6,10 @@ Promotes the "monorepo / multi-config attribution" notes entry
 (`docs/plans/08-notes.md`, 2026-12-12, uncommitted) into a designed
 direction covering every ecosystem and layout this session surveyed.
 Nothing here is gospel yet; implementation needs an APPROVED detailed
-plan first.
+plan first. Revised after a final-pass review (2026-12-12) that found
+the first draft unsquared on overlap, identity, normalization,
+triggering, aggregation, and completeness — all addressed below with
+no new machinery beyond one optional field.
 
 ## 1. Demand (the gate condition, met)
 
@@ -16,8 +19,8 @@ the core have something like that?"). Reference trees, all live:
 
 | Tree | Layout | Shape needed |
 |------|--------|--------------|
-| This repo | 4 tsconfig projects, canonical names | List (refusal observed live, session 9) |
-| operator-memory | 8 tsconfig projects, `tsconfig.check.json` names | List + declared discovery (custom names match as siblings; undeclared dirs stay invisible, extends-bases over-count) |
+| This repo | Root + per-package tsconfig projects | Nested list (root scope contains member scopes; §5 innermost-wins) |
+| operator-memory | 8 tsconfig projects, `tsconfig.check.json` names | List + declared discovery (custom names match as siblings; undeclared dirs stay invisible) |
 | finnomena, animeRSS, tvmRSS | Single-module Go ×3 | Single block each (normalization target, not demand) |
 
 ## 2. The three shapes (everything maps to one)
@@ -46,97 +49,128 @@ multi-block — or a tool that already iterates.
 | Layout | Disposition |
 |--------|-------------|
 | TS single-project | 1 block, `-p` pinned (today, `e0ced40`) |
-| TS monorepo, canonical names | N blocks, auto-discovered |
+| TS monorepo, root + members | Nested list, innermost scope wins (§5) |
 | TS monorepo, custom names | N blocks, user-declared (discovery proposes, never guesses) |
 | Python uv workspace | **Mixed list**: 1 root ruff block + N mypy blocks |
-| PHP composer monorepo | N PHPStan blocks (raw `file:line:message` ≈ tsc-shaped translator) |
+| PHP composer monorepo | N PHPStan blocks (raw `file:line:message` ≈ tsc-shaped translator); Psalm deferred — signal only, no translator, manual wiring refused until one exists |
 | Rust workspace | 1 block (tool fans out; `--message-format=json` spans) |
 | Go single-module | 1 block (`go vet ./...`; the §4 normalization in practice) |
 | Go multi-module | N blocks, scope = module directory |
-| Java Gradle multi-module | N blocks (per-module checks; Checkstyle/SpotBugs repo-wide where configured as shape 1) |
-| C# solution | 1 block (`dotnet build`/`test` on the `.sln` fans out internally — shape 3 alongside Cargo) |
+| Java Gradle multi-module | N blocks, manual declaration only (auto-discovery deferred) |
+| C# solution | 1 block, manual declaration only (shape 3 alongside Cargo; auto-discovery deferred) |
 | Polyglot (TS + Go, etc.) | Mixed list across translators |
 
 The Python row is the versatility proof: entries are independent
 `scope`/`check`/`producer`/`format` triples and mix freely in one
-list. Unlisted languages map to the same three shapes (e.g. Gradle
-modules are shape 2); the matrix grows by row, never by mechanism.
-Tool output formats above are claimed dispositions — §9 requires live
-proof per row before any init front end is built.
+list. Unlisted languages map to the same three shapes; the matrix
+grows by row, never by mechanism. Tool output formats above are
+claimed dispositions — §9 requires live proof per row before any init
+front end is built. Rows marked manual/deferred need that proof plus
+a discovery rule before init supports them.
 
 ## 4. Shape
 
 ```yaml
 gate:
   attribution:
-    - scope: "packages/odf-core"
+    - name: "odf-core"          # optional; defaults to scope. Namespaces keys (below)
+      scope: "packages/odf-core" # directory + descendants; absent = unconditional (legacy)
+      findings: true             # per-entry arming, replicated from today
       check: "npx tsc --noEmit --pretty false -p packages/odf-core/tsconfig.json"
       producer: "npx tsc --noEmit --pretty false -p packages/odf-core/tsconfig.json"
-      format: tsc
+      format: tsc                # translator key only — not language, not identity
 ```
 
 Scope is a directory prefix compiling through the shared glob matcher
-(`compileGlobMatchers`) — prefix is shorthand, not a second matcher.
-The `format`/translator choice already implies the language, so no
-language key. Back-compat: a single map normalizes to a one-entry list
-scoped at root — the `normalizeCommandMap` single→structured idiom
-applied to attribution. Byte-identical behavior, opt-in and inert.
-Migration surface (for the detailed plan): a zod union (map | list) at
-the attribution schema, per-entry validation generalized out of the
-single-block `assertAttributionConfig`, and the read/write/refresh
-paths generalized from mapping to sequence. Flat-shape configs carry
-no attribution keys and stay refused, as today.
+(`compileGlobMatchers`) — `scope: dir` expands to `dir` and
+descendants, prefix is shorthand, not a second matcher. No language
+key: nothing in the mechanism needs it. Back-compat: a single map
+normalizes to a one-entry list with **no scope** — absent scope means
+unconditional, preserving today's behavior exactly (including running
+on an empty changed set when `skip_unchanged` is false).
+Byte-identical, opt-in, inert; the `normalizeCommandMap`
+single→structured idiom applied to attribution. Migration surface
+(for the detailed plan): a zod union (map | list) at the attribution
+schema, per-entry validation generalized out of the single-block
+`assertAttributionConfig`, and the read/write/refresh paths
+generalized from mapping to sequence. Flat-shape configs carry no
+attribution keys and stay refused, as today.
 
 ## 5. Scope semantics
 
-- **Run-if-intersect.** A block runs only when the session's changed
-  files intersect its scope. An untouched scope *skips* — it never
-  passes, since a skipped scope claims nothing.
-- **Skips report.** Gate output names which blocks ran and which were
-  out of scope. Green with skipped blocks must not read as full
-  coverage.
-- **AND fail-closed.** Any block fails → gate fails. The
-  check→producer→translator→blame→verdict pipeline is reused untouched,
-  run N times.
-- **Same-translator overlap refuses at init.** Two blocks with the
-  same `format` claiming the same file would double-blame one finding.
-  Intersecting scopes (realpath-resolved) within one translator refuse
-  to wire — the current multi-project refusal, one level down.
-  Cross-translator overlap is allowed: findings are namespaced by
-  producer, so ruff and mypy blame *different findings* on the same
-  file, never the same finding twice (this is what §3's Python row
-  wires).
+- **Run-if-intersect.** A scoped block runs only when the session's
+  changed files intersect its scope. An unscoped block (legacy
+  normalization) runs unconditionally, as today. An untouched scoped
+  block *skips* — it never passes, since a skipped scope claims
+  nothing.
+- **Innermost wins.** Nested same-format scopes resolve to the most
+  specific match (the nested-config precedent: eslint, ruff). A file
+  belongs to exactly one block per translator — the most authoritative
+  program for that file. This repo's root-plus-members wires as nested
+  blocks, not as a refusal.
+- **Partial overlap refuses at init.** Scopes that intersect without
+  nesting, within one translator, would double-report the intersection
+  — refuse to wire, loud. The current multi-project refusal, one level
+  down. Exact duplicates (same scope, format, and producer) refuse the
+  same way.
+- **Entry-namespaced keys.** Finding, race, and notice keys gain the
+  entry name, so cross-entry findings never collide and
+  same-file/different-producer findings blame independently. `format`
+  stays a translator key; entry `name` (default: scope) is the
+  identity. No runtime dedup engine, no coverage-aware validation —
+  init-time checks only.
+- **Outer aggregator (new), inner reuse (untouched).** Translation,
+  blame, and split run per block unchanged; the all-foreign
+  early-return and single notice key do not survive N blocks as-is.
+  The detailed plan specifies one outer aggregator: evaluate every
+  armed block, AND over post-attribution block verdicts, one combined
+  foreign notice only when no session-attributed or unattributable
+  failure remains. The trigger generalizes with it: the harness arms
+  on entry identity (step-name prefix), not bare-name equality.
+- **Skips report.** Gate output names which blocks ran, which were out
+  of scope, and which entries are unscoped-always-run. Green with
+  skipped blocks must not read as full coverage.
 - **Unmatched files are reported unattributed.** Changed files matching
   no scope appear in gate output as unattributed — the gap named, not
   silent. Whether that fails closed or passes with the gap named is a
-  detailed-plan decision; the report must make green-with-gaps
-  unmistakable either way.
+  standing detailed-plan decision either way.
+
+No dependency-graph fan-out: selection is scope-only. A change in A
+that breaks dependent B is B's own session to catch; manifest edits
+match the scope containing the manifest file itself. Dependency
+tracking is a build system's job — explicitly out.
 
 ## 6. Discovery (per ecosystem, one rule each)
 
 | Signal | Projects are | Discovery |
 |--------|--------------|-----------|
-| `tsconfig*.json` files | Each config (canonical or custom name) | Enumerate root + declared-workspace configs; custom names proposed, user confirms each project's entry; extends-only bases excluded (not projects — counting them false-refuses single-project trees) |
+| `tsconfig.json` + `tsconfig.*.json` siblings | Each config (canonical or custom name) | Enumerate root + declared-workspace configs; custom names proposed, user confirms each project's entry; extended-by-another non-plain configs treated as shared bases (an inference, not an observable — the detector does not inspect `include`/`files`); plain `tsconfig.json` never demoted |
 | `pyproject.toml` (uv `[tool.uv.workspace]`) | Workspace members | Manifest cross-check: members without discovered config warn |
-| `composer.json` + `phpstan.neon`/`psalm.xml` | Each analysis config | Enumerate configs, scope = containing directory |
+| `composer.json` + `phpstan.neon` | Each analysis config | Enumerate configs, scope = containing directory |
+| `psalm.xml` | — | Signal only until a translator exists (see §3) |
 | `Cargo.toml` `[workspace]` | Members | Manifest cross-check; collapses to §2 shape 3 by default (one block), per-member blocks only if the user declares scopes |
 | `go.mod` files | Each module | Enumerate; single `go.mod` = single block, no list needed |
+| Gradle modules, `.sln` | — | Manual declaration only (see §3) |
 
 **Zero-found is loud, everywhere.** Nothing enumerated but the tree
 signals the language (sources present, binary runnable, manifest
 exists): warn what was looked for and stop. Never wire a root guess,
 never stay silent. Absence handling follows the one existing rule —
-never guess from absence (the single-project flow already reads broken
-config as absent and refuses the same way); the detailed plan states
-both as a single absence behavior. The operator-memory case (custom
-names outside declared workspaces stay invisible; extends-bases count
-as projects they aren't) is the standing example of why.
+never guess from absence; the detailed plan states the single-project
+and multi-project absence behaviors as one rule. Historical note: the
+extends-base over-count cited in earlier drafts was fixed in
+`721b155` (extended-by-another exclusion); the remaining invisible
+cases are undeclared workspace dirs and strict-JSON-unparseable
+(JSONC, unreadable) configs, which keep their votes and degrade to
+loud refusal.
 
 **Partial failure is per-block.** A trial that fails on one project
-wires the projects that passed and reports the failure loudly — one
-broken package must not hold the other seven hostage. Gate-time,
-established behavior holds per block: a crashing producer fails its
-block, failing the gate.
+wires the projects that passed as active and writes the failed ones
+inert with the reason (today's failed-trial behavior, per entry) —
+one broken package must not hold the other seven hostage, and a
+failed trial must not disarm silently either. Gate-time, established
+behavior holds per block: a crashing producer fails its block,
+failing the gate.
 
 ## 7. Init, refresh, reporting
 
@@ -148,22 +182,21 @@ block, failing the gate.
   refuses the write when the directory persists but is undiscoverable
   (discovery is broken, fail closed).
 - Single-project trees keep today's exact behavior and messages — a
-  one-entry list keeps the bare `attribution` step name; suffixed
-  identities apply only when N > 1.
-- Per-block rows in gate output and `/df-status` (scope, verdict or
-  skipped-as-out-of-scope, counts). The Findings trailer (Plan 40)
-  renders per blocking reason across blocks unchanged.
-- **Step identity follows the suffixed-name precedent.** N blocks under
-  one config key need distinct gate-step identities: adopt the
-  `acceptance:<name>` pattern (`gate.ts`, `AcceptanceCheck[]`) rather
-  than running N steps under one bare `"attribution"` name, which would
-  collide in step summaries.
+  one-entry list keeps the bare `attribution` step name and
+  unconditional run; suffixed identities apply only when N > 1.
+- Per-block rows in gate output and `/df-status` (entry, scope,
+  verdict or skipped-as-out-of-scope, counts). The Findings trailer
+  (Plan 40) renders per blocking reason across blocks unchanged.
 
 ## 8. Baselines × N
 
-Coupled to the stale-baseline notes entry, multiplied: each block with
-a baseline needs its own tag resolution and staleness signal. Lands
-with selection and init or not at all.
+Per-block-optional, not a second system: each block declares its own
+baseline or none (tags grandfather, blame attributes; green blocks
+need no baseline). No separate plan. What the detailed plan still
+decides: the per-block tag/threshold/reporting-surface parameters
+inherited from the stale-baseline notes entry, and the state home for
+tag/resolved-commit per entry (current block state carries only
+config path, flag, and findings/check/producer/format).
 
 ## 9. Verification obligations (what "solid" enforces)
 
@@ -174,32 +207,34 @@ Future implementers inherit the evidence bar, generalized from Phase
   (precedent: 487 lines → 390 findings, 41 multi-line, zero throws).
 - No matrix row without running that ecosystem's producer on that
   layout and recording version + date + evidence location.
-- No scope semantic without a fail-before test (refusal paths
-  included: same-translator overlap, zero-found,
-  present-but-undiscoverable).
+- No scope semantic without a fail-before test: innermost-wins
+  nesting, partial-overlap refusal, exact-duplicate refusal,
+  zero-found, present-but-undiscoverable, normalized-root
+  unconditional run (`skip_unchanged: false`, empty changed set),
+  descendant expansion (nested files, dotfiles), entry-namespaced
+  keys, and the outer aggregator (all-foreign across blocks,
+  combined notice).
 
 ## 10. Open questions
 
-None standing. Closed:
+Standing detailed-plan decisions (not direction-level questions —
+the direction is settled):
 
-- Scope key form — directory prefix compiling through
-  `compileGlobMatchers`, no second matcher.
-- Baselines are per-block-optional, not a second system — each block
-  declares its own baseline or none (tags grandfather, blame
-  attributes; green blocks need no baseline). No separate plan.
-- No kill-switch question — `findings` governs arming, scope governs
-  selection; the list replicates both.
-- Lost-project on refresh — drop-if-gone (directory no longer exists:
-  removal is real, drop loudly, config converges), refuse-if-present
-  (directory exists but undiscoverable: discovery is broken, fail
-  closed).
+- Unmatched-file verdict: fail closed, or pass with the gap named?
+- Baseline parameters per entry: tag/threshold/reporting surface,
+  and the state home.
+- The rest is closed: scope form (prefix via shared matcher);
+  baselines per-block-optional; no kill-switch question (`findings`
+  governs arming, scope governs selection); refresh drop-if-gone /
+  refuse-if-present.
 
 ## 11. Relation to prior work
 
 - Plan 46 (producer init commands): the per-producer front ends this
-  reuses per block.
-- Phase 56 (`-p` pinning + refusal, `e0ced40`): the single-project
-  mechanism and the refusal this generalizes.
+  reuses per block (inner).
+- Phase 56 (`-p` pinning + refusal, `e0ced40`; base exclusion,
+  `721b155`): the single-project mechanism and the refusal this
+  generalizes.
 - Worked session 9: the dogfood record the reference trees extend.
 - Plan 40 (Findings trailer): renders across blocks unchanged.
-- Stale-baseline notes entry: the ×N coupling.
+- Stale-baseline notes entry: the ×N parameters.
