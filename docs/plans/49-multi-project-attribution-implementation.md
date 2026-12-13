@@ -168,6 +168,16 @@ blaming no commit) — pre-existing errors attribute foreign,
 as required. Root stays inert by the operator-owned refresh
 rule until flipped.
 
+In-repo re-test (2026-12-13, same session, built dist):
+`df init-tsc --refresh .` against this repo is idempotent
+(zero diff; live trials: root 427 findings through the
+translator, 3 members 0). A deliberate type error in the odf-attribution
+member made the real `verifyGate` (/df-verify path) FAIL with
+`attribution:packages/odf-attribution/tsconfig.json: failed`
+while the other member steps passed (root block unarmed,
+`findings: false`); reverting it returned PASS with all
+three namespaced steps green. Probe fully reverted.
+
 ## 6. Slice 5 — Go + manual declaration (companion flows)
 
 - Go: enumerate `go.mod` files → one block per module (scope =
