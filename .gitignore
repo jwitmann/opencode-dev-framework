@@ -9,8 +9,8 @@ packages/odf-core/README.md
 # project-root only: local plugin registration, never committed
 /opencode.jsonc
 /.dsh/
-/.dev-framework/
-/.opencode-dev-framework/
+.dev-framework/
+.opencode-dev-framework/
 /.opencode-dev-framework.yml
 /.dev-framework.yml
 /.vcc-brain-shared/references/

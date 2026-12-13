@@ -209,7 +209,7 @@ opencode-dev-framework/          # npm-workspaces monorepo (plan 42)
 │   ├── 07-publishing.md
 │   └── 08-notes.md
 ├── package.json
-├── tsconfig.json
+├── tsconfig.base.json
 └── README.md
 ```
 
