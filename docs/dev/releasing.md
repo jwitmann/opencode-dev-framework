@@ -119,9 +119,11 @@ always passed as an explicit `--model` flag — never the backend default.
    tag is the record: a pushed tag means the loop passed — there is no
    receipts file to maintain.
 
-Last live-checked: `v1.22.0` / `odf-attribution-v0.3.0` (2026-12-12 —
-loop-proving release; the next live check is due when loop code changes
-or after three skipped releases, whichever comes first).
+Last live-checked: `v1.23.0` / `odf-attribution-v0.4.0` candidate tree
+(2026-12-13 — `opencode-go/muse-ember-1.1-free` substituted for the
+quota-blocked pinned model, `--standalone` required; blocked → blocked
+→ pass in `gate-counters`). The next live check is due when loop code
+changes or after three skipped releases, whichever comes first.
 
 A run that does not complete the loop fails the release: fix the product
 first, then re-run the check. A red condition the agent cannot satisfy
