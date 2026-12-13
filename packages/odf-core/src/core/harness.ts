@@ -31,7 +31,7 @@ import {
   formatForeignFinding,
   getAttributionEvaluator,
 } from "./attribution.js";
-import { firstArmedAttributionEntry } from "./attribution-selection.js";
+import { armedAttributionEntries, selectAttributionEntries } from "./attribution-selection.js";
 import {
   type BaselineEntry,
   checkIdentity,
@@ -48,10 +48,12 @@ import type { BlockStore, StuckSnapshot, StuckSnapshotStore } from "./block-stor
 import { compileGlobMatchers } from "./command-utils.js";
 import {
   ATTRIBUTION_STEP_NAME,
+  attributionStepName,
   type ChangedFileTracker,
   DEFAULT_GATE_TIMEOUT_SECONDS,
   describeStepOutcome,
   type GateReport,
+  isAttributionStepName,
   runGate,
   summarizeGate,
 } from "./gate.js";
@@ -2256,7 +2258,7 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
           // failure must always flow through the session/foreign split.
           // Blanket-accepting it here would waive session-attributed
           // findings sight-unseen, defeating plan 41's core guarantee.
-          step.name !== ATTRIBUTION_STEP_NAME &&
+          !isAttributionStepName(step.name) &&
           baselineConfig.checks.includes(checkIdentity(step.name)),
       );
     const matched = inScope ? matchBaselinePair(entries, signature, files) : undefined;
@@ -2304,50 +2306,74 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
   // Blocking-path only, same conjunction as the baseline guard —
   // attribution must never waive review/preflight duties.
   let attributionAppendix = "";
-  // Plan 49 slice 3 generalizes this to the per-entry loop + outer
-  // aggregator; slice 1 normalized the list, so the first armed
-  // entry drives the fold until then (single-entry parity).
-  const attribution = firstArmedAttributionEntry(config.gate.attribution);
+  // Plan 49 slice 3: per-entry loop + outer aggregator. Every armed
+  // block whose check step failed is evaluated on its intersected
+  // files (slice 2 selection — trial ≡ gate scope per block); the
+  // verdict is the AND over post-attribution block verdicts. A lone
+  // *unconditional* armed entry renders byte-identically to the
+  // pre-loop fold: same step name, same evaluator input (all changed
+  // files, modulo selection's path normalization/dedupe), same note,
+  // notice key, and appendix shapes. A lone
+  // scoped entry is new capability: it evaluates on its intersected
+  // files only, and unmatched files block.
+  const armedAttribution = armedAttributionEntries(config.gate.attribution);
   const attributionArmed =
-    attribution !== undefined &&
-    attribution.findings === true &&
-    attribution.check !== undefined &&
-    attribution.producer !== undefined &&
+    armedAttribution.length > 0 &&
     config.gate.block_on_failure === true &&
     gateFailed &&
     !reviewMissing &&
     !preflightOpen &&
     !weakened &&
-    report.failedSteps.some((step) => step.name === ATTRIBUTION_STEP_NAME);
-  if (attributionArmed && attribution.producer !== undefined) {
-    const producer = attribution.producer;
+    armedAttribution.some((entry, index) =>
+      report.failedSteps.some(
+        (step) => step.name === attributionStepName(entry, armedAttribution.length, index),
+      ),
+    );
+  if (attributionArmed) {
     const sessionStart = deps.sessionStartedAt?.();
     if (sessionStart !== undefined) {
       const timeout = config.gate.timeout ?? DEFAULT_GATE_TIMEOUT_SECONDS;
-      let split: FindingSplit | undefined;
-      let blameByLine = new Map<string, BlameInfo>();
-      let raced = new Set<string>();
-      // Evaluator port (plan 48 slice 3): the companion owns the
-      // run/translate/blame/split computation and the fold below
-      // renders the verdict. Absent, there is no analysis to fold, so
-      // the gate falls through to the check's original merits —
-      // exactly like the unregistered-format path. Either way the
-      // downstream (notice vs block appendix) is byte-identical:
-      // split/blameByLine/raced are its only inputs.
+      const selection = selectAttributionEntries(armedAttribution, [...changedFiles]);
+      // Evaluator port (plan 48 slice 3, per-entry since plan 49
+      // slice 3): the companion owns the run/translate/blame/split
+      // computation per block and the fold below renders the verdict.
+      // Absent evaluator, empty analysis, AttributionError, or a
+      // skipped block whose check failed all block on the gate's
+      // original merits for that block — never a silent green.
       const evaluator = getAttributionEvaluator();
-      if (evaluator === undefined) {
-        // No evaluator, no analysis: block on the gate's merits. Not a
-        // throw, not silent green — and the producer never runs,
-        // because nothing would consume its output.
-      } else {
+      interface BlockOutcome {
+        verdict: "pass" | "foreign" | "block";
+        split?: FindingSplit;
+        blameByLine: Map<string, BlameInfo>;
+        raced: Set<string>;
+      }
+      const outcomes: BlockOutcome[] = [];
+      for (const [index, entry] of armedAttribution.entries()) {
+        const stepFailed = report.failedSteps.some(
+          (step) => step.name === attributionStepName(entry, armedAttribution.length, index),
+        );
+        const row = selection.perEntry[index];
+        if (!stepFailed) {
+          outcomes.push({ verdict: "pass", blameByLine: new Map(), raced: new Set() });
+          continue;
+        }
+        if (row?.skipped === true || evaluator === undefined || entry.producer === undefined) {
+          outcomes.push({ verdict: "block", blameByLine: new Map(), raced: new Set() });
+          continue;
+        }
+        let outcome: BlockOutcome = {
+          verdict: "block",
+          blameByLine: new Map(),
+          raced: new Set(),
+        };
         try {
           const analysis = await evaluator.evaluate({
-            producer,
+            producer: entry.producer,
             // Interchange-convention default (plan 42); unregistered
             // values fail closed at the registry — the evaluator owns
             // that refusal the same way the inline path did.
-            format: attribution.format ?? "sarif",
-            changedFiles: [...changedFiles],
+            format: entry.format ?? "sarif",
+            changedFiles: [...(row?.files ?? [])],
             directory,
             sessionStartedAt: sessionStart,
             run: deps.run,
@@ -2356,23 +2382,26 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
           });
           if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
           if (
-            analysis.own.length === 0 &&
-            analysis.foreign.length === 0 &&
-            analysis.unattributable.length === 0
+            !(
+              analysis.own.length === 0 &&
+              analysis.foreign.length === 0 &&
+              analysis.unattributable.length === 0
+            )
           ) {
             // Empty analysis is contradictory state (a failed check
             // with zero findings proves nothing), never a pass — the
             // evaluator-side equivalent of the retired inline
-            // EmptyFindingsError rule: fall through to block on the
-            // gate's original merits.
-            split = undefined;
-          } else {
-            split = {
+            // EmptyFindingsError rule: block on the gate's merits.
+            const split: FindingSplit = {
               session: [...analysis.own, ...analysis.unattributable],
               foreign: analysis.foreign,
             };
-            blameByLine = analysis.blame;
-            raced = analysis.raced;
+            outcome = {
+              verdict: split.session.length === 0 ? "foreign" : "block",
+              split,
+              blameByLine: analysis.blame,
+              raced: analysis.raced,
+            };
           }
         } catch (error) {
           if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
@@ -2380,24 +2409,47 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
           // unattributable path: block on the gate's original merits.
           // Unknown errors still throw.
           if (!(error instanceof AttributionError)) throw error;
-          split = undefined;
         }
+        outcomes.push(outcome);
       }
       if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
-      if (split !== undefined && split.session.length === 0) {
-        const foreignLines = split.foreign.map((finding) =>
-          formatForeignFinding(
-            finding,
-            blameByLine.get(blameLineKey(finding.path, finding.startLine)),
+      const unmatchedBlocking = selection.unmatchedFailClosed;
+      const anyBlock = unmatchedBlocking || outcomes.some((outcome) => outcome.verdict === "block");
+      if (!anyBlock && outcomes.some((outcome) => outcome.verdict === "foreign")) {
+        const foreignOutcomes = outcomes.filter((outcome) => outcome.verdict === "foreign");
+        const foreignFindings = foreignOutcomes.flatMap((outcome) => outcome.split?.foreign ?? []);
+        const foreignLines = foreignOutcomes.flatMap((outcome) =>
+          (outcome.split?.foreign ?? []).map((finding) =>
+            formatForeignFinding(
+              finding,
+              outcome.blameByLine.get(blameLineKey(finding.path, finding.startLine)),
+            ),
           ),
         );
         const note =
-          `opencode-dev-framework finding attribution — ${split.foreign.length} ` +
+          `opencode-dev-framework finding attribution — ${foreignFindings.length} ` +
           `foreign findings below predate this session and do not block:\n${foreignLines.join("\n")}`;
-        const noticeKey = `attribution:\n${split.foreign
-          .map((f) => findingKey(f))
-          .sort()
-          .join("\n")}`;
+        // Entry-namespaced notice keys (plan 49): blocks never dedupe
+        // against each other. A lone block keeps the pre-loop key
+        // byte-identically.
+        const noticeKey =
+          armedAttribution.length <= 1
+            ? `${ATTRIBUTION_STEP_NAME}:\n${foreignFindings
+                .map((f) => findingKey(f))
+                .sort()
+                .join("\n")}`
+            : outcomes
+                .map((outcome, index) => {
+                  if (outcome.verdict !== "foreign") return "";
+                  const entry = armedAttribution[index];
+                  const findings = outcome.split?.foreign ?? [];
+                  return `${entry === undefined ? ATTRIBUTION_STEP_NAME : attributionStepName(entry, armedAttribution.length, index)}:\n${findings
+                    .map((f) => findingKey(f))
+                    .sort()
+                    .join("\n")}`;
+                })
+                .filter((part) => part !== "")
+                .join("\n");
         const { emit, restoreNoticeKey } = dedupeNoticeKey(noticeKey);
         if (emit) {
           await deps.log("warn", note, { outcome: "foreign-findings", reason, sessionID });
@@ -2406,7 +2458,15 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
         if (verdict.decision === "cancelled") restoreNoticeKey();
         return verdict;
       }
-      if (split !== undefined && split.session.length > 0) {
+      // Blocking fallthrough: each block with session findings renders
+      // its appendix section (the pre-loop shapes, per block), and the
+      // unmatched gap is named when it blocks.
+      const appendixParts: string[] = [];
+      for (const outcome of outcomes) {
+        const split = outcome.split;
+        if (split === undefined || split.session.length === 0) continue;
+        const blameByLine = outcome.blameByLine;
+        const raced = outcome.raced;
         // Both groups render through the shared finding formatter so the
         // line shape cannot diverge (plan 40 rows grammar: greppable).
         const sessionLines = split.session.map((finding) =>
@@ -2483,8 +2543,16 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
             notARepo,
           });
         }
-        attributionAppendix = `\n\nSession-attributed findings (blocking):\n${sessionLines.join("\n")}${foreignLines}${diagnosis}`;
+        appendixParts.push(
+          `\n\nSession-attributed findings (blocking):\n${sessionLines.join("\n")}${foreignLines}${diagnosis}`,
+        );
       }
+      if (unmatchedBlocking) {
+        appendixParts.push(
+          `\n\nUnattributed changed files (matching no attribution scope):\n${selection.unmatched.map((file) => `- ${file}`).join("\n")}`,
+        );
+      }
+      attributionAppendix = appendixParts.join("");
     }
   }
   // Proposal A (plan 31): review-reason blocks carry the prefilled skeleton.

@@ -11,12 +11,12 @@
 
 import { existsSync } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
-import { firstArmedAttributionEntry } from "./attribution-selection.js";
+import { armedAttributionEntries } from "./attribution-selection.js";
 import { splitCommand, toAbsolutePath } from "./command-utils.js";
 import type { CommandResult, RunCommand } from "./host.js";
 import { isAbortedSignal } from "./host.js";
 import { type LintLimiter, lintFile, MAX_CONCURRENT_LINTS, mapBounded } from "./lint.js";
-import type { ResolvedConfig } from "./types.js";
+import type { AttributionConfig, ResolvedConfig } from "./types.js";
 
 /** Fallback per-command timeout (seconds) when `gate.timeout` is unset. */
 export const DEFAULT_GATE_TIMEOUT_SECONDS = 300;
@@ -25,6 +25,26 @@ export const DEFAULT_GATE_TIMEOUT_SECONDS = 300;
  * producer (gate.ts) and the trigger (harness.ts) share this const so a
  * rename cannot silently disarm attribution. */
 export const ATTRIBUTION_STEP_NAME = "attribution";
+
+/**
+ * Per-entry attribution step name (plan 49 slice 3): a lone armed
+ * entry keeps the bare plan-41 name (byte-identical single-block
+ * behavior); with several armed entries each step is namespaced by
+ * entry identity so failures attribute to their block.
+ */
+export function attributionStepName(
+  entry: AttributionConfig,
+  armedCount: number,
+  armedIndex: number,
+): string {
+  if (armedCount <= 1) return ATTRIBUTION_STEP_NAME;
+  return `${ATTRIBUTION_STEP_NAME}:${entry.name ?? entry.scope ?? `#${armedIndex}`}`;
+}
+
+/** True when a step name is an attribution step (bare or namespaced). */
+export function isAttributionStepName(name: string): boolean {
+  return name === ATTRIBUTION_STEP_NAME || name.startsWith(`${ATTRIBUTION_STEP_NAME}:`);
+}
 
 /** Tracks files edited during a session so the gate can scope work. */
 export interface ChangedFileTracker {
@@ -115,7 +135,7 @@ export function createChangedFileTracker(): ChangedFileTracker {
 }
 
 export interface GateStep {
-  /** `typecheck`, `test`, `attribution`, `lint:<file>`, or `acceptance:<name>`. */
+  /** `typecheck`, `test`, `attribution`, `attribution:<entry>` (multi-entry), `lint:<file>`, or `acceptance:<name>`. */
   name: string;
   command?: string[];
   skipped: boolean;
@@ -322,33 +342,24 @@ export async function runGate(
   // test/typecheck in the independent set; a failure arms the
   // attribution producer in the harness. Collected into an array (not
   // a closure-assigned local) so control-flow narrowing stays sound.
-  const attributionSteps: GateStep[] = [];
-  // Plan 49 slice 1 normalized the entry list; slice 3 generalizes
-  // this to a per-entry loop. Until then the first armed entry runs
-  // (single-entry configs — every config the flows write today —
-  // are unaffected); every other armed entry is named as a skipped
-  // step, never silently dropped.
-  const attributionCheck = firstArmedAttributionEntry(config.gate.attribution);
-  if (attributionCheck?.findings === true && attributionCheck.check !== undefined) {
-    const command = splitCommand(attributionCheck.check);
+  // Index-assigned slots (like typecheckStep/testStep): reported step
+  // order is declaration order, not completion order.
+  const attributionSteps: Array<GateStep | undefined> = [];
+  // Plan 49 slice 3: one step per armed entry. Each check still runs
+  // full-tree (scanners scope themselves); scope selection decides
+  // which blocks the harness evaluates in the fold. A lone armed
+  // entry keeps the bare step name — single-block parity.
+  const armedAttribution = armedAttributionEntries(config.gate.attribution);
+  armedAttribution.forEach((entry, index) => {
+    if (entry.check === undefined) return;
+    const command = splitCommand(entry.check);
+    const stepName = attributionStepName(entry, armedAttribution.length, index);
     independent.push(
       run(command, runOptions).then((result) => {
-        attributionSteps.push({ name: ATTRIBUTION_STEP_NAME, command, skipped: false, result });
+        attributionSteps[index] = { name: stepName, command, skipped: false, result };
       }),
     );
-  }
-  for (const entry of config.gate.attribution ?? []) {
-    if (entry === attributionCheck || entry.findings !== true || entry.check === undefined) {
-      continue;
-    }
-    attributionSteps.push({
-      name: ATTRIBUTION_STEP_NAME,
-      skipped: true,
-      reason:
-        `attribution entry "${entry.name ?? entry.scope ?? "(unconditional)"}" not run — ` +
-        `multi-entry selection lands in plan 49 slices 2–3`,
-    });
-  }
+  });
 
   await Promise.all(independent);
   if (typecheckStep !== null) {
@@ -357,7 +368,7 @@ export async function runGate(
   if (testStep !== null) {
     steps.push(testStep);
   }
-  steps.push(...attributionSteps);
+  steps.push(...attributionSteps.filter((step): step is GateStep => step !== undefined));
 
   // Cancellation outranks aggregation: an aborted test/typecheck run
   // resolves through the `cancelled` flag (exit 0, never a failure), so
@@ -365,7 +376,7 @@ export async function runGate(
   const stepCancelled =
     isAbortedSignal(options?.signal) ||
     [typecheckStep?.result, testStep?.result].some((result) => result?.cancelled === true) ||
-    attributionSteps.some((step) => step.result?.cancelled === true);
+    attributionSteps.some((step) => step?.result?.cancelled === true);
   if (stepCancelled) {
     return {
       ran: true,

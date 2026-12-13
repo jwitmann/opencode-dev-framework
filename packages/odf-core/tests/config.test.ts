@@ -803,6 +803,26 @@ describe("gate attribution (plan 41)", () => {
     ).toThrowError(/duplicate attribution entry name "packages\/x"/);
   });
 
+  it("refuses an entry name that collides with the index fallback", () => {
+    const dir = mkdtempSync(join(tmpdir(), "odf-attr-"));
+    try {
+      writeFileSync(
+        join(dir, ".dev-framework.yml"),
+        [
+          "profile: standard",
+          "gate:",
+          "  attribution:",
+          "    - name: '#1'",
+          "      findings: false",
+          "",
+        ].join("\n"),
+      );
+      expect(() => loadConfig(dir)).toThrowError(/index fallback/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("treats an empty attribution list as absent", () => {
     const resolved = resolveConfig({ profile: "standard", gate: { attribution: [] } });
     expect(resolved.gate.attribution).toBeUndefined();

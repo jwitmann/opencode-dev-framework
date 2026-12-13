@@ -1434,7 +1434,7 @@ Plan: `docs/plans/49-multi-project-attribution-implementation.md`
   overlap/duplicate/name-collision refusals; fail-before per plan).
 - [x] 57.2 Slice 2: pure scope selection (run-if-intersect, skips,
   innermost-wins, unmatched fail-closed; fail-before per §9 list).
-- [ ] 57.3 Slice 3: gate-time loop + outer aggregator (per-block
+- [x] 57.3 Slice 3: gate-time loop + outer aggregator (per-block
   intersected files, entry-namespaced keys, AND over verdicts,
   combined foreign notice; single-entry parity byte-identical).
 - [ ] 57.4 Slice 4: TS init/discovery list-writing (nested

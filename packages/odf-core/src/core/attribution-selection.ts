@@ -1,8 +1,9 @@
 /**
  * Pure attribution entry selection primitives (plan 49): scope
- * normalization, segment algebra over scopes, and the interim
- * first-armed-entry seam. No host imports — the OpenCode, DSH, and Pi
- * adapters all consume these so selection semantics exist exactly once.
+ * normalization, segment algebra over scopes, and per-file
+ * innermost-wins selection. No host imports — the OpenCode, DSH, and
+ * Pi adapters all consume these so selection semantics exist exactly
+ * once.
  *
  * Scope grammar (load-validated): literal segments plus `*`/`**`
  * wildcards and single-character `?` within a segment. Character
@@ -125,9 +126,8 @@ function attributionSegmentPatternsIntersect(a: string, b: string): boolean {
 /**
  * True when scope `outer` contains scope `inner` (directory-prefix
  * containment on normalized segments; the empty scope — unconditional
- * — contains everything). Containment is not an error: innermost-wins
- * will resolve it at runtime (plan 49 slices 2–3); until then the
- * first armed entry drives the fold.
+ * — contains everything). Containment is not an error: the harness
+ * fold resolves it at runtime via innermost-wins selection.
  */
 export function attributionScopeContains(outer: string[], inner: string[]): boolean {
   if (outer.length > inner.length) return false;
@@ -143,6 +143,24 @@ export function attributionScopesIntersect(left: string[], right: string[]): boo
     }
   }
   return true;
+}
+
+/**
+ * The armed entries — findings enabled with check + producer wired —
+ * in declaration order. The single definition every consumer shares
+ * (gate steps, harness fold, config meaningfulness): step naming
+ * keys off the armed list's count and indices, so the predicate must
+ * not diverge between producer and trigger (plan 49 slice 3).
+ * Config validation already requires check + producer when findings
+ * is true; the undefined guards keep hand-built resolved configs
+ * honest.
+ */
+export function armedAttributionEntries(
+  entries: readonly AttributionConfig[] | undefined,
+): AttributionConfig[] {
+  return (entries ?? []).filter(
+    (entry) => entry.findings === true && entry.check !== undefined && entry.producer !== undefined,
+  );
 }
 
 /** One armed entry's slice of the workspace files (plan 49 slice 2). */
@@ -233,7 +251,8 @@ const normalizeWorkspaceFile = (file: string): string =>
  * file under nested scopes belongs to exactly one block per
  * translator, the most specific; equal-rank ties keep the first
  * declared). Files matching no armed scope are
- * reported unattributed and fail closed (slice 3 flips the verdict).
+ * reported unattributed and fail closed (the harness fold flips the
+ * verdict).
  */
 export function selectAttributionEntries(
   entries: readonly AttributionConfig[] | undefined,
@@ -286,17 +305,4 @@ export function selectAttributionEntries(
       : { entry, skipped: false, files };
   });
   return { perEntry, unmatched, unmatchedFailClosed: unmatched.length > 0 };
-}
-
-/**
- * Interim selection seam (plan 49): until the slice-3 per-entry loop
- * lands, the first armed entry (findings enabled) is the one that
- * runs; gate and harness read through here so slice 3 replaces one
- * seam. Slice 2's `selectAttributionEntries` is the per-file
- * innermost-wins selection the loop consumes.
- */
-export function firstArmedAttributionEntry(
-  entries: readonly AttributionConfig[] | undefined,
-): AttributionConfig | undefined {
-  return entries?.find((entry) => entry.findings === true);
 }

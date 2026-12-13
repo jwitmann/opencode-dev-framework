@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { type Document, isMap, isScalar, parse as parseYaml } from "yaml";
 import { z } from "zod";
 import {
+  armedAttributionEntries,
   attributionScopeContains,
   attributionScopeSegments,
   attributionScopesIntersect,
@@ -82,6 +83,10 @@ const attributionEntrySchema = z.object({
     .string()
     .min(1, "attribution entry name must not be empty")
     .refine((s) => s.trim().length > 0, "attribution entry name must not be blank")
+    .refine(
+      (s) => !/^#\d+$/.test(s),
+      "attribution entry name must not look like an index fallback (#<number>) — it would collide with unnamed entries' step names",
+    )
     .optional(),
   scope: z
     .string()
@@ -638,7 +643,7 @@ export function hasMeaningfulChecks(config: ResolvedConfig): boolean {
   }
   // Finding attribution (plan 41): the check step runs a real command,
   // so it counts — but only when enabled (disabled runs nothing).
-  if (gate.attribution?.some((entry) => entry.findings === true && entry.check !== undefined)) {
+  if (armedAttributionEntries(gate.attribution).length > 0) {
     return true;
   }
   return false;
