@@ -88,6 +88,14 @@ companion (install both plugins, companion listed before core). The
 attribution mechanism below is core — the Semgrep commands that feed
 it are the companion's.
 
+Project-specific rules already written in your guides (AGENTS.md,
+style guides): the bundled `guide-to-rules` skill inventories those
+claims, reuses checks that already enforce them, drafts Semgrep YAML
+for the pattern-expressible rest, proves each rule on violating and
+allowed fixtures, and wires them through `/df-init-semgrep` — ending
+with a per-claim coverage report (new rule / existing check / stays
+prose). Invoke it by name after `/df-init` setup.
+
 #### Attribution: session blocks, foreign notifies (team layer)
 
 When the gate first blocks you on someone else's commit, add the
