@@ -15,9 +15,12 @@
 #   3. Core releases also move the companion's `opencode-dev-framework`
 #      dependency floor to the new core version (policy: the companion
 #      range tracks core releases so it never goes stale).
-#   4. Commits and creates a git tag (`v*` for core, `odf-attribution-v*`
+#   4. Generates the package's changelog section (root CHANGELOG.md for
+#      core; packages/odf-attribution/CHANGELOG.md, scoped to companion
+#      commits, for the companion).
+#   5. Commits and creates a git tag (`v*` for core, `odf-attribution-v*`
 #      for the companion — the tag namespace CI publishes from).
-#   5. Prints the push command (does NOT push automatically).
+#   6. Prints the push command (does NOT push automatically).
 set -euo pipefail
 
 PKG="${1:-core}"
@@ -94,7 +97,12 @@ if [[ "$WS" == "opencode-dev-framework" ]]; then
   echo ""
   echo "==> Generating changelog..."
   PREV_TAG=$(git describe --tags --abbrev=0 --match 'v[0-9]*')
-  ./scripts/changelog.sh "$PREV_TAG" "$NEW_VERSION"
+  ./scripts/changelog.sh "$PREV_TAG" "v$NEW_VERSION"
+else
+  echo ""
+  echo "==> Generating changelog..."
+  PREV_TAG=$(git describe --tags --abbrev=0 --match 'odf-attribution-v[0-9]*')
+  ./scripts/changelog.sh --file "$DIR/CHANGELOG.md" --path "$DIR" "$PREV_TAG" "$TAG"
 fi
 
 echo ""
@@ -103,7 +111,7 @@ if [[ "$WS" == "opencode-dev-framework" ]]; then
   git add "$DIR/package.json" packages/odf-attribution/package.json package-lock.json CHANGELOG.md
   git commit -m "Release $TAG"
 else
-  git add "$DIR/package.json" package-lock.json
+  git add "$DIR/package.json" "$DIR/CHANGELOG.md" package-lock.json
   git commit -m "Release $TAG"
 fi
 git tag -a "$TAG" -m "Release $TAG"

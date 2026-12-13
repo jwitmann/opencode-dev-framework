@@ -34,6 +34,7 @@
     "rules",
     "templates",
     "tui.tsx",
+    "CHANGELOG.md",
     "cordis.patch.yml"
   ],
   "bin": {
@@ -56,7 +57,7 @@
     "format:fix": "biome format --write .",
     "lint:md": "markdownlint-cli2 --config ../../.markdownlint-cli2.jsonc \"**/*.md\"",
     "lint:dup": "jscpd --config ../../.jscpd.json src",
-    "prepack": "cp ../../README.md ./README.md",
+    "prepack": "cp ../../README.md ./README.md && cp ../../CHANGELOG.md ./CHANGELOG.md",
     "dev:clean": "rm -rf ~/.cache/opencode/packages/opencode-dev-framework* && npm run build",
     "build:tui:staging": "tsc -p tsconfig.tui.json --declaration --emitDeclarationOnly --noEmit false --outDir dist.staging"
   },

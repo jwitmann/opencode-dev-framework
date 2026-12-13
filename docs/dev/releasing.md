@@ -19,27 +19,33 @@ version via `npm version --workspace`, and commits and tags — but does
 (`opencode-dev-framework-attribution`); CI publishes from each namespace
 in its own job. A core release also moves the companion's
 `opencode-dev-framework` dependency floor to the new core version, so
-the range never goes stale. The published core README is the repo-root
-`README.md`: `prepack` copies it into `packages/odf-core/` at pack
-time (gitignored — never commit a package-level copy). Review the generated changelog, release
+the range never goes stale. The published core README and CHANGELOG are
+the repo-root files: `prepack` copies them into `packages/odf-core/` at
+pack time (gitignored — never commit package-level copies). Review the generated changelog, release
 commit, and tag. When the release is ready, publish it with:
 
 ```bash
 git push origin main --tags
 ```
 
-## Release notes (generated, published twice — core only)
+## Release notes (generated, published twice — per package)
 
-`CHANGELOG.md` is the single source: generated from conventional commits,
-shipped in the repo and the npm tarball. On tag push, CI extracts the
-version's section and attaches it as the GitHub release body (falling back
-to auto-generated notes if the section is missing), so the file and the
-release page never diverge. This flow covers core (`v*`) releases only:
-companion (`odf-attribution-v*`) releases publish with GitHub auto-generated
-notes. To regenerate history (idempotent):
+Each package has its own generated changelog, the single source for its
+release notes: root `CHANGELOG.md` for core, and
+`packages/odf-attribution/CHANGELOG.md` for the companion (scoped to
+commits touching `packages/odf-attribution/`). Both are generated from
+conventional commits by `scripts/changelog.sh` (invoked by `release.sh`),
+shipped in the repo and the npm tarball (`files` includes `CHANGELOG.md`;
+core's is copied in by `prepack`). On tag push, CI extracts the version's
+section from the tag namespace's file and attaches it as the GitHub
+release body (falling back to auto-generated notes if the section is
+missing), so the file and the release page never diverge. To regenerate
+history (idempotent):
 
 ```bash
 ./scripts/changelog.sh --backfill
+./scripts/changelog.sh --backfill --file packages/odf-attribution/CHANGELOG.md \
+  --path packages/odf-attribution --tag-regex '^odf-attribution-v'
 ```
 
 ## Choosing the bump

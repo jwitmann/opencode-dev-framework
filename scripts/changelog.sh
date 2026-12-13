@@ -6,22 +6,40 @@
 # release body. Bash-native, no dependencies, fully offline.
 #
 # Usage:
-#   ./scripts/changelog.sh <prev-ref> <version> [date]
-#     Prepend a CHANGELOG.md section for <version> covering <prev-ref>..HEAD.
-#     Release commits ("Release v*") are excluded; the release commit itself
-#     is created after generation, so it never appears.
-#   ./scripts/changelog.sh --backfill
-#     Rewrite CHANGELOG.md from scratch for every v1.* tag (newest first),
-#     using each tag's date. Idempotent.
+#   ./scripts/changelog.sh [--file <path>] [--path <dir>] <prev-ref> <label> [date]
+#     Prepend a section headed `## [<label>]` to <file> (default CHANGELOG.md)
+#     covering <prev-ref>..HEAD. With --path, only commits touching <dir>
+#     are included. Release commits ("Release v*" / "Release
+#     odf-attribution-v*") are excluded; the release commit itself is created
+#     after generation, so it never appears.
+#   ./scripts/changelog.sh --backfill [--file <path>] [--path <dir>] [--tag-regex <re>]
+#     Rewrite <file> from scratch for every tag matching <re> (default
+#     '^v1\.', newest first), using each tag's date. Idempotent.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+
+CHANGELOG_FILE="CHANGELOG.md"
+PATHSPEC=""
+TAG_REGEX='^v1\.'
+BACKFILL=0
+while [[ "${1:-}" == --* ]]; do
+  case "$1" in
+    --file) CHANGELOG_FILE="$2"; shift 2 ;;
+    --path) PATHSPEC="$2"; shift 2 ;;
+    --tag-regex) TAG_REGEX="$2"; shift 2 ;;
+    --backfill) BACKFILL=1; shift ;;
+    *) echo "Unknown option: $1" >&2; exit 1 ;;
+  esac
+done
 
 REPO_URL="https://github.com/jwitmann/opencode-dev-framework"
 
 section_for() {
   local prev="$1" range_end="$2" version="$3" date="$4"
   local feats="" fixes="" docs="" other=""
+  local -a log_args=(log --reverse --format='%H %s' "${prev}..${range_end}")
+  if [ -n "${5:-}" ]; then log_args+=(-- "$5"); fi
 
   while IFS= read -r line; do
     local hash="${line%% *}"
@@ -41,7 +59,7 @@ section_for() {
       docs) docs+="${entry}"$'\n' ;;
       *) other+="${entry}"$'\n' ;;
     esac
-  done < <(git log --reverse --format='%H %s' "${prev}..${range_end}")
+  done < <(git "${log_args[@]}")
 
   {
     echo "## [${version}] - ${date}"
@@ -74,8 +92,8 @@ normalize() {
   rm -f "$1.tmp"
 }
 
-if [ "${1:-}" = "--backfill" ]; then
-  mapfile -t tags < <(git tag --sort=-v:refname | grep -E '^v1\.')
+if [ "$BACKFILL" = 1 ]; then
+  mapfile -t tags < <(git tag --sort=-v:refname | grep -E "$TAG_REGEX" || true)
   {
     write_header
     for idx in "${!tags[@]}"; do
@@ -89,29 +107,29 @@ if [ "${1:-}" = "--backfill" ]; then
         continue
       fi
       prev="${tags[idx+1]}"
-      section_for "$prev" "$tag" "$tag" "$(git log -1 --format=%cs "$tag")"
+      section_for "$prev" "$tag" "$tag" "$(git log -1 --format=%cs "$tag")" "$PATHSPEC"
     done
-  } > CHANGELOG.md
-  normalize CHANGELOG.md
-  echo "Backfilled CHANGELOG.md (${#tags[@]} versions)."
+  } > "$CHANGELOG_FILE"
+  normalize "$CHANGELOG_FILE"
+  echo "Backfilled $CHANGELOG_FILE (${#tags[@]} versions)."
   exit 0
 fi
 
 if [ $# -lt 2 ]; then
-  echo "Usage: $0 <prev-ref> <version> [date]" >&2
+  echo "Usage: $0 [--file <path>] [--path <dir>] <prev-ref> <label> [date]" >&2
   exit 1
 fi
 
 tmp="$(mktemp)"
-section_for "$1" "HEAD" "v$2" "${3:-$(date +%F)}" > "$tmp"
+section_for "$1" "HEAD" "$2" "${3:-$(date +%F)}" "$PATHSPEC" > "$tmp"
 {
   write_header
   cat "$tmp"
-  if [ -f CHANGELOG.md ]; then
-    awk '/^## \[/{on=1} on' CHANGELOG.md || true
+  if [ -f "$CHANGELOG_FILE" ]; then
+    awk '/^## \[/{on=1} on' "$CHANGELOG_FILE" || true
   fi
-} > CHANGELOG.md.new
-normalize CHANGELOG.md.new
-mv CHANGELOG.md.new CHANGELOG.md
+} > "$CHANGELOG_FILE.new"
+normalize "$CHANGELOG_FILE.new"
+mv "$CHANGELOG_FILE.new" "$CHANGELOG_FILE"
 rm -f "$tmp"
-echo "Prepended v$2 section to CHANGELOG.md."
+echo "Prepended $2 section to $CHANGELOG_FILE."

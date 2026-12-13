@@ -119,7 +119,16 @@ jobs:
       - name: Extract this version's CHANGELOG section
         run: |
           TAG="${GITHUB_REF#refs/tags/}"
-          awk -v tag="$TAG" 'index($0, "## [" tag "]") == 1 {flag=1; next} /^## \[/ {flag=0} flag' CHANGELOG.md > /tmp/notes.md
+          if [[ "$TAG" == odf-attribution-v* ]]; then
+            FILE="packages/odf-attribution/CHANGELOG.md"
+          else
+            FILE="CHANGELOG.md"
+          fi
+          if [ -f "$FILE" ]; then
+            awk -v tag="$TAG" 'index($0, "## [" tag "]") == 1 {flag=1; next} /^## \[/ {flag=0} flag' "$FILE" > /tmp/notes.md
+          else
+            : > /tmp/notes.md
+          fi
           if [ ! -s /tmp/notes.md ]; then
             echo "No CHANGELOG section for $TAG; falling back to generated notes."
           fi
