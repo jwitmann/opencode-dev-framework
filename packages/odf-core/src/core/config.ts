@@ -9,8 +9,14 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { type Document, isMap, isScalar, parse as parseYaml } from "yaml";
 import { z } from "zod";
+import {
+  attributionScopeContains,
+  attributionScopeSegments,
+  attributionScopesIntersect,
+  normalizeAttributionScope,
+} from "./attribution-selection.js";
 import { normalizeCommandMap } from "./command-utils.js";
-import type { Config, Profile, ProtectMode, ResolvedConfig } from "./types.js";
+import type { AttributionConfig, Config, Profile, ProtectMode, ResolvedConfig } from "./types.js";
 
 /**
  * Config file precedence, highest first. The first file found wins.
@@ -71,6 +77,33 @@ const acceptanceListSchema = z
     });
   });
 
+const attributionEntrySchema = z.object({
+  name: z
+    .string()
+    .min(1, "attribution entry name must not be empty")
+    .refine((s) => s.trim().length > 0, "attribution entry name must not be blank")
+    .optional(),
+  scope: z
+    .string()
+    .min(1, "attribution entry scope must not be empty")
+    .refine((s) => s.trim().length > 0, "attribution entry scope must not be blank")
+    .optional(),
+  findings: z.boolean().optional(),
+  check: z.string().min(1).optional(),
+  producer: z.string().min(1).optional(),
+  // Open string by design (plan 42): core must not name companion
+  // formats — the closed enum lives companion-side as its
+  // registration contract. An unregistered value fails closed
+  // regardless of what it is. Blank still refuses: an empty format
+  // would silently evade the same-format grouping in overlap
+  // validation below.
+  format: z
+    .string()
+    .min(1, "attribution entry format must not be empty")
+    .refine((s) => s.trim().length > 0, "attribution entry format must not be blank")
+    .optional(),
+});
+
 const configSchema = z.object({
   profile: z.enum(["off", "advisory", "standard", "strict"]).optional(),
   commands: z
@@ -107,18 +140,7 @@ const configSchema = z.object({
           prune: z.enum(["manual", "auto"]).optional(),
         })
         .optional(),
-      attribution: z
-        .object({
-          findings: z.boolean().optional(),
-          check: z.string().min(1).optional(),
-          producer: z.string().min(1).optional(),
-          // Open string by design (plan 42): core must not name
-          // companion formats — the closed enum lives companion-side as
-          // its registration contract. An unregistered value fails closed
-          // regardless of what it is.
-          format: z.string().optional(),
-        })
-        .optional(),
+      attribution: z.union([attributionEntrySchema, z.array(attributionEntrySchema)]).optional(),
     })
     .optional(),
   preflight: z.union([z.array(z.string()), z.string()]).optional(),
@@ -433,18 +455,7 @@ export function resolveConfig(raw: Config, configPath?: string): ResolvedConfig 
               stale: raw.gate.baseline.stale ?? "notify",
               prune: raw.gate.baseline.prune ?? "manual",
             },
-      attribution:
-        raw.gate?.attribution === undefined
-          ? undefined
-          : {
-              findings: raw.gate.attribution.findings ?? false,
-              check: raw.gate.attribution.check,
-              producer: raw.gate.attribution.producer,
-              // Default documents the interchange convention (plan 42):
-              // an unregistered value fails closed regardless of what it
-              // is, so the default is a convention, not a built-in.
-              format: raw.gate.attribution.format ?? "sarif",
-            },
+      attribution: normalizeAttribution(raw.gate?.attribution),
     },
     on_edit: {
       format: raw.on_edit?.format ?? defaults.on_edit_format,
@@ -474,23 +485,120 @@ function assertBaselineChecks(config: ResolvedConfig): void {
   }
 }
 
+type AttributionInput = AttributionConfig | AttributionConfig[] | undefined;
+
+/**
+ * Normalize the raw attribution input (plan 49 slice 1): a single
+ * map becomes a one-entry list with no scope — absent scope means
+ * unconditional, preserving the pre-list behavior exactly. Entry
+ * `name` defaults to the normalized `scope`; `format` defaults to
+ * the interchange convention. An empty list is absent (feature off).
+ */
+function normalizeAttribution(
+  input: AttributionInput,
+): NonNullable<ResolvedConfig["gate"]["attribution"]> | undefined {
+  if (input === undefined) return undefined;
+  const list = Array.isArray(input) ? input : [input];
+  if (list.length === 0) return undefined;
+  return list.map((entry) => {
+    const scope = normalizeAttributionScope(entry.scope);
+    const name = entry.name ?? scope;
+    return {
+      ...(name !== undefined ? { name } : {}),
+      ...(scope !== undefined ? { scope } : {}),
+      findings: entry.findings ?? false,
+      check: entry.check,
+      producer: entry.producer,
+      // Default documents the interchange convention (plan 42): an
+      // unregistered value fails closed regardless of what it is, so
+      // the default is a convention, not a built-in.
+      format: entry.format ?? "sarif",
+    };
+  });
+}
+
 function assertAttributionConfig(config: ResolvedConfig): void {
-  const attribution = config.gate.attribution;
-  if (attribution === undefined || attribution.findings !== true) return;
-  for (const key of ["check", "producer"] as const) {
-    if (attribution[key] === undefined) {
+  const entries = config.gate.attribution;
+  if (entries === undefined) return;
+  // Per-entry inner validation (generalized from the single-block
+  // assert): armed entries need check + producer, and neither may
+  // carry {files} — scanners scope themselves.
+  entries.forEach((entry, index) => {
+    if (entry.findings !== true) return;
+    for (const key of ["check", "producer"] as const) {
+      if (entry[key] === undefined) {
+        throw new Error(
+          `gate.attribution[${index}].${key} is required when gate.attribution[${index}].findings is true. ` +
+            `Declare the verdict command (${key === "check" ? "check" : "structured feed"}) or set findings: false.`,
+        );
+      }
+    }
+    for (const key of ["check", "producer"] as const) {
+      if (entry[key]?.includes("{files}") === true) {
+        throw new Error(
+          `gate.attribution[${index}].${key} must not contain {files} — scanners scope themselves ` +
+            `(baseline-commit); per-file substitution would silently narrow the scan.`,
+        );
+      }
+    }
+  });
+  // Duplicate names refuse at load: the name is the key namespace,
+  // so a collision would merge two blocks' keys silently. Structural
+  // refusals cover armed entries only — an inert (findings: false)
+  // block never runs or reports, so retaining one must not brick
+  // config load.
+  const seenNames = new Map<string, number>();
+  entries.forEach((entry, index) => {
+    if (entry.findings !== true || entry.name === undefined) return;
+    const first = seenNames.get(entry.name);
+    if (first !== undefined) {
       throw new Error(
-        `gate.attribution.${key} is required when gate.attribution.findings is true. ` +
-          `Declare the verdict command (${key === "check" ? "check" : "structured feed"}) or set findings: false.`,
+        `duplicate attribution entry name "${entry.name}" ` +
+          `(gate.attribution[${first}] and gate.attribution[${index}]). ` +
+          `Entry names namespace finding keys — rename one entry.`,
       );
     }
-  }
-  for (const key of ["check", "producer"] as const) {
-    if (attribution[key]?.includes("{files}") === true) {
-      throw new Error(
-        `gate.attribution.${key} must not contain {files} — scanners scope themselves ` +
-          `(baseline-commit); per-file substitution would silently narrow the scan.`,
-      );
+    seenNames.set(entry.name, index);
+  });
+  // Structural refusals within one translator (format), armed
+  // entries only: exact duplicates would double-report identically,
+  // and scopes that intersect without containment would
+  // double-report the intersection. Nesting passes — innermost-wins
+  // will resolve it at runtime (plan 49 slices 2–3); until then the
+  // first armed entry drives the fold.
+  for (let left = 0; left < entries.length; left++) {
+    for (let right = left + 1; right < entries.length; right++) {
+      const a = entries[left];
+      const b = entries[right];
+      if (
+        a === undefined ||
+        b === undefined ||
+        a.findings !== true ||
+        b.findings !== true ||
+        a.format !== b.format
+      ) {
+        continue;
+      }
+      if (a.scope === b.scope && a.producer !== undefined && a.producer === b.producer) {
+        throw new Error(
+          `gate.attribution[${left}] and gate.attribution[${right}] are exact duplicates ` +
+            `(same scope, format "${a.format ?? "sarif"}", and producer) — ` +
+            `remove one; identical blocks would double-report every finding.`,
+        );
+      }
+      const aSegments = attributionScopeSegments(a.scope);
+      const bSegments = attributionScopeSegments(b.scope);
+      if (
+        attributionScopesIntersect(aSegments, bSegments) &&
+        !attributionScopeContains(aSegments, bSegments) &&
+        !attributionScopeContains(bSegments, aSegments)
+      ) {
+        throw new Error(
+          `gate.attribution[${left}] scope "${a.scope ?? "(unconditional)"}" partially overlaps ` +
+            `gate.attribution[${right}] scope "${b.scope ?? "(unconditional)"}" for format "${a.format ?? "sarif"}" — ` +
+            `the intersection would be double-reported. Nest one scope inside the other or make them disjoint.`,
+        );
+      }
     }
   }
 }
@@ -530,7 +638,7 @@ export function hasMeaningfulChecks(config: ResolvedConfig): boolean {
   }
   // Finding attribution (plan 41): the check step runs a real command,
   // so it counts — but only when enabled (disabled runs nothing).
-  if (gate.attribution?.findings === true && gate.attribution.check !== undefined) {
+  if (gate.attribution?.some((entry) => entry.findings === true && entry.check !== undefined)) {
     return true;
   }
   return false;
@@ -583,10 +691,28 @@ export function checkConfigEnforceable(config: ResolvedConfig): ConfigEnforceabi
 function validateConfig(data: unknown, configPath: string): Config {
   const result = configSchema.safeParse(data);
   if (!result.success) {
-    const issues = result.error.issues
-      .map((issue) => `  - ${issue.path.join(".") || "(root)"}: ${issue.message}`)
-      .join("\n");
-    throw new Error(`Invalid configuration in ${configPath}:\n${issues}`);
+    // A failed union (attribution map|list, rules, preflight) reports
+    // one `invalid_union` issue with the branch errors nested inside;
+    // surface those so the entry index and field survive into the
+    // message instead of a bare path.
+    const lines: string[] = [];
+    for (const issue of result.error.issues) {
+      const nested = (
+        issue as {
+          errors?: Array<{ issues: Array<{ path: Array<string | number>; message: string }> }>;
+        }
+      ).errors;
+      if (nested !== undefined && nested.length > 0) {
+        for (const branch of nested) {
+          for (const sub of branch.issues) {
+            lines.push(`  - ${[...issue.path, ...sub.path].join(".") || "(root)"}: ${sub.message}`);
+          }
+        }
+      } else {
+        lines.push(`  - ${issue.path.join(".") || "(root)"}: ${issue.message}`);
+      }
+    }
+    throw new Error(`Invalid configuration in ${configPath}:\n${lines.join("\n")}`);
   }
   const config = result.data;
   // Normalize the preflight union to a plain string list.

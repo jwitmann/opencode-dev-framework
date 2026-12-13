@@ -11,6 +11,7 @@
 
 import { existsSync } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
+import { firstArmedAttributionEntry } from "./attribution-selection.js";
 import { splitCommand, toAbsolutePath } from "./command-utils.js";
 import type { CommandResult, RunCommand } from "./host.js";
 import { isAbortedSignal } from "./host.js";
@@ -322,7 +323,12 @@ export async function runGate(
   // attribution producer in the harness. Collected into an array (not
   // a closure-assigned local) so control-flow narrowing stays sound.
   const attributionSteps: GateStep[] = [];
-  const attributionCheck = config.gate.attribution;
+  // Plan 49 slice 1 normalized the entry list; slice 3 generalizes
+  // this to a per-entry loop. Until then the first armed entry runs
+  // (single-entry configs — every config the flows write today —
+  // are unaffected); every other armed entry is named as a skipped
+  // step, never silently dropped.
+  const attributionCheck = firstArmedAttributionEntry(config.gate.attribution);
   if (attributionCheck?.findings === true && attributionCheck.check !== undefined) {
     const command = splitCommand(attributionCheck.check);
     independent.push(
@@ -330,6 +336,18 @@ export async function runGate(
         attributionSteps.push({ name: ATTRIBUTION_STEP_NAME, command, skipped: false, result });
       }),
     );
+  }
+  for (const entry of config.gate.attribution ?? []) {
+    if (entry === attributionCheck || entry.findings !== true || entry.check === undefined) {
+      continue;
+    }
+    attributionSteps.push({
+      name: ATTRIBUTION_STEP_NAME,
+      skipped: true,
+      reason:
+        `attribution entry "${entry.name ?? entry.scope ?? "(unconditional)"}" not run — ` +
+        `multi-entry selection lands in plan 49 slices 2–3`,
+    });
   }
 
   await Promise.all(independent);

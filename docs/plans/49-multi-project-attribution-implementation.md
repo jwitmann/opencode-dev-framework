@@ -50,7 +50,14 @@ Zod union (`map | list`) at `gate.attribution`, per direction §4:
   intersection without containment → throw (refuse to wire, loud —
   it would double-report the intersection); exact duplicate
   (scope + format + producer) → throw. Containment (nesting) passes —
-  resolution is runtime innermost-wins, not a load error.
+  runtime innermost-wins resolves it (slices 2–3), not a load error.
+  Structural refusals cover armed entries only (`findings: true`) —
+  an inert block never runs, so retaining one must not brick load.
+  Scope grammar at load: literal segments plus `*`/`**`/`?` per
+  segment; absolute scopes, `..`, and character-class/brace syntax
+  refuse loudly. Containment is conservative (identity, full-segment
+  wildcard, or literal inner matched by the outer pattern) — it
+  fails loud, never silently passes an overlap.
 
 Fail-before: single map deep-equals normalized one-entry list;
 missing `check`/`producer` throws per entry; `{files}` throws per
@@ -59,8 +66,10 @@ scopes pass; duplicate names throw.
 
 ## 3. Slice 2 — scope selection (core, pure)
 
-New pure module (selection has no host imports): given the
-normalized entries and the session's changed files,
+The pure selection module seeded in slice 1
+(`attribution-selection.ts`: scope normalization/algebra) gains the
+runtime selection: given the normalized entries and the session's
+changed files,
 
 - `scope: dir` compiles through the shared glob matcher and
   matches `dir` plus descendants (prefix shorthand, not a second

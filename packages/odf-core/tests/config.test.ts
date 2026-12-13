@@ -539,12 +539,14 @@ describe("gate attribution (plan 41)", () => {
         "",
       ].join("\n"),
     );
-    expect(loadConfig(dir).gate.attribution).toEqual({
-      findings: true,
-      check: "semgrep scan --error",
-      producer: "git add -A && semgrep scan --sarif --quiet",
-      format: "sarif",
-    });
+    expect(loadConfig(dir).gate.attribution).toEqual([
+      {
+        findings: true,
+        check: "semgrep scan --error",
+        producer: "git add -A && semgrep scan --sarif --quiet",
+        format: "sarif",
+      },
+    ]);
   });
 
   it("ignores flat gate_attribution_* keys (nested-only)", () => {
@@ -558,7 +560,7 @@ describe("gate attribution (plan 41)", () => {
   it("rejects findings without check and producer", () => {
     expect(() =>
       resolveConfig({ profile: "standard", gate: { attribution: { findings: true } } }),
-    ).toThrowError(/gate\.attribution\.check is required/);
+    ).toThrowError(/gate\.attribution\[0\]\.check is required/);
   });
 
   it("accepts a companion-provided format string (open registry, plan 42)", () => {
@@ -578,7 +580,7 @@ describe("gate attribution (plan 41)", () => {
         "",
       ].join("\n"),
     );
-    expect(loadConfig(dir).gate.attribution?.format).toBe("custom-tool");
+    expect(loadConfig(dir).gate.attribution?.[0]?.format).toBe("custom-tool");
   });
 
   it("rejects {files} in check and producer", () => {
@@ -594,6 +596,363 @@ describe("gate attribution (plan 41)", () => {
         gate: { attribution: { findings: true, check: "scan", producer: "produce {files}" } },
       }),
     ).toThrowError(/must not contain \{files\}/);
+  });
+
+  it("normalizes a single map and a one-entry list to the same list", () => {
+    const entry = { findings: true, check: "scan", producer: "produce", format: "sarif" };
+    const fromMap = resolveConfig({ profile: "standard", gate: { attribution: entry } });
+    const fromList = resolveConfig({ profile: "standard", gate: { attribution: [entry] } });
+    expect(fromMap.gate.attribution).toEqual(fromList.gate.attribution);
+    expect(fromMap.gate.attribution).toEqual([entry]);
+  });
+
+  it("reads a list section, defaults entry name to scope, and strips scope decoration", () => {
+    write(
+      ".dev-framework.yml",
+      [
+        "profile: standard",
+        "gate:",
+        "  attribution:",
+        '    - scope: "packages/odf-core/**"',
+        "      findings: true",
+        "      check: scan-core",
+        "      producer: produce-core",
+        "      format: tsc",
+        "    - name: root-scan",
+        "      findings: true",
+        "      check: scan-root",
+        "      producer: produce-root",
+        "      format: tsc",
+        "",
+      ].join("\n"),
+    );
+    expect(loadConfig(dir).gate.attribution).toEqual([
+      {
+        name: "packages/odf-core",
+        scope: "packages/odf-core",
+        findings: true,
+        check: "scan-core",
+        producer: "produce-core",
+        format: "tsc",
+      },
+      {
+        name: "root-scan",
+        findings: true,
+        check: "scan-root",
+        producer: "produce-root",
+        format: "tsc",
+      },
+    ]);
+  });
+
+  it("rejects a list entry missing producer (per-entry validation)", () => {
+    expect(() =>
+      resolveConfig({
+        profile: "standard",
+        gate: {
+          attribution: [
+            { findings: true, check: "scan-a", producer: "produce-a" },
+            { name: "b", findings: true, check: "scan-b" },
+          ],
+        },
+      }),
+    ).toThrowError(/gate\.attribution\[1\]\.producer is required/);
+  });
+
+  it("rejects {files} in a list entry (per-entry validation)", () => {
+    expect(() =>
+      resolveConfig({
+        profile: "standard",
+        gate: {
+          attribution: [
+            { findings: true, check: "scan-a", producer: "produce-a" },
+            { name: "b", findings: true, check: "scan-b {files}", producer: "produce-b" },
+          ],
+        },
+      }),
+    ).toThrowError(/gate\.attribution\[1\]\.check must not contain \{files\}/);
+  });
+
+  it("rejects partially overlapping scopes within one format", () => {
+    expect(() =>
+      resolveConfig({
+        profile: "standard",
+        gate: {
+          attribution: [
+            {
+              name: "a",
+              scope: "packages/*/src",
+              findings: true,
+              check: "scan-a",
+              producer: "produce-a",
+              format: "tsc",
+            },
+            {
+              name: "b",
+              scope: "packages/odf-core/*",
+              findings: true,
+              check: "scan-b",
+              producer: "produce-b",
+              format: "tsc",
+            },
+          ],
+        },
+      }),
+    ).toThrowError(/partially overlaps/);
+  });
+
+  it("allows overlapping scopes across different formats", () => {
+    const resolved = resolveConfig({
+      profile: "standard",
+      gate: {
+        attribution: [
+          {
+            name: "a",
+            scope: "packages/*/src",
+            findings: true,
+            check: "scan-a",
+            producer: "produce-a",
+            format: "tsc",
+          },
+          {
+            name: "b",
+            scope: "packages/odf-core/*",
+            findings: true,
+            check: "scan-b",
+            producer: "produce-b",
+            format: "sarif",
+          },
+        ],
+      },
+    });
+    expect(resolved.gate.attribution).toHaveLength(2);
+  });
+
+  it("rejects an exact duplicate (same scope, format, and producer)", () => {
+    expect(() =>
+      resolveConfig({
+        profile: "standard",
+        gate: {
+          attribution: [
+            {
+              name: "a",
+              scope: "packages/x",
+              findings: true,
+              check: "scan-a",
+              producer: "produce",
+              format: "tsc",
+            },
+            {
+              name: "b",
+              scope: "packages/x",
+              findings: true,
+              check: "scan-b",
+              producer: "produce",
+              format: "tsc",
+            },
+          ],
+        },
+      }),
+    ).toThrowError(/exact duplicate/);
+  });
+
+  it("allows nested scopes within one format (containment is runtime-resolved)", () => {
+    const resolved = resolveConfig({
+      profile: "standard",
+      gate: {
+        attribution: [
+          { findings: true, check: "scan-root", producer: "produce-root", format: "tsc" },
+          {
+            scope: "packages/odf-core",
+            findings: true,
+            check: "scan-core",
+            producer: "produce-core",
+            format: "tsc",
+          },
+        ],
+      },
+    });
+    expect(resolved.gate.attribution?.map((e) => e.scope)).toEqual([
+      undefined,
+      "packages/odf-core",
+    ]);
+  });
+
+  it("rejects duplicate entry names, including scope-derived defaults", () => {
+    expect(() =>
+      resolveConfig({
+        profile: "standard",
+        gate: {
+          attribution: [
+            { name: "same", findings: true, check: "scan-a", producer: "produce-a" },
+            { name: "same", findings: true, check: "scan-b", producer: "produce-b" },
+          ],
+        },
+      }),
+    ).toThrowError(/duplicate attribution entry name "same"/);
+    expect(() =>
+      resolveConfig({
+        profile: "standard",
+        gate: {
+          attribution: [
+            { scope: "packages/x", findings: true, check: "scan-a", producer: "produce-a" },
+            { name: "packages/x", findings: true, check: "scan-b", producer: "produce-b" },
+          ],
+        },
+      }),
+    ).toThrowError(/duplicate attribution entry name "packages\/x"/);
+  });
+
+  it("treats an empty attribution list as absent", () => {
+    const resolved = resolveConfig({ profile: "standard", gate: { attribution: [] } });
+    expect(resolved.gate.attribution).toBeUndefined();
+  });
+
+  it("rejects a list entry missing check, by index", () => {
+    expect(() =>
+      resolveConfig({
+        profile: "standard",
+        gate: {
+          attribution: [
+            { findings: true, check: "scan-a", producer: "produce-a" },
+            { findings: true, producer: "produce-b" },
+          ],
+        },
+      }),
+    ).toThrowError(/gate\.attribution\[1\]\.check is required/);
+  });
+
+  it("rejects {files} in a list entry's producer, by index", () => {
+    expect(() =>
+      resolveConfig({
+        profile: "standard",
+        gate: {
+          attribution: [
+            { findings: true, check: "scan-a", producer: "produce-a" },
+            { findings: true, check: "scan-b", producer: "produce-b {files}" },
+          ],
+        },
+      }),
+    ).toThrowError(/gate\.attribution\[1\]\.producer must not contain \{files\}/);
+  });
+
+  it("allows two explicitly nested scopes within one format", () => {
+    const resolved = resolveConfig({
+      profile: "standard",
+      gate: {
+        attribution: [
+          { scope: "packages", findings: true, check: "scan-a", producer: "produce-a" },
+          { scope: "packages/odf-core", findings: true, check: "scan-b", producer: "produce-b" },
+        ],
+      },
+    });
+    expect(resolved.gate.attribution).toHaveLength(2);
+  });
+
+  it("allows a partial-glob scope containing a literal nested scope", () => {
+    const resolved = resolveConfig({
+      profile: "standard",
+      gate: {
+        attribution: [
+          { scope: "packages/pack*", findings: true, check: "scan-a", producer: "produce-a" },
+          {
+            scope: "packages/packages-foo/src",
+            findings: true,
+            check: "scan-b",
+            producer: "produce-b",
+          },
+        ],
+      },
+    });
+    expect(resolved.gate.attribution).toHaveLength(2);
+  });
+
+  it("allows an interior ** scope containing a nested scope", () => {
+    const resolved = resolveConfig({
+      profile: "standard",
+      gate: {
+        attribution: [
+          { scope: "a/**/c", findings: true, check: "scan-a", producer: "produce-a" },
+          { scope: "a/b/c", findings: true, check: "scan-b", producer: "produce-b" },
+        ],
+      },
+    });
+    expect(resolved.gate.attribution).toHaveLength(2);
+  });
+
+  it("rejects two partial globs that both match a common segment", () => {
+    expect(() =>
+      resolveConfig({
+        profile: "standard",
+        gate: {
+          attribution: [
+            { scope: "packages/a*", findings: true, check: "scan-a", producer: "produce-a" },
+            { scope: "packages/*b", findings: true, check: "scan-b", producer: "produce-b" },
+          ],
+        },
+      }),
+    ).toThrowError(/partially overlaps/);
+  });
+
+  it("ignores overlaps and duplicate names involving inert entries", () => {
+    const resolved = resolveConfig({
+      profile: "standard",
+      gate: {
+        attribution: [
+          { name: "same", findings: true, check: "scan-a", producer: "produce-a" },
+          { name: "same", scope: "packages/x", findings: false },
+          { scope: "packages", findings: false },
+          { scope: "packages/y", findings: true, check: "scan-b", producer: "produce-b" },
+        ],
+      },
+    });
+    expect(resolved.gate.attribution).toHaveLength(4);
+  });
+
+  it("refuses absolute scopes and parent traversal at load", () => {
+    expect(() =>
+      resolveConfig({
+        profile: "standard",
+        gate: {
+          attribution: [
+            { scope: "/srv/app", findings: true, check: "scan-a", producer: "produce-a" },
+          ],
+        },
+      }),
+    ).toThrowError(/is absolute/);
+    expect(() =>
+      resolveConfig({
+        profile: "standard",
+        gate: {
+          attribution: [
+            { scope: "a/../b", findings: true, check: "scan-a", producer: "produce-a" },
+          ],
+        },
+      }),
+    ).toThrowError(/parent traversal/);
+  });
+
+  it("names the entry index and field in schema errors on the list path", () => {
+    const dir = mkdtempSync(join(tmpdir(), "odf-attr-"));
+    try {
+      writeFileSync(
+        join(dir, ".dev-framework.yml"),
+        [
+          "profile: standard",
+          "gate:",
+          "  attribution:",
+          "    - findings: true",
+          "      check: scan-a",
+          "      producer: produce-a",
+          "    - name: '  '",
+          "      findings: false",
+          "",
+        ].join("\n"),
+      );
+      expect(() => loadConfig(dir)).toThrowError(/attribution\.1\.name/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

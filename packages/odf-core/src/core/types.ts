@@ -72,11 +72,31 @@ export interface BaselineConfig {
 }
 
 /**
- * Session-scoped finding attribution (plan 41): blame-gated split of
- * baseline-scanner findings into session-attributed (block) vs foreign
- * (notice). Optional throughout; `resolveConfig` fills `format` default.
+ * Session-scoped finding attribution (plan 41, multi-block plan 49):
+ * blame-gated split of baseline-scanner findings into
+ * session-attributed (block) vs foreign (notice). One entry per
+ * block; `gate.attribution` in a resolved config is the normalized
+ * entry list (a single map normalizes to a one-entry list).
+ * Optional throughout; `resolveConfig` fills `format` default and
+ * the entry `name`.
  */
 export interface AttributionConfig {
+  /**
+   * Entry identity: namespaces finding/race/notice keys so blocks
+   * never collide. Defaults to `scope` at resolution; an unscoped
+   * legacy entry stays unnamed (bare step name, plan 49 slice 3).
+   * Duplicate resolved names are a load-time error — the name is
+   * the key namespace.
+   */
+  name?: string;
+  /**
+   * Directory scope: the entry's files are this directory plus its
+   * descendants. Absent = unconditional (the legacy single-block
+   * shape, preserved exactly by normalization). Scopes normalize at
+   * load and are consumed by the slice-1 overlap validation; runtime
+   * selection is plan 49 slice 2.
+   */
+  scope?: string;
   /**
    * Master switch. Absent section or false = feature off (inert by
    * default). When true, `check` runs as a gate step and `producer`
@@ -143,8 +163,11 @@ export interface GateConfig {
   ignore: string[];
   /** Failure baseline (plan 38); absent = feature off (inert by default). */
   baseline?: BaselineConfig;
-  /** Session-scoped finding attribution (plan 41); absent = feature off. */
-  attribution?: AttributionConfig;
+  /**
+   * Session-scoped finding attribution (plan 41; normalized entry
+   * list, plan 49 slice 1); absent = feature off.
+   */
+  attribution?: AttributionConfig[];
 }
 
 export interface OnEditConfig {
@@ -180,7 +203,10 @@ export interface Config {
   protect?: string[];
   protect_mode?: ProtectMode;
   protect_off?: boolean;
-  gate?: Partial<GateConfig>;
+  gate?: Omit<Partial<GateConfig>, "attribution"> & {
+    /** Raw attribution input: a single map or the entry list (plan 49). */
+    attribution?: AttributionConfig | AttributionConfig[];
+  };
   update?: Partial<UpdateConfig>;
   on_edit?: Partial<OnEditConfig>;
   exclude?: string[];

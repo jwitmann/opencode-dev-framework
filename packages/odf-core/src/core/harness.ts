@@ -31,6 +31,7 @@ import {
   formatForeignFinding,
   getAttributionEvaluator,
 } from "./attribution.js";
+import { firstArmedAttributionEntry } from "./attribution-selection.js";
 import {
   type BaselineEntry,
   checkIdentity,
@@ -2303,7 +2304,10 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
   // Blocking-path only, same conjunction as the baseline guard —
   // attribution must never waive review/preflight duties.
   let attributionAppendix = "";
-  const attribution = config.gate.attribution;
+  // Plan 49 slice 3 generalizes this to the per-entry loop + outer
+  // aggregator; slice 1 normalized the list, so the first armed
+  // entry drives the fold until then (single-entry parity).
+  const attribution = firstArmedAttributionEntry(config.gate.attribution);
   const attributionArmed =
     attribution !== undefined &&
     attribution.findings === true &&

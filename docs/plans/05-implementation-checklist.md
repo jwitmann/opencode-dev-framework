@@ -1429,7 +1429,7 @@ APPROVED for the tsc slice; eslint approved same day in session).
 Plan: `docs/plans/49-multi-project-attribution-implementation.md`
 (direction: `docs/plans/47-multi-project-attribution.md`).
 
-- [ ] 57.1 Slice 1: schema + validation + normalization (zod
+- [x] 57.1 Slice 1: schema + validation + normalization (zod
   map|list union, single-map normalization, per-entry validation,
   overlap/duplicate/name-collision refusals; fail-before per plan).
 - [ ] 57.2 Slice 2: pure scope selection (run-if-intersect, skips,
