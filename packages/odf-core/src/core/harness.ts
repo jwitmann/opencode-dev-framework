@@ -47,11 +47,13 @@ import {
 import type { BlockStore, StuckSnapshot, StuckSnapshotStore } from "./block-store.js";
 import { compileGlobMatchers } from "./command-utils.js";
 import {
+  ATTRIBUTION_OUT_OF_SCOPE_VERDICT,
   ATTRIBUTION_STEP_NAME,
   attributionStepName,
   type ChangedFileTracker,
   DEFAULT_GATE_TIMEOUT_SECONDS,
   describeStepOutcome,
+  formatAttributionRow,
   type GateReport,
   isAttributionStepName,
   runGate,
@@ -657,6 +659,19 @@ export interface CompletionDeps {
    * and manual evaluations always run live commands.
    */
   failureMemo?: FailureMemo;
+  /**
+   * Last-evaluation attribution block rows (plan 49 slice 6), mutated
+   * in place (pass-cache precedent) and rendered by `/df-status`.
+   * The gate report seeds them; the attribution fold overwrites them
+   * with verdict-aware rows. Cancellation restores the prior value —
+   * a cancelled evaluation records no verdict.
+   */
+  attributionRows?: AttributionRowsCache;
+}
+
+/** Mutable holder for the last recorded attribution block rows. */
+export interface AttributionRowsCache {
+  rows: string[] | undefined;
 }
 
 function preflightOpenMessage(changedFiles: string[], tasks: string[]): string {
@@ -1738,6 +1753,11 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
         ok: false,
         steps: [...report.steps, stabilityStep],
         failedSteps: [...report.failedSteps, stabilityStep],
+        // The gate rows counted files from the pre-edit snapshot;
+        // dropping them keeps the previous evaluation's rows (the
+        // seeding guard leaves the holder untouched) instead of
+        // recording counts for a tree that no longer exists.
+        attributionRows: undefined,
       };
   const gateFailed = effectiveReport.ran && !effectiveReport.ok;
   const ok = stable && !gateFailed && !reviewMissing && !preflightOpen && !weakened;
@@ -1828,6 +1848,7 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
           report: deps.failureMemo.report,
           reuses: deps.failureMemo.reuses,
         };
+  const attributionRowsBefore = deps.attributionRows?.rows;
   const cancelled = (changedFiles: string[]): CompletionVerdict => {
     // Inspection normally avoids cache writes on abort. Restoring the exact
     // incoming values also covers an abort racing a cache decision that had
@@ -1841,6 +1862,9 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
       deps.failureMemo.report = failureMemoBefore.report;
       deps.failureMemo.reuses = failureMemoBefore.reuses;
     }
+    if (deps.attributionRows !== undefined) {
+      deps.attributionRows.rows = attributionRowsBefore;
+    }
     return {
       decision: "cancelled",
       changedFiles,
@@ -1849,6 +1873,11 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
   };
 
   if (config.profile === "off" || !config.gate) {
+    // Disarmed: clear recorded rows so status never renders a
+    // previous era's attribution blocks (slice 6).
+    if (deps.attributionRows !== undefined) {
+      deps.attributionRows.rows = undefined;
+    }
     return { decision: "pass", changedFiles: [] };
   }
 
@@ -1964,6 +1993,19 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
   if (inspection.cancelled === true || isAbortedSignal(deps.signal)) {
     return cancelled(inspection.changedFiles);
   }
+  // Seed the status rows from the gate report (step verdicts); the
+  // attribution fold below overwrites them with verdict-aware rows.
+  // Inspections that never ran the gate (pass-cache hit, review-first
+  // deferral, foreign-dirty notice, unstable tree) carry no rows and
+  // must not clear the record of the last real evaluation; only a
+  // disarmed config clears. Slice 6.
+  if (deps.attributionRows !== undefined) {
+    if (inspection.report.attributionRows !== undefined) {
+      deps.attributionRows.rows = inspection.report.attributionRows;
+    } else if (armedAttributionEntries(config.gate.attribution).length === 0) {
+      deps.attributionRows.rows = undefined;
+    }
+  }
   const { changedFiles, report } = inspection;
   const gateFailed = report.ran && !report.ok;
   const reviewMissing = inspection.reviewMissing;
@@ -2035,6 +2077,12 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
     // ordinary gate instead of delivering a notice for session-owned changes.
     if (deps.sessionAttribution?.() !== "clean") {
       restoreNoticeKey();
+      // The notice inspection seeded nothing (row-less report guard
+      // above), but restore the outer record anyway so the recursive
+      // evaluation's own cancelled() snapshots the true prior rows.
+      if (deps.attributionRows !== undefined) {
+        deps.attributionRows.rows = attributionRowsBefore;
+      }
       return evaluateCompletion(deps);
     }
     return { decision: "notice", changedFiles, summary: inspection.summary, emit };
@@ -2407,12 +2455,73 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
           if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
           // Evaluator failure fails closed like the retired inline
           // unattributable path: block on the gate's original merits.
-          // Unknown errors still throw.
-          if (!(error instanceof AttributionError)) throw error;
+          // Unknown errors still throw — but an unverdicted evaluation
+          // records no rows: restore the pre-evaluation record first.
+          if (!(error instanceof AttributionError)) {
+            if (deps.attributionRows !== undefined) {
+              deps.attributionRows.rows = attributionRowsBefore;
+            }
+            throw error;
+          }
         }
         outcomes.push(outcome);
       }
       if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
+      // Per-block rows (plan 49 slice 6): entry, scope, attribution
+      // verdict (or skipped-out-of-scope), counts. Recorded for
+      // /df-status always; rendered into gate output only when the
+      // tree has several blocks or any block skipped — a lone
+      // unconditional block stays byte-identical to the pre-loop
+      // fold (plan 49 §1 parity).
+      const blockRows = armedAttribution.map((entry, index) => {
+        const stepName = attributionStepName(entry, armedAttribution.length, index);
+        const row = selection.perEntry[index];
+        const outcome = outcomes[index];
+        const scopeLabel = entry.scope ?? "root";
+        const fileCount = row?.files.length ?? 0;
+        if (row?.skipped === true) {
+          const failed = report.failedSteps.some((s) => s.name === stepName);
+          return formatAttributionRow(
+            stepName,
+            scopeLabel,
+            `${ATTRIBUTION_OUT_OF_SCOPE_VERDICT}${failed ? " — check failed, blocks" : ""}`,
+            fileCount,
+          );
+        }
+        if (outcome?.verdict === "foreign") {
+          return formatAttributionRow(
+            stepName,
+            scopeLabel,
+            `passed — all findings foreign (${outcome.split?.foreign.length ?? 0} foreign)`,
+            fileCount,
+          );
+        }
+        if (outcome?.verdict === "block") {
+          return formatAttributionRow(
+            stepName,
+            scopeLabel,
+            outcome.split === undefined
+              ? "blocked — unresolved (no attribution split)"
+              : `blocked — ${outcome.split.session.length} session finding(s), ${outcome.split.foreign.length} foreign`,
+            fileCount,
+          );
+        }
+        const step = report.steps.find((s) => s.name === stepName);
+        return formatAttributionRow(
+          stepName,
+          scopeLabel,
+          step === undefined ? "passed" : describeStepOutcome(step),
+          fileCount,
+        );
+      });
+      if (deps.attributionRows !== undefined) {
+        deps.attributionRows.rows = blockRows;
+      }
+      const showBlockRows =
+        armedAttribution.length > 1 || selection.perEntry.some((r) => r.skipped === true);
+      const blockRowsSection = showBlockRows
+        ? `\n\nAttribution blocks:\n${blockRows.join("\n")}`
+        : "";
       const unmatchedBlocking = selection.unmatchedFailClosed;
       const anyBlock = unmatchedBlocking || outcomes.some((outcome) => outcome.verdict === "block");
       if (!anyBlock && outcomes.some((outcome) => outcome.verdict === "foreign")) {
@@ -2428,7 +2537,7 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
         );
         const note =
           `opencode-dev-framework finding attribution — ${foreignFindings.length} ` +
-          `foreign findings below predate this session and do not block:\n${foreignLines.join("\n")}`;
+          `foreign findings below predate this session and do not block:\n${foreignLines.join("\n")}${blockRowsSection}`;
         // Entry-namespaced notice keys (plan 49): blocks never dedupe
         // against each other. A lone block keeps the pre-loop key
         // byte-identically.
@@ -2552,7 +2661,7 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
           `\n\nUnattributed changed files (matching no attribution scope):\n${selection.unmatched.map((file) => `- ${file}`).join("\n")}`,
         );
       }
-      attributionAppendix = appendixParts.join("");
+      attributionAppendix = `${blockRowsSection}${appendixParts.join("")}`;
     }
   }
   // Proposal A (plan 31): review-reason blocks carry the prefilled skeleton.

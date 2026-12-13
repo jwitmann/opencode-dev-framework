@@ -237,6 +237,14 @@ export function renderStatus(
       }
     }
 
+    if (state.attributionRows?.rows !== undefined && state.attributionRows.rows.length > 0) {
+      lines.push("");
+      lines.push("Attribution blocks (last gate evaluation):");
+      for (const row of state.attributionRows.rows) {
+        lines.push(`  ${row}`);
+      }
+    }
+
     if (state.lastNotice !== undefined) {
       lines.push("");
       lines.push("Last dirty-tree notice (unverified; user action required):");

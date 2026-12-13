@@ -42,6 +42,13 @@ export interface HookState {
    * idle re-prompt net has. Absent until either fires. Memory-only: a
    * reload re-derives it on the next idle boundary. */
   continuationLevel?: "idle" | "fallback";
+  /** Last-evaluation attribution block rows rendered by `/df-status`
+   * (plan 49 slice 6); holder mutated in place by the harness fold.
+   * Memory-only; absent until the first gate evaluation with armed
+   * attribution entries. Shape mirrored inline (not the harness
+   * `AttributionRowsCache` type) to match this fork's types-only,
+   * import-light convention — the run-hooks fork names the type. */
+  attributionRows?: { rows: string[] | undefined };
   /**
    * Host seam availability (see `HostSeams`), probed once at mount with
    * guarded reads. Rendered by status so a degraded mount reads as

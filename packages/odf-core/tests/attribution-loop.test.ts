@@ -10,7 +10,7 @@ import {
 } from "../src/core/attribution.js";
 import { createBlockStore, createStuckSnapshotStore } from "../src/core/block-store.js";
 import { resolveConfig } from "../src/core/config.js";
-import { createChangedFileTracker, runGate } from "../src/core/gate.js";
+import { createChangedFileTracker, runGate, summarizeGate } from "../src/core/gate.js";
 import { evaluateCompletion, REVIEW_ARTIFACT_REL } from "../src/core/harness.js";
 import type { CommandResult, RunCommand, RunCommandOptions } from "../src/core/host.js";
 import type { LogFn, LogLevel } from "../src/core/logger.js";
@@ -325,5 +325,156 @@ describe("harness attribution loop (plan 49 slice 3)", () => {
     const { deps } = drive([blockA, blockB], ["packages/a/x.ts", "packages/b/y.ts"], "loop-cancel");
     const verdict = await evaluateCompletion({ ...deps, signal: controller.signal });
     expect(verdict.decision).toBe("cancelled");
+  });
+
+  it("gate report marks the out-of-scope block on its step line and rows (slice 6)", async () => {
+    const { run } = stubRun(loopResultFor);
+    const two = resolve({
+      profile: "standard",
+      gate: { block_on_failure: true, attribution: [blockA, blockB] },
+    });
+    const report = await runGate(run, two, ["packages/a/x.ts"]);
+    const beta = report.steps.find((s) => s.name === "attribution:beta");
+    expect(beta?.note).toContain("out-of-scope");
+    expect(summarizeGate(report)).toContain(
+      "attribution:beta: failed (exit 1) — out-of-scope (no changed files in scope)",
+    );
+    expect(
+      report.attributionRows?.some(
+        (r) => r.includes("attribution:beta") && r.includes("skipped — out-of-scope"),
+      ),
+    ).toBe(true);
+    expect(
+      report.attributionRows?.some(
+        (r) => r.includes("attribution:alpha") && r.includes("1 changed file(s) in scope"),
+      ),
+    ).toBe(true);
+  });
+
+  it("foreign pass renders per-block rows and records them for status (slice 6)", async () => {
+    behaviors.set("odf-loop-produce-a", {
+      kind: "analysis",
+      analysis: stubAnalysis([], [FOREIGN_A], []),
+    });
+    behaviors.set("odf-loop-produce-b", {
+      kind: "analysis",
+      analysis: stubAnalysis([], [FOREIGN_B], []),
+    });
+    const holder: { rows: string[] | undefined } = { rows: undefined };
+    const { deps } = drive(
+      [blockA, blockB],
+      ["packages/a/x.ts", "packages/b/y.ts"],
+      "loop-rows-foreign",
+    );
+    const verdict = await evaluateCompletion({ ...deps, attributionRows: holder });
+    expect(verdict.decision).toBe("pass");
+    const text = `${verdict.summary ?? ""}\n${verdict.note ?? ""}`;
+    expect(text).toContain("Attribution blocks:");
+    expect(text).toContain(
+      "attribution:alpha (scope packages/a): passed — all findings foreign (1 foreign)",
+    );
+    expect(text).toContain(
+      "attribution:beta (scope packages/b): passed — all findings foreign (1 foreign)",
+    );
+    expect(holder.rows?.some((r) => r.includes("attribution:beta"))).toBe(true);
+  });
+
+  it("blocking appendix carries per-block verdict rows (slice 6)", async () => {
+    behaviors.set("odf-loop-produce-a", {
+      kind: "analysis",
+      analysis: stubAnalysis([], [FOREIGN_A], []),
+    });
+    behaviors.set("odf-loop-produce-b", {
+      kind: "analysis",
+      analysis: stubAnalysis([OWN_B], [FOREIGN_B], []),
+    });
+    const { deps } = drive(
+      [blockA, blockB],
+      ["packages/a/x.ts", "packages/b/y.ts"],
+      "loop-rows-blocking",
+    );
+    const verdict = await evaluateCompletion(deps);
+    expect(verdict.decision).toBe("blocked");
+    expect(verdict.summary).toContain("Attribution blocks:");
+    expect(verdict.summary).toContain(
+      "attribution:beta (scope packages/b): blocked — 1 session finding(s), 1 foreign",
+    );
+    expect(verdict.summary).toContain(
+      "attribution:alpha (scope packages/a): passed — all findings foreign (1 foreign)",
+    );
+  });
+
+  it("skipped block row names the failed check in the blocking appendix (slice 6)", async () => {
+    behaviors.set("odf-loop-produce-a", {
+      kind: "analysis",
+      analysis: stubAnalysis([], [FOREIGN_A], []),
+    });
+    const { deps } = drive([blockA, blockB], ["packages/a/x.ts"], "loop-rows-skipped");
+    const verdict = await evaluateCompletion(deps);
+    expect(verdict.decision).toBe("blocked");
+    expect(verdict.summary).toContain(
+      "attribution:beta (scope packages/b): skipped — out-of-scope (no changed files in scope) — check failed, blocks",
+    );
+  });
+
+  it("lone unconditional block renders no rows section — parity (slice 6)", async () => {
+    behaviors.set("odf-loop-produce-a", {
+      kind: "analysis",
+      analysis: stubAnalysis([], [FOREIGN_A], []),
+    });
+    const single = {
+      findings: true,
+      check: blockA.check,
+      producer: blockA.producer,
+      format: "odf-loop",
+    };
+    const { deps } = drive(single, ["src/a.ts"], "loop-rows-parity");
+    const verdict = await evaluateCompletion(deps);
+    expect(verdict.decision).toBe("pass");
+    const text = `${verdict.summary ?? ""}\n${verdict.note ?? ""}`;
+    expect(text).not.toContain("Attribution blocks:");
+  });
+
+  it("disarmed config clears recorded rows on evaluation (slice 6)", async () => {
+    const holder: { rows: string[] | undefined } = { rows: ["prior row"] };
+    const { deps } = drive([blockA], ["packages/a/x.ts"], "loop-rows-disarmed");
+    const disarmed = resolve({ profile: "standard", gate: { block_on_failure: true } });
+    await evaluateCompletion({ ...deps, config: disarmed, attributionRows: holder });
+    expect(holder.rows).toBeUndefined();
+  });
+
+  it("profile-off evaluation clears recorded rows (slice 6)", async () => {
+    const holder: { rows: string[] | undefined } = { rows: ["prior row"] };
+    const { deps } = drive([blockA], ["packages/a/x.ts"], "loop-rows-off");
+    const off = resolve({ profile: "off" });
+    const verdict = await evaluateCompletion({ ...deps, config: off, attributionRows: holder });
+    expect(verdict.decision).toBe("pass");
+    expect(holder.rows).toBeUndefined();
+  });
+
+  it("cancelled fold restores prior status rows (slice 6)", async () => {
+    const controller = new AbortController();
+    abortDuringEvaluate = () => controller.abort();
+    behaviors.set("odf-loop-produce-a", {
+      kind: "analysis",
+      analysis: stubAnalysis([], [FOREIGN_A], []),
+    });
+    behaviors.set("odf-loop-produce-b", {
+      kind: "analysis",
+      analysis: stubAnalysis([], [FOREIGN_B], []),
+    });
+    const holder: { rows: string[] | undefined } = { rows: ["prior row"] };
+    const { deps } = drive(
+      [blockA, blockB],
+      ["packages/a/x.ts", "packages/b/y.ts"],
+      "loop-rows-cancel",
+    );
+    const verdict = await evaluateCompletion({
+      ...deps,
+      attributionRows: holder,
+      signal: controller.signal,
+    });
+    expect(verdict.decision).toBe("cancelled");
+    expect(holder.rows).toEqual(["prior row"]);
   });
 });

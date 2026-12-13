@@ -54,6 +54,41 @@ those) — so a repeated block over the same named files means the findings are
 genuinely yours.
 A future block over unignored files can then only mean real unreviewed work.
 
+## Gate blocks on unattributed changed files
+
+With several scoped attribution blocks armed, a changed file that
+matches no block's scope blocks the gate fail-closed — the appendix
+names them under `Unattributed changed files (matching no
+attribution scope)`, even when every block's own findings are
+foreign. Unproven is not proven-clean: a file no producer owns
+cannot be waved through by another block's verdict.
+
+Fixes, in order of honesty:
+
+- Give the file an owner: declare a block for its directory
+  (`/df-init-manual --scope <dir> ...`), or widen an existing
+  scope so it covers the file.
+- If the file is genuine scratch, exclude it explicitly with
+  `df-ignore` (see above) instead of leaving it unnamed.
+- A single unconditional (unscoped) entry owns every file; if one
+  block should cover the tree, remove the scopes instead of adding
+  more blocks.
+
+## Config refused: partially overlapping attribution scopes
+
+Config load refuses two armed entries of the same format whose
+scopes intersect without one containing the other:
+`gate.attribution[i] scope "…" partially overlaps
+gate.attribution[j] scope "…" for format "…"`. The intersection
+would be double-reported, so the shape is rejected rather than
+guessed at. Exact duplicates (same scope, format, and producer)
+refuse with their own message — `are exact duplicates (same scope,
+format "…", and producer) — remove one`.
+
+Fix by nesting one scope inside the other (innermost wins at the
+gate) or making them disjoint. Entries with different formats may
+overlap freely — the refusal only compares same-format pairs.
+
 ## Review artifact blocks
 
 A review block lists detectable artifact problems together: unfinished markers,

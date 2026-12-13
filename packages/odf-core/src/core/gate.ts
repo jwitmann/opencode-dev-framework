@@ -11,7 +11,7 @@
 
 import { existsSync } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
-import { armedAttributionEntries } from "./attribution-selection.js";
+import { armedAttributionEntries, selectAttributionEntries } from "./attribution-selection.js";
 import { splitCommand, toAbsolutePath } from "./command-utils.js";
 import type { CommandResult, RunCommand } from "./host.js";
 import { isAbortedSignal } from "./host.js";
@@ -140,6 +140,16 @@ export interface GateStep {
   command?: string[];
   skipped: boolean;
   reason?: string;
+  /**
+   * Display annotation appended to the outcome phrase (plan 49
+   * slice 6): a scoped attribution block whose scope owns no changed
+   * file carries `out-of-scope (no changed files in scope)`, so the
+   * phrase reads `passed — out-of-scope (…)` or
+   * `failed (exit N) — out-of-scope (…)` — never a bare outcome that
+   * implies full coverage. Never a verdict input — failure
+   * accounting reads `skipped`/`result` only.
+   */
+  note?: string;
   result?: CommandResult;
 }
 
@@ -158,6 +168,14 @@ export interface GateReport {
    * block accounting — it records only that no verdict was reached.
    */
   cancelled?: boolean;
+  /**
+   * Per-block attribution rows (plan 49 slice 6): entry, scope,
+   * step verdict or skipped-as-out-of-scope, owned-file count —
+   * recorded for `/df-status` (the harness fold overwrites them with
+   * attribution-aware verdicts when the fold runs). Absent when no
+   * entry is armed.
+   */
+  attributionRows?: string[];
 }
 
 function isFailure(result: CommandResult): boolean {
@@ -475,6 +493,31 @@ export async function runGate(
     }
   }
 
+  // Per-block attribution reporting (plan 49 slice 6): selection over
+  // the session files marks scoped blocks that own none — their step
+  // line carries the out-of-scope note so a green gate never reads as
+  // full coverage — and every armed entry contributes a status row.
+  // The harness fold overwrites the rows with attribution verdicts
+  // when it runs; on a clean gate these step-level rows stand.
+  let attributionRows: string[] | undefined;
+  if (armedAttribution.length > 0) {
+    const selection = selectAttributionEntries(armedAttribution, changedFiles);
+    attributionRows = armedAttribution.map((entry, index) => {
+      const stepName = attributionStepName(entry, armedAttribution.length, index);
+      const row = selection.perEntry[index];
+      const scopeLabel = entry.scope ?? "root";
+      const step = steps.find((s) => s.name === stepName);
+      if (row?.skipped === true) {
+        if (step !== undefined && !step.skipped) {
+          step.note = "out-of-scope (no changed files in scope)";
+        }
+        return formatAttributionRow(stepName, scopeLabel, ATTRIBUTION_OUT_OF_SCOPE_VERDICT, 0);
+      }
+      const verdict = step === undefined ? "no result" : describeStepOutcome(step);
+      return formatAttributionRow(stepName, scopeLabel, verdict, row?.files.length ?? 0);
+    });
+  }
+
   const ran = steps.some((step) => !step.skipped);
   const failedSteps = steps.filter(
     (step) => !step.skipped && step.result !== undefined && isFailure(step.result),
@@ -485,6 +528,7 @@ export async function runGate(
     steps,
     ok: failedSteps.length === 0,
     failedSteps,
+    ...(attributionRows !== undefined ? { attributionRows } : {}),
   };
 }
 
@@ -498,10 +542,35 @@ export function describeStepOutcome(step: GateStep): string {
   if (result === undefined) {
     return "no result";
   }
-  if (result.timedOut) {
-    return "timed out";
-  }
-  return result.exitCode === 0 ? "passed" : `failed (exit ${result.exitCode})`;
+  const phrase = result.timedOut
+    ? "timed out"
+    : result.exitCode === 0
+      ? "passed"
+      : `failed (exit ${result.exitCode})`;
+  return step.note === undefined ? phrase : `${phrase} — ${step.note}`;
+}
+
+/**
+ * Verdict phrase for a scoped attribution block owning no changed
+ * file (plan 49 slices 2+6) — shared by the gate-seeded rows and
+ * the harness fold rows so the skipped wording cannot diverge.
+ */
+export const ATTRIBUTION_OUT_OF_SCOPE_VERDICT =
+  "skipped — out-of-scope (no changed files in scope)";
+
+/**
+ * One per-block attribution row (plan 49 slice 6): the single shape
+ * for gate-seeded rows (`describeStepOutcome` verdicts) and fold
+ * rows (attribution verdicts), so `/df-status` wording cannot
+ * diverge by which evaluation path recorded it.
+ */
+export function formatAttributionRow(
+  stepName: string,
+  scopeLabel: string,
+  verdict: string,
+  fileCount: number,
+): string {
+  return `- ${stepName} (scope ${scopeLabel}): ${verdict} · ${fileCount} changed file(s) in scope`;
 }
 
 /** One-line-per-step summary of a gate report for logging. */

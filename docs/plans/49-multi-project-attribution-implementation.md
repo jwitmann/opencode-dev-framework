@@ -235,6 +235,29 @@ writing nothing.
 - Full gate green (check, lint:md, lint:dup, typecheck, test,
   build), peer-review battery reconciled, committed locally.
 
+### Slice 6 reporting + live matrix — RESULT (2026-12-13)
+
+Reporting shipped: per-block rows (entry, scope, verdict or
+skipped-out-of-scope, counts) in gate output on both fold paths
+(foreign pass note and blocking appendix) whenever several blocks
+are armed or any block skipped — a lone unconditional block stays
+byte-identical; skipped blocks carry the note on their step line
+(`passed — out-of-scope (no changed files in scope)`) so a green
+gate never reads as full coverage; unmatched files remain named
+fail-closed. `/df-status` renders the last evaluation's rows.
+Unit-pinned in `attribution-loop.test.ts` (6 slice-6 tests) and
+`format-status.test.ts` (2 tests).
+
+Live matrix (re-run 2026-12-13; raw logs `/tmp/opencode/s6-matrix/`
+— session-scoped, numbers here are the durable record):
+
+| Row | Producer + version | Result |
+|-----|--------------------|--------|
+| TS nested disagreement | `tsc` 7.0.2 (repo `node_modules`) | Synthetic monorepo: root `-p` (strict:false) exit 0 over `packages/a/src/bad.ts`; member `-p` (strict:true) exit 1, `TS2322` same file — innermost-wins load-bearing. `df init-tsc` wired the 2-entry list live (member block scoped `packages/a`, trial PASS 1 finding; root block PASS 0 findings) |
+| TS root overlap refusal | core config load (built dist) | `packages/*/src` vs `packages/odf-core/*` (format `tsc`) → REFUSED "partially overlaps … Nest one scope inside the other or make them disjoint" |
+| Go single-module clean | `go` 1.27.5 (`go vet`) | Clean module: vet exit 0; `df init-manual --format tsc` trial PASS (0 findings), block active. Dirty variant recorded as obligation: vet diagnostic shape (`main.go:6:14: …`) is unparseable by the tsc translator → inert write; Go findings need their own translator shape before any Go detection row can claim coverage |
+| Repo-wide semgrep single invocation | `semgrep` 1.189.0 | `semgrep scan --sarif --quiet --config <probe-rule.yaml> packages/odf-core/src packages/odf-attribution/src <fixture-dir>` (one invocation): repo srcs clean (0 results), 2 fixture findings translated through the real `sarif` translator, zero throws |
+
 ## 8. Tracker
 
 Checklist Phase 57: 57.1 schema (slice 1),

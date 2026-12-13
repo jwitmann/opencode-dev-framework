@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { clearConfigCache, loadConfig } from "../src/core/config";
 import { renderStatus } from "../src/core/format-status";
+import { createChangedFileTracker } from "../src/core/gate";
+import type { HookState } from "../src/core/registry";
 
 describe("renderStatus format honesty", () => {
   let dir: string;
@@ -42,5 +44,43 @@ describe("renderStatus format honesty", () => {
       "format: true (run by this adapter — format-then-lint in post-execute)",
     );
     expect(status).toContain("format: (run by this adapter — format-then-lint in post-execute)");
+  });
+
+  it("renders last-evaluation attribution block rows from state (slice 6)", () => {
+    writeFileSync(join(dir, ".opencode-dev-framework.yml"), "profile: standard\n");
+    const config = loadConfig(dir);
+    const state = {
+      directory: dir,
+      config,
+      log: async () => {},
+      run: async () => ({ stdout: "", stderr: "", exitCode: 0, timedOut: false }),
+      tracker: createChangedFileTracker(),
+      constitution: null,
+      blockCounts: new Map<string, number>(),
+      attributionRows: {
+        rows: [
+          "- attribution:beta (scope packages/b): skipped — out-of-scope (no changed files in scope) · 0 changed file(s) in scope",
+        ],
+      },
+    } as unknown as HookState;
+    const status = renderStatus(config, state);
+    expect(status).toContain("Attribution blocks (last gate evaluation):");
+    expect(status).toContain("attribution:beta (scope packages/b): skipped");
+  });
+
+  it("omits the attribution rows section when none were recorded", () => {
+    writeFileSync(join(dir, ".opencode-dev-framework.yml"), "profile: standard\n");
+    const config = loadConfig(dir);
+    const state = {
+      directory: dir,
+      config,
+      log: async () => {},
+      run: async () => ({ stdout: "", stderr: "", exitCode: 0, timedOut: false }),
+      tracker: createChangedFileTracker(),
+      constitution: null,
+      blockCounts: new Map<string, number>(),
+      attributionRows: { rows: undefined },
+    } as unknown as HookState;
+    expect(renderStatus(config, state)).not.toContain("Attribution blocks");
   });
 });

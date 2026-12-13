@@ -175,6 +175,19 @@ eslint as a plain `commands.lint` step, the command asks an open
 question: move it under `gate.attribution` so blame owns the
 verdict.
 
+### `/df-init-manual`
+
+Wires an entry you declare — nothing is detected:
+`/df-init-manual --check "<command>" --producer "<command>" --format <key> [--scope <dir>]`
+(or `df init-manual` from a shell). It refuses an unregistered
+format, trial-runs the exact producer string through the real
+translator, and merges the block active on pass, inert on failure.
+This is the wiring path for producer shapes without a discovery
+rule — Makefile-carried duties above all: declare the check there
+and point the producer at whatever emits findings in a registered
+format. `--refresh` re-declares and re-syncs only the declared
+entry; every other wired entry is preserved untouched.
+
 ## Configuration
 
 Attribution runs only when you add the `gate.attribution` block to
@@ -188,6 +201,14 @@ gate:
     producer: "semgrep scan --sarif --quiet --baseline-commit <release-tag> --config auto"
     format: sarif # companion-provided (see the table below)
 ```
+
+Multi-project trees use a list — one entry per producer scope,
+each optionally `name`d and `scope`d (`/df-init-tsc` writes this
+form for several tsconfig projects; `/df-init-manual --scope`
+declares one entry at a time). Scopes nest innermost-wins per
+format; a scoped block owning no changed file is skipped and
+marked out-of-scope in gate output, never a silent pass, and
+changed files matching no armed scope block fail-closed by name.
 
 ## Formats
 

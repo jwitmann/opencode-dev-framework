@@ -17,6 +17,7 @@ import type { BlockStore, StuckSnapshotStore } from "./block-store.js";
 import { CONFIG_FILE_PRECEDENCE, clearConfigCache, configMtimeMs, loadConfig } from "./config.js";
 import type { ChangedFileTracker } from "./gate.js";
 import {
+  type AttributionRowsCache,
   type CompletionVerdict,
   evaluateCompletion,
   type FailureMemo,
@@ -153,6 +154,14 @@ export interface HookState {
    * the active level.
    */
   continuationLevel?: "idle" | "fallback";
+  /**
+   * Last-evaluation attribution block rows (plan 49 slice 6),
+   * rendered by `/df-status`. Holder object mutated in place by the
+   * harness fold (pass-cache precedent); lazily created in
+   * `runCompletion`. Memory-only — a reload re-derives it on the
+   * next gate evaluation.
+   */
+  attributionRows?: AttributionRowsCache;
   /**
    * Dedup map for the idle-first cutover: sessionID → `Date.now()` at the
    * last COMPLETED hook evaluation (pass, blocked-admitted, and standdown
@@ -419,6 +428,7 @@ export async function runCompletion(
   sessionID: string,
   signal?: AbortSignal,
 ): Promise<CompletionVerdict> {
+  state.attributionRows ??= { rows: undefined };
   const verdict = await evaluateCompletion({
     run: state.run,
     config: state.config,
@@ -435,6 +445,7 @@ export async function runCompletion(
     sessionStartedAt: () => startedAtForSession(state.sessionActivity, sessionID),
     noticeKeys: state.noticeKeys,
     failureMemo: state.failureMemo,
+    attributionRows: state.attributionRows,
     signal,
     log: (level, message, extra) => safeLog(state, level, message, extra),
   });

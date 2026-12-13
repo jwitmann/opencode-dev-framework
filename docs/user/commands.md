@@ -107,9 +107,9 @@ real translator, and merges the attribution block — active on pass,
 inert on failure. The `-p` pinning is load-bearing: trial and gate run
 the same tsconfig project, the way `eslint .` and `semgrep scan` carry
 their scope. With more than one tsconfig project (per-package
-typechecks in a monorepo) a single producer cannot cover the tree, so
-the command refuses and writes nothing — run it in a directory with a
-single tsconfig project instead.
+typechecks in a monorepo) each project gets its own attribution
+entry scoped to its directory — `gate.attribution` becomes a list
+(see [multiple attribution blocks](#multiple-attribution-blocks)).
 `/df-init-tsc --refresh` re-detects (tsconfig, tsc resolution) and
 rewrites the check/producer lines of a wired block in place. When the
 project already runs tsc as a plain `commands.typecheck` step, the
@@ -140,7 +140,42 @@ above all) already carries the duties declare their check there
 and point the producer at whatever emits findings in a registered
 format. `--refresh` re-declares: re-supply the quadruple and the
 wired entry re-syncs from it; a failed trial leaves the existing
-block intact.
+block intact. A declared refresh touches only the declared entry —
+every other wired entry is preserved untouched.
+
+## Multiple attribution blocks
+
+`gate.attribution` is a list when a project needs several producers
+(one entry per tsconfig project, per directory, per producer shape).
+Each entry may carry a `name` (its label in gate output) and a
+`scope` (the directory it owns; absent means the whole tree).
+`/df-init-tsc` writes the list for multi-project trees;
+`/df-init-manual --scope <dir>` declares one entry at a time, and
+its `--refresh` adds or re-syncs exactly that entry.
+
+At the gate, each armed block's check runs as its own step
+(`attribution:<name>` when several blocks are armed). Scope
+selection is innermost-wins per translator format: a file under
+nested scopes belongs to the most specific block, so a member
+project's findings are judged by the member's producer, not the
+root's. A scoped block that owns no changed file is skipped —
+marked `out-of-scope` on its step line, never a silent pass. When
+the attribution fold runs (a failed attribution step evaluated for
+foreign/session findings), gate output lists per-block rows
+(entry, scope, verdict or skipped, counts) whenever several blocks
+are armed or any block skipped; on a clean gate the step-line note
+is the mark. `/df-status` shows the last evaluation's rows under
+"Attribution blocks" either way.
+
+Changed files that match no armed block's scope block the gate
+fail-closed and are named (`Unattributed changed files`), even when
+every block's own findings are foreign — coverage everyone can see
+beats a green that quietly skipped part of the tree. See
+[troubleshooting](troubleshooting.md#gate-blocks-on-unattributed-changed-files)
+for the fixes. Scopes within one format must nest or be disjoint:
+a partial overlap (and an exact duplicate) refuses at config load
+— see
+[troubleshooting](troubleshooting.md#config-refused-partially-overlapping-attribution-scopes).
 
 ## Ignore scratch files
 

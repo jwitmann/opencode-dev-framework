@@ -1454,8 +1454,17 @@ Plan: `docs/plans/49-multi-project-attribution-implementation.md`
   reconciled (2 blocking + 5 should-fix applied); live proof
   2026-12-13 (plan 49 §6). Go front end re-enters only via a
   Makefile-shaped producer declaration.
-- [ ] 57.6 Slice 6: reporting + docs + live matrix (per-block
-  rows, skips/unmatched named, Findings trailer unchanged;
-  §9 evidence bar re-proven live).
-- [ ] 57.7 Peer-review battery reconciled per slice; full gate
-  green; committed locally, never pushed.
+- [x] 57.6 Slice 6: reporting + docs + live matrix (per-block
+  rows in gate output on both fold paths + `/df-status`;
+  skipped blocks marked out-of-scope on their step line, never a
+  bare pass; unmatched named fail-closed; Findings trailer
+  unchanged. Live matrix 2026-12-13: tsc 7.0.2 nested
+  disagreement + 2-entry list wiring, overlap refusal, go 1.27.5
+  clean-module wiring (dirty-shape coverage = recorded
+  obligation), semgrep 1.189.0 repo-wide single invocation —
+  plan 49 §7).
+- [x] 57.7 Peer-review battery reconciled per slice; full gate
+  green; committed locally, never pushed. (Slice 6 battery:
+  correctness 2 should-fix + 2 notes, pattern 1 should-fix,
+  style 2 should-fix + 4 notes — all applied with regression
+  tests; grounder GROUNDED.)
