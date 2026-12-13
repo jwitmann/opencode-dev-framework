@@ -76,6 +76,9 @@ jobs:
 
       - run: npm ci
       - run: npm run build --workspace opencode-dev-framework
+      # verify:dist imports BOTH packages' built entries, so the companion
+      # dist must exist here too (its absence failed the v1.24.0 publish).
+      - run: npm run build --workspace opencode-dev-framework-attribution
       # Defense in depth: re-verify in the publishing job itself, not only via
       # the validate job this one needs.
       - run: npm run verify:dist
