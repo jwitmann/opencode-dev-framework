@@ -6,6 +6,24 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [v1.24.0] - 2026-12-13
+
+### Features
+
+- df status reports runtime snapshot; document shared-backend plugin trap ([`c23eb66`](https://github.com/jwitmann/opencode-dev-framework/commit/c23eb6615b36d266c96a2a7fea7ecc7c9d293044))
+- review blocks instruct dev_framework_verify before next summary ([`873f65e`](https://github.com/jwitmann/opencode-dev-framework/commit/873f65e80c724d8d94ef16262a7e36111eef7fd4))
+- guide-to-rules skill — AGENTS.md code claims to proven Semgrep rules, wired on DSH/Pi/OpenCode ([`21c2761`](https://github.com/jwitmann/opencode-dev-framework/commit/21c2761f63ec30205612d4652aacebc33d8c9fa4))
+- diagnose and prevent plugin build failures ([`a3ed41e`](https://github.com/jwitmann/opencode-dev-framework/commit/a3ed41e9ebb32e6e5f9a3865a50f0d7bb99ec422))
+
+### Fixes
+
+- harden atomic build against review findings ([`0f31963`](https://github.com/jwitmann/opencode-dev-framework/commit/0f3196376817b67385f72f920c25d9a257d11f0d))
+
+### Documentation
+
+- record v1.23.0 live check in releasing.md ([`3412f40`](https://github.com/jwitmann/opencode-dev-framework/commit/3412f4070cafe7e12eacbd2ba305e5b56ae3b568))
+- point custom-checks Semgrep section at guide-to-rules skill ([`b77e1e6`](https://github.com/jwitmann/opencode-dev-framework/commit/b77e1e6c603a2cd065cac9489c194db7d28b436d))
+
 ## [v1.23.0] - 2026-12-13
 
 ### Features
