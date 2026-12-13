@@ -145,13 +145,14 @@ describe("mirrorSkillsToDsh", () => {
     for (const name of [
       "code-review",
       "ground-in-tests",
+      "guide-to-rules",
       "match-patterns",
       "peer-review",
       "project-config",
     ]) {
       expect(result.created).toContain(`.dsh/skills/${name}/SKILL.md`);
     }
-    expect(result.created).toHaveLength(5);
+    expect(result.created).toHaveLength(6);
     expect(result.skipped).toEqual([]);
     expect(result.overwritten).toEqual([]);
   });
@@ -324,6 +325,32 @@ describe("project-config skill pin (Phase 15)", () => {
       "hardening.md", // hardening draft
       "block_on_failure", // enforceability self-check
       "Never write without review", // review-only handoff
+    ]) {
+      expect(content).toContain(hook);
+    }
+  });
+});
+
+describe("guide-to-rules skill pin", () => {
+  it("ships the skill with the required section hooks", async () => {
+    const files = await listTemplateFiles();
+    expect(files).toContain(".opencode/skills/guide-to-rules/SKILL.md");
+  });
+
+  it("covers inventory, reuse-first, fixture proof, init wiring, and honest coverage", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const { join } = await import("node:path");
+    const { TEMPLATES_DIR } = await import("../src/core/installer");
+    const content = await readFile(
+      join(TEMPLATES_DIR, ".opencode/skills/guide-to-rules/SKILL.md"),
+      "utf8",
+    );
+    for (const hook of [
+      "Inventory the claims", // scope + claim inventory
+      "Reuse before writing", // existing checks first
+      "Prove it on fixtures", // violating + allowed proof
+      "dev_framework_init_semgrep", // host-neutral init wiring
+      "stays prose", // honest uncovered reporting
     ]) {
       expect(content).toContain(hook);
     }
