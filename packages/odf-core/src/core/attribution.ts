@@ -75,6 +75,25 @@ export function registerFindingTranslator(format: string, translate: FindingsTra
 }
 
 /**
+ * A user-declared attribution entry (plan 49 slice 5): the scope,
+ * check, producer, and translator format the operator supplies to
+ * `/df-init-manual`. `scope` is optional — absent wires an
+ * unconditional (unscoped) entry, the single-block shape. The manual
+ * flow trial-validates the quadruple through the real translator at
+ * write time; nothing here is discovered or guessed.
+ */
+export interface ManualAttributionArgs {
+  /** Scope directory the entry owns; absent = unconditional. */
+  scope?: string;
+  /** Verdict command, exactly as it will run at the gate. */
+  check: string;
+  /** Findings producer command, exactly as it will run at the gate. */
+  producer: string;
+  /** Translator registry key the producer's output parses through. */
+  format: string;
+}
+
+/**
  * Command deps for one producer init flow: the shared executor shape
  * minus the flow identity (`commandName`) and the flow body
  * (`runFlow`), which the flow itself supplies at registration. Lives
@@ -91,6 +110,12 @@ export interface ProducerInitCommandDeps {
   delivery: unknown;
   /** Re-sync a wired block instead of refusing it. */
   refresh: boolean;
+  /**
+   * User-declared attribution quadruple, threaded from the manual
+   * flow's parsed args (`/df-init-manual`); populated only for that
+   * flow — detection flows build their own plans and never read it.
+   */
+  manual?: ManualAttributionArgs;
   /** Abort signal for the trial run, where the host exposes one. */
   signal?: AbortSignal;
   /** Throws when the owning setup/state went stale mid-run. */
@@ -122,7 +147,7 @@ export interface ProducerInitFlow {
   /** `renderHelp` line for this flow's command (core reads, flow owns). */
   helpLine: string;
   /** Parse the raw host argument shape into init args. */
-  parseArgs(raw: string): { refresh: boolean };
+  parseArgs(raw: string): { refresh: boolean; manual?: ManualAttributionArgs };
   /** Run the flow end to end; resolves true when the report was handed off. */
   runCommand(deps: ProducerInitCommandDeps): Promise<boolean>;
 }

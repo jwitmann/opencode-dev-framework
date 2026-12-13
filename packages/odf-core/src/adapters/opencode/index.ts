@@ -1695,6 +1695,113 @@ const plugin = Plugin.define({
       }
     }
 
+    // 3c-quinquies) manual producer setup — server-side
+    // `/df-init-manual` through `ctx.command.transform` (same shape as
+    // `/df-init-tsc`). Nothing is detected: the operator declares the
+    // scope/check/producer/format quadruple in the invocation, the
+    // flow trial-runs the declared producer through the declared
+    // translator, and writes the block. Conditional registration: the
+    // flow lives in the companion — when the host loads it before
+    // core, a present flow registers the command and an absent flow
+    // offers nothing (help matches capability).
+    const manualFlow = getInitFlow("manual");
+    if (manualFlow === undefined) {
+      await safeLog(state, "info", "df-init-manual unavailable: no manual init flow is registered");
+    } else {
+      try {
+        trackRegistration(
+          await ctx.command.transform((editor) => {
+            editor.add({
+              name: "df-init-manual",
+              description:
+                'Wire a manually declared attribution entry into .dev-framework.yml: trial-run the declared producer through its declared translator, write the attribution block (active or inert), and hand the report to the agent. Declare with --check "..." --producer "..." --format <key> [--scope <dir>]. Safe to re-run; reports status when already wired. --refresh re-syncs from the re-declared quadruple.',
+              execute: async (invocation) => {
+                if (getActiveState() !== state) {
+                  throw new Error(
+                    "Cannot wire manual attribution: the plugin session state changed " +
+                      "(teardown or reload raced the command); retry /df-init-manual.",
+                  );
+                }
+                // Interim feedback: the TUI shows nothing while the trial
+                // runs, so toast first. Best-effort — a toast failure never
+                // fails the wiring itself.
+                if (notifyToast !== undefined) {
+                  await notifyToast({
+                    title: "df-init-manual",
+                    message: "df-init-manual: initializing — trial-running the declared producer…",
+                    variant: "info",
+                  }).catch(() => undefined);
+                }
+                const [{ extractObjectiveText }] = await Promise.all([
+                  import("../../core/goal.js"),
+                ]);
+                const rawArgs = extractObjectiveText(invocation.prompt);
+                const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = {
+                  directory: state.directory,
+                  run: state.run,
+                  delivery: invocation.delivery,
+                  checkAlive: () => {
+                    if (getActiveState() !== state) {
+                      throw new Error(
+                        "manual wiring was superseded mid-run (teardown or reload raced the command); " +
+                          "retry /df-init-manual — a re-run reports status without touching anything.",
+                      );
+                    }
+                  },
+                  reload: () => forceReloadHookConfig(state),
+                  deliver: async (text, delivery) => {
+                    await ctx.session.prompt({
+                      sessionID: invocation.sessionID,
+                      text,
+                      delivery,
+                    } as never);
+                  },
+                  // Deterministic dead-ends (refusals, precheck failures)
+                  // push instead of turning: the user sees the guidance,
+                  // the session spends nothing.
+                  notify:
+                    notifyToast === undefined
+                      ? undefined
+                      : async (text) => {
+                          await notifyToast({
+                            title: "df-init-manual",
+                            message: text,
+                            variant: "info",
+                          }).catch(() => undefined);
+                        },
+                  note: async (level, message, extra) => {
+                    await safeLog(state, level, message, extra);
+                  },
+                };
+                const parsed = manualFlow.parseArgs(rawArgs);
+                const delivered = await manualFlow.runCommand({
+                  ...initDeps,
+                  refresh: parsed.refresh,
+                  manual: parsed.manual,
+                });
+                if (!delivered) {
+                  await safeLog(
+                    state,
+                    "info",
+                    "df-init-manual: already wired or nothing to do, staying silent (no handoff)",
+                  );
+                }
+              },
+            });
+          }),
+        );
+      } catch (err) {
+        await safeLog(
+          state,
+          "warn",
+          "could not register df-init-manual command; manual setup unavailable",
+          {
+            error: String(err),
+          },
+        );
+      }
+    }
+
     // 3d) Template refresh — server-side `/df-update` through
     // `ctx.command.transform` (same shape as `/df-init`). Backs up,
     // applies every drifted template, and hands the report back through

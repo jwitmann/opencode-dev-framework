@@ -2016,7 +2016,7 @@ export default function (pi: PiApi): void {
   }
 
   /**
-   * Next-turn handoff for init/update/semgrep: a display entry queued without
+   * Next-turn handoff for the init/update/producer commands: a display entry queued without
    * starting a turn (never a recursive model execution). Throws when
    * the host cannot queue, so core converts it into the precise
    * scaffolded-but-no-handoff error.
@@ -2027,7 +2027,8 @@ export default function (pi: PiApi): void {
       | "odf-update-report"
       | "odf-semgrep-brief"
       | "odf-tsc-brief"
-      | "odf-eslint-brief",
+      | "odf-eslint-brief"
+      | "odf-manual-brief",
     text: string,
   ): void {
     pi.sendMessage({ customType: kind, content: text, display: true }, { deliverAs: "nextTurn" });
@@ -2846,7 +2847,9 @@ export default function (pi: PiApi): void {
    * core, a present flow registers its command below and an absent
    * flow offers nothing (help matches capability).
    */
-  function lookupInitFlow(kind: "semgrep" | "tsc" | "eslint"): ProducerInitFlow | undefined {
+  function lookupInitFlow(
+    kind: "semgrep" | "tsc" | "eslint" | "manual",
+  ): ProducerInitFlow | undefined {
     const flow = getInitFlow(kind);
     if (flow === undefined) {
       void safeLog(hook, "info", `df-init-${kind} unavailable: no ${kind} init flow is registered`);
@@ -2855,13 +2858,13 @@ export default function (pi: PiApi): void {
   }
 
   /**
-   * Shared init-command deps (plan 48 slice 2): the three `df-init-*`
+   * Shared init-command deps (plan 48 slice 2): the `df-init-*`
    * handlers differ only in the handoff brief kind, so the deps
    * literal lives here once instead of triplicated per command.
    */
   function baseInitDeps(
     ctx: PiExtensionContext,
-    brief: "odf-semgrep-brief" | "odf-tsc-brief" | "odf-eslint-brief",
+    brief: "odf-semgrep-brief" | "odf-tsc-brief" | "odf-eslint-brief" | "odf-manual-brief",
   ): Omit<ProducerInitCommandDeps, "refresh"> {
     return {
       directory: ctx.cwd,
@@ -3003,6 +3006,54 @@ export default function (pi: PiApi): void {
           await showText(
             ctx,
             `df-init-eslint failed: ${(error as Error)?.message ?? error}`,
+            "error",
+          );
+        }
+      },
+    });
+  }
+
+  // -- df-init-manual -------------------------------------------------------
+  // Conditional registration (plan 48 slice 2): the flow lives in
+  // the companion — when the host loads it before core, a present
+  // flow registers the command and an absent flow offers nothing
+  // (help matches capability). Nothing is detected: the operator
+  // declares the scope/check/producer/format quadruple in the
+  // invocation and the flow trial-runs it.
+  const manualFlow = lookupInitFlow("manual");
+  if (manualFlow !== undefined) {
+    pi.registerCommand("df-init-manual", {
+      description:
+        'Wire a manually declared attribution entry into .dev-framework.yml: trial-run the declared producer through its declared translator, write the attribution block (active or inert), and hand the report to the agent. Declare with --check "..." --producer "..." --format <key> [--scope <dir>]. Safe to re-run; reports status when already wired. --refresh re-syncs from the re-declared quadruple.',
+      handler: async (args, ctx) => {
+        try {
+          ctx.signal?.throwIfAborted();
+          const current = hook !== null && hook.directory === ctx.cwd ? hook : null;
+          if (current !== null) {
+            await reloadConfigIfChanged(current);
+          }
+          const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = baseInitDeps(
+            ctx,
+            "odf-manual-brief",
+          );
+          const parsed = manualFlow.parseArgs(args);
+          const delivered = await manualFlow.runCommand({
+            ...initDeps,
+            refresh: parsed.refresh,
+            manual: parsed.manual,
+          });
+          if (!delivered) {
+            await showText(ctx, "df-init-manual: already wired or nothing to do.");
+          } else {
+            await showText(
+              ctx,
+              "df-init-manual: wiring complete; setup report handed to the session.",
+            );
+          }
+        } catch (error) {
+          await showText(
+            ctx,
+            `df-init-manual failed: ${(error as Error)?.message ?? error}`,
             "error",
           );
         }

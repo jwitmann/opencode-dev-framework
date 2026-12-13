@@ -66,6 +66,10 @@ Usage:
   df init-eslint --refresh [dir]
                        Re-sync a wired block (re-detect config/prefix,
                        rewrite check/producer in place)
+  df init-manual --check "..." --producer "..." --format <key> [--scope <dir>] [--refresh] [dir]
+                       Wire a manually declared attribution entry
+                       (trial-run through the declared translator,
+                       attribution block); nothing is discovered
 
 Options:
   --wizard              Print the wizard brief after init (agent-led handoff)
@@ -296,7 +300,7 @@ async function main() {
     return;
   }
 
-  if (command !== "init" && command !== "status" && command !== "init-semgrep" && command !== "init-tsc" && command !== "init-eslint") {
+  if (command !== "init" && command !== "status" && command !== "init-semgrep" && command !== "init-tsc" && command !== "init-eslint" && command !== "init-manual") {
     console.error(`Unknown command: ${command}`);
     printHelp();
     process.exitCode = 1;
@@ -373,6 +377,71 @@ async function main() {
     }
     const outcome = await init.runEslintInit(targetDir, runCommand, {
       refresh: flags.has("--refresh"),
+    });
+    for (const line of outcome.lines) {
+      console.log(line);
+    }
+    if (outcome.questions.length > 0) {
+      console.log("");
+      for (const question of outcome.questions) {
+        console.log(`Open: ${question}`);
+      }
+    }
+    return;
+  }
+
+  if (command === "init-manual") {
+    // Split argv into the target-dir positional and flag tokens; the
+    // companion's own parser (parseManualInitArgTokens) is the single
+    // source of flag semantics — unknown/duplicate/missing-value all
+    // refuse through it, never a second CLI-side interpretation.
+    const rest = args.slice(1);
+    const valueFlags = new Set(["--check", "--producer", "--format", "--scope"]);
+    const flagTokens = [];
+    const positionals = [];
+    for (let i = 0; i < rest.length; i += 1) {
+      const token = rest[i];
+      if (valueFlags.has(token)) {
+        flagTokens.push(token);
+        if (rest[i + 1] !== undefined) {
+          flagTokens.push(rest[i + 1]);
+          i += 1;
+        }
+        continue;
+      }
+      if (token.startsWith("--")) {
+        flagTokens.push(token);
+        continue;
+      }
+      positionals.push(token);
+    }
+    if (positionals.length > 1) {
+      console.error(
+        `df init-manual takes at most one [dir] positional; got ${positionals.length}: ${positionals.join(", ")}`,
+      );
+      process.exitCode = 1;
+      return;
+    }
+    const manualTargetDir = resolveTargetDir(positionals[0]);
+    const init = await loadCompanionInit(manualTargetDir);
+    if (init === undefined) {
+      console.error(
+        "df init-manual requires the opencode-dev-framework-attribution companion plugin; install it and re-run.",
+      );
+      process.exitCode = 1;
+      return;
+    }
+    let parsed;
+    try {
+      parsed = init.parseManualInitArgTokens(flagTokens);
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : String(error));
+      process.exitCode = 1;
+      return;
+    }
+    const outcome = await init.runManualInit(manualTargetDir, runCommand, {
+      refresh: parsed.refresh,
+      manual: parsed.manual,
     });
     for (const line of outcome.lines) {
       console.log(line);

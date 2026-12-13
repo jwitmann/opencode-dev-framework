@@ -190,6 +190,31 @@ three namespaced steps green. Probe fully reverted.
 Fail-before: Go multi-module fixture wires N blocks;
 manual-declaration path trial-validates.
 
+Revision (user-directed, 2026-12-13): the Go front end is deferred.
+Operator Go projects carry their duties in a Makefile (`make check`
+→ golangci-lint/vet/format-check), so the build system already owns
+the verdict surface and a dedicated `go vet` producer front end
+buys nothing there. Live probing also showed `go vet` diagnostics
+land on stderr while every translator consumes stdout, and `-C`
+module runs return module-relative paths blame cannot resolve from
+the root — a Go front end would need a new translator plus
+stream/path plumbing, none of which a Makefile-carried project
+needs. Go projects wire through manual declaration instead
+(check = the make target, producer = whatever emits findings in a
+registered format). The enumeration row stays a recorded §9
+obligation if a non-Makefile Go tree ever appears. Slice 5
+therefore ships the manual-declaration front end only:
+`/df-init-manual` (+ `df init-manual`) on all three hosts,
+trial-validated through the real translator, refresh re-sync from
+the re-declared quadruple.
+
+Live proof (2026-12-13, `node` v22, built dist, temp tree):
+`df init-manual --check "make check" --producer "sh producer.sh" --format tsc --scope sub`
+trialed PASS (1 finding through the real tsc translator) and wired
+the scoped block active; an unparseable producer wired inert with
+the reason as a comment; missing required flags refused exit 1
+writing nothing.
+
 ## 7. Slice 6 — reporting + docs + live matrix
 
 - Gate output: per-block rows (entry, scope, verdict or

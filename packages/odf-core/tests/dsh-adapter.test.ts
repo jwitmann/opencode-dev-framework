@@ -21,6 +21,7 @@ import {
   SPECIALIST_FINDINGS_SCHEMA,
 } from "../src/adapters/dsh/index";
 import { registerInitFlow } from "../src/core/attribution.js";
+import { splitCommand } from "../src/core/command-utils.js";
 import { parseInitArgs } from "../src/core/commands.js";
 import { clearConfigCache, loadConfig } from "../src/core/config";
 import { type LintOutcome, lintBlockLines } from "../src/core/lint";
@@ -308,6 +309,35 @@ function registerStubInitFlows(): void {
       },
     });
   }
+  // Manual stub: a tiny flag scan (the real parser is companion-
+  // tested) whose run echoes the threaded declaration so the
+  // adapter's parseArgs → deps.manual threading stays pinned.
+  registerInitFlow({
+    label: "manual",
+    format: "odf-test-manual",
+    helpLine: "Wire a manual attribution entry (test stub)",
+    parseArgs: (raw: string) => {
+      const tokens = splitCommand(raw);
+      const value = (flag: string): string | undefined => {
+        const index = tokens.indexOf(flag);
+        return index >= 0 ? tokens[index + 1] : undefined;
+      };
+      const scope = value("--scope");
+      return {
+        refresh: raw.includes("--refresh"),
+        manual: {
+          check: value("--check") ?? "",
+          producer: value("--producer") ?? "",
+          format: value("--format") ?? "",
+          ...(scope === undefined ? {} : { scope }),
+        },
+      };
+    },
+    runCommand: async (deps) => {
+      await deps.deliver(`df-init-manual: manual=${JSON.stringify(deps.manual)}`, deps.delivery);
+      return true;
+    },
+  });
 }
 
 describe("DSH envelope extraction", () => {
@@ -2679,6 +2709,26 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     })) as { kind: string; text: string };
     expect(bogus.kind).toBe("error");
     expect(bogus.text).toContain("Unexpected /df-init-eslint argument");
+  });
+
+  it("df-init-manual is registered and threads the declared quadruple into the flow deps", async () => {
+    registerStubInitFlows();
+    const { ctx, captured } = stubContext();
+    apply(ctx);
+    const wiring = captured.registered.find((r) => r.name === "df-init-manual");
+    expect(wiring).toBeDefined();
+    const followupImpl = vi.fn();
+    const decision = (await wiring?.handler({
+      agent: { followup: followupImpl },
+      rawInput:
+        '--check "make check" --producer "make findings" --format odf-test-manual --scope sub',
+    })) as { kind: string; text: string };
+    expect(decision.kind).toBe("success");
+    expect(followupImpl).toHaveBeenCalledTimes(1);
+    const handedOff = JSON.stringify(followupImpl.mock.calls).replace(/\\/g, "");
+    expect(handedOff).toContain('"check":"make check"');
+    expect(handedOff).toContain('"format":"odf-test-manual"');
+    expect(handedOff).toContain('"scope":"sub"');
   });
 
   it("pre-step keys injection by session identity, not just turn", async () => {

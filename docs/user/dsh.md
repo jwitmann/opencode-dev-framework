@@ -167,7 +167,7 @@ following covers DSH registration, host services, and rendering only.
   reports PASS/FAIL (side-effect-free: never retries or blocks stopping).
 - **`df-profile <off|advisory|standard|strict>`**: switches profile;
   invalid names are rejected.
-- **`df-init` / `df-update` / `df-init-semgrep` / `df-init-tsc` / `df-init-eslint`**: deterministic scaffold/apply/wire in
+- **`df-init` / `df-update` / `df-init-semgrep` / `df-init-tsc` / `df-init-eslint` / `df-init-manual`**: deterministic scaffold/apply/wire in
   code, the update report handed to the agent via `followup`. DSH-native:
   the scaffold also mirrors the shipped skills into `.dsh/skills/`,
   the host's scanned project root. Safe to re-run; overwritten files

@@ -125,8 +125,8 @@ companion module. They open instantly and **never** feed text back to the LLM:
   switches directly with a toast instead of opening the picker.
 - `/df-verify` — manual gate result in a pass/fail modal dialog.
 
-`/df-init`, `/df-init-semgrep`, `/df-init-tsc`, `/df-init-eslint`, `/df-update`, `/df-ignore`, and `/df-goal` are server-side commands.
-`/df-init`, `/df-init-semgrep`, `/df-init-tsc`, `/df-init-eslint`, and `/df-update` use the server command API and return work to the session rather
+`/df-init`, `/df-init-semgrep`, `/df-init-tsc`, `/df-init-eslint`, `/df-init-manual`, `/df-update`, `/df-ignore`, and `/df-goal` are server-side commands.
+`/df-init`, `/df-init-semgrep`, `/df-init-tsc`, `/df-init-eslint`, `/df-init-manual`, and `/df-update` use the server command API and return work to the session rather
 than displaying a modal:
 
 - `/df-init` scaffolds and trial-runs the project setup, then hands the wizard
@@ -146,6 +146,11 @@ than displaying a modal:
 - `/df-init-eslint` wires an ESLint findings producer (preconditions,
   trial-run, attribution block) and hands the report to the agent; an
   already-wired project reports status instead of touching anything.
+- `/df-init-manual` wires a manually declared attribution entry
+  (`--check`, `--producer`, `--format`, optional `--scope`; trial-run
+  through the declared translator, attribution block) and hands the
+  report to the agent; nothing is detected. `--refresh` re-syncs from
+  the re-declared quadruple.
 - `/df-update` backs up, applies all template drift, and hands the
   report to the agent through `session.prompt`; it stays silent when
   everything matches because the server command API has no result

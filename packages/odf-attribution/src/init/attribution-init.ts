@@ -12,7 +12,10 @@
 
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
-import type { ProducerInitCommandDeps } from "opencode-dev-framework/dist/core/attribution.js";
+import type {
+  ManualAttributionArgs,
+  ProducerInitCommandDeps,
+} from "opencode-dev-framework/dist/core/attribution.js";
 import {
   EmptyFindingsError,
   translateProducerOutput,
@@ -499,7 +502,8 @@ export type AttributionRefreshResult =
   | { action: "updated"; changes: string[] };
 
 /**
- * Rewrite a wired block's check/producer/format in place when fresh
+ * Rewrite a wired block's check/producer/format (and name/scope
+ * identity, set or deleted to match the plan) in place when fresh
  * detection disagrees. Findings and comments are never touched — the
  * operator owns activation, refresh only re-syncs the generated
  * lines — and the changed field names come back for the report.
@@ -519,6 +523,8 @@ export async function refreshAttributionBlock(
   if (state.check !== plan.check) changes.push("check");
   if (state.producer !== plan.producer) changes.push("producer");
   if (state.format !== plan.format) changes.push("format");
+  if (state.name !== plan.name) changes.push("name");
+  if (state.scope !== plan.scope) changes.push("scope");
   if (changes.length === 0) {
     return { action: "current" };
   }
@@ -552,6 +558,14 @@ export async function refreshAttributionBlock(
     if (changes.includes("check")) attribution.check = plan.check;
     if (changes.includes("producer")) attribution.producer = plan.producer;
     if (changes.includes("format")) attribution.format = plan.format;
+    if (changes.includes("name")) {
+      if (plan.name !== undefined) attribution.name = plan.name;
+      else delete attribution.name;
+    }
+    if (changes.includes("scope")) {
+      if (plan.scope !== undefined) attribution.scope = plan.scope;
+      else delete attribution.scope;
+    }
     await fs.writeFile(state.configPath, `${JSON.stringify(parsed, null, 2)}\n`, "utf8");
   } else {
     const doc = parseDocument(await fs.readFile(state.configPath, "utf8"));
@@ -565,6 +579,14 @@ export async function refreshAttributionBlock(
     if (changes.includes("check")) attribution.set("check", plan.check);
     if (changes.includes("producer")) attribution.set("producer", plan.producer);
     if (changes.includes("format")) attribution.set("format", plan.format);
+    if (changes.includes("name")) {
+      if (plan.name !== undefined) attribution.set("name", plan.name);
+      else attribution.delete("name");
+    }
+    if (changes.includes("scope")) {
+      if (plan.scope !== undefined) attribution.set("scope", plan.scope);
+      else attribution.delete("scope");
+    }
     await fs.writeFile(state.configPath, String(doc), "utf8");
   }
   return { action: "updated", changes };
@@ -578,6 +600,24 @@ function attributionEntryKey(entry: { name?: string; scope?: string }): string {
 
 function attributionEntryLabel(entry: { name?: string; scope?: string }): string {
   return entry.name ?? entry.scope ?? "(unscoped)";
+}
+
+/**
+ * Find the wired entry a plan refreshes: identity-key match first,
+ * then the scope fallback (either side unnamed, scopes equal) — the
+ * same matching `refreshAttributionBlocks` reconciles with.
+ */
+function findWiredEntryForPlan(
+  entries: AttributionBlockState[],
+  plan: AttributionPlan,
+): AttributionBlockState | undefined {
+  const byKey = entries.find((entry) => attributionEntryKey(entry) === attributionEntryKey(plan));
+  if (byKey !== undefined) return byKey;
+  const scopeKey = plan.scope ?? "";
+  return entries.find(
+    (entry) =>
+      (entry.name === undefined || plan.name === undefined) && (entry.scope ?? "") === scopeKey,
+  );
 }
 
 export type AttributionBlocksRefreshResult =
@@ -609,6 +649,12 @@ export type AttributionBlocksRefreshResult =
  * Container shape is preserved: a wired list stays a list; a wired
  * single map grows into a list only when the final entry count
  * exceeds one.
+ *
+ * With `exhaustive: false` (declared-entry flows) the attempts
+ * enumerate only the declared entries: unmatched wired entries are
+ * preserved untouched regardless of format — the drop/refuse
+ * rediscovery above is reserved for detection flows that truly
+ * enumerate every project of the format.
  */
 export async function refreshAttributionBlocks(
   directory: string,
@@ -620,6 +666,7 @@ export async function refreshAttributionBlocks(
   },
   attempts: Array<{ plan: AttributionPlan; trialOk: boolean }>,
   label: string,
+  opts: { exhaustive?: boolean } = {},
 ): Promise<AttributionBlocksRefreshResult> {
   const changes: string[] = [];
   const configPath =
@@ -690,7 +737,7 @@ export async function refreshAttributionBlocks(
   // (directory persists). Foreign entries are not ours to re-sync.
   const keptForeign: AttributionBlockState[] = [];
   for (const entry of wired.entries) {
-    if (matched.has(entry) || entry.format !== planFormat) {
+    if (matched.has(entry) || entry.format !== planFormat || opts.exhaustive === false) {
       if (!matched.has(entry)) keptForeign.push(entry);
       continue;
     }
@@ -989,7 +1036,7 @@ export interface AttributionInitCommandDeps extends ProducerInitCommandDeps {
   runFlow: (
     directory: string,
     run: RunCommand,
-    opts: { signal?: AbortSignal; refresh?: boolean },
+    opts: { signal?: AbortSignal; refresh?: boolean; manual?: ManualAttributionArgs },
   ) => Promise<AttributionInitOutcome>;
 }
 
@@ -1001,6 +1048,7 @@ export async function runAttributionInitCommand(
   const outcome = await deps.runFlow(deps.directory, deps.run, {
     signal: deps.signal,
     refresh: deps.refresh,
+    manual: deps.manual,
   });
   deps.checkAlive();
   const warnings: string[] = [];
@@ -1079,6 +1127,21 @@ export interface ProducerInitSpec {
   >;
   /** Extra report lines after a write (semgrep starter scaffold). */
   postWrite?: (directory: string, run: RunCommand, trialOk: boolean) => Promise<string[]>;
+  /**
+   * Declared-entry flow (manual): the spec enumerates exactly the
+   * operator-declared entries, NOT a rediscovery of every entry of
+   * the format. Refresh therefore matches by entry identity and
+   * preserves every other wired entry untouched (never drop/refuse
+   * siblings), and a format mismatch against the matched entry
+   * refuses BEFORE the trial producer runs.
+   */
+  declared?: boolean;
+  /**
+   * Report lines when no translator is registered for `format`,
+   * overriding the shared install-the-companion wording (manual
+   * declarations name a possibly typo'd key and list known formats).
+   */
+  translatorMissingLines?: (format: string) => string[];
 }
 
 /**
@@ -1102,7 +1165,7 @@ export interface ProducerInitSpec {
 export async function runProducerInitFlow(
   directory: string,
   run: RunCommand,
-  opts: { signal?: AbortSignal; refresh?: boolean },
+  opts: { signal?: AbortSignal; refresh?: boolean; manual?: ManualAttributionArgs },
   spec: ProducerInitSpec,
 ): Promise<AttributionInitOutcome> {
   const { commandName, label, format } = spec;
@@ -1112,7 +1175,7 @@ export async function runProducerInitFlow(
     return {
       clean: true,
       handoff: true,
-      lines: [
+      lines: spec.translatorMissingLines?.(format) ?? [
         `${commandName}: no translator is registered for format \`${format}\` — ` +
           "install the opencode-dev-framework-attribution companion (listed before core) and re-run. Nothing written.",
       ],
@@ -1133,6 +1196,22 @@ export async function runProducerInitFlow(
   // refresh is plain init.
   const wired = opts.refresh ? await readAttributionBlocks(directory, label) : undefined;
   const plans = pre.plans;
+  // Declared refresh: a format mismatch against the matched entry
+  // refuses BEFORE the trial producer executes — the operator
+  // declared a producer switch, not a trial.
+  if (spec.declared === true && wired !== undefined) {
+    const configPath =
+      wired.configPath ?? wired.entries[0]?.configPath ?? join(directory, ".dev-framework.yml");
+    for (const plan of plans) {
+      const hit = findWiredEntryForPlan(wired.entries, plan);
+      if (hit !== undefined && hit.format !== plan.format) {
+        throw new Error(
+          `Cannot refresh ${label} attribution in ${configPath}: block \`${attributionEntryLabel(hit)}\` is wired for format \`${hit.format}\` — ` +
+            "owned by another producer. Remove it (or re-wire without --refresh) to switch producers. Nothing written.",
+        );
+      }
+    }
+  }
   const trials: AttributionTrialResult[] = [];
   for (const plan of plans) {
     trials.push(
@@ -1178,7 +1257,7 @@ export async function runProducerInitFlow(
       );
       if (refreshed.action === "current") {
         lines.push(
-          "Config: gate.attribution already current (matches fresh detection) — nothing written.",
+          `Config: gate.attribution already current (matches ${spec.declared === true ? "the declared entry" : "fresh detection"}) — nothing written.`,
         );
         return { clean: true, handoff: false, lines, questions };
       }
@@ -1202,10 +1281,11 @@ export async function runProducerInitFlow(
       wired,
       plans.map((plan, i) => ({ plan, trialOk: (trials[i] as AttributionTrialResult).ok })),
       label,
+      { exhaustive: spec.declared !== true },
     );
     if (refreshed.action === "current") {
       lines.push(
-        "Config: gate.attribution already current (matches fresh detection) — nothing written.",
+        `Config: gate.attribution already current (matches ${spec.declared === true ? "the declared entry" : "fresh detection"}) — nothing written.`,
       );
       // A failed trial pinned/skipped an entry: the operator must see
       // it (mirrors the legacy branch) — silence would read as a clean

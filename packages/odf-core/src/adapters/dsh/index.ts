@@ -2697,6 +2697,73 @@ export function apply(ctx: DshContext): () => void {
     });
   }
 
+  // Manual producer setup — server-side `/df-init-manual` through
+  // `ctx.commands.register`. Mirrors opencode's `/df-init-manual` with
+  // a `followup` handoff instead of `session.prompt`. Nothing is
+  // detected: the operator declares the scope/check/producer/format
+  // quadruple in the invocation and the flow trial-runs it. The
+  // invocation is the consent. Conditional registration (plan 48
+  // slice 2): the flow lives in the companion, which the host loads
+  // before core — a present flow registers the command, an absent
+  // flow offers nothing (help matches capability).
+  const manualFlow = getInitFlow("manual");
+  if (manualFlow === undefined) {
+    void safeLog(state, "info", "df-init-manual unavailable: no manual init flow is registered");
+  } else {
+    ctx.commands.register({
+      name: "df-init-manual",
+      description:
+        'Wire a manually declared attribution entry into .dev-framework.yml: trial-run the declared producer through its declared translator, write the attribution block (active or inert), and hand the report to the agent. Declare with --check "..." --producer "..." --format <key> [--scope <dir>]. Safe to re-run; reports status when already wired. --refresh re-syncs from the re-declared quadruple.',
+      handler: async (invocation) => {
+        try {
+          invocation.signal?.throwIfAborted();
+          await reloadConfigIfChanged(state);
+          const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = {
+            directory: state.directory,
+            run,
+            delivery: undefined,
+            signal: invocation.signal,
+            checkAlive: () => invocation.signal?.throwIfAborted(),
+            reload: () => forceReloadHookConfig(state),
+            deliver: async (text) => {
+              // Receiver-preserving method call: a bare-function
+              // extraction would drop a `this`-dependent host
+              // implementation (same class as the tools.register fix).
+              const agent = invocation.agent;
+              if (typeof agent.followup !== "function") {
+                throw new Error(
+                  "df-init-manual: the host agent has no followup seam; setup report could not be handed off",
+                );
+              }
+              agent.followup(dshUserMessage(text));
+            },
+            note: async (level, message, extra) => {
+              await safeLog(state, level, message, extra);
+            },
+          };
+          const parsed = manualFlow.parseArgs(invocation.rawInput);
+          const delivered = await manualFlow.runCommand({
+            ...initDeps,
+            refresh: parsed.refresh,
+            manual: parsed.manual,
+          });
+          if (!delivered) {
+            return { kind: "success", text: "df-init-manual: already wired or nothing to do." };
+          }
+          return {
+            kind: "success",
+            text: "df-init-manual: wiring complete; setup report handed to the session.",
+          };
+        } catch (error) {
+          return {
+            kind: "error",
+            text: `df-init-manual failed: ${(error as Error)?.message ?? error}`,
+          };
+        }
+      },
+    });
+  }
+
   // Template refresh — server-side `/df-update` through
   // `ctx.commands.register`. Mirrors opencode's `/df-update` with a
   // `followup` handoff instead of `session.prompt`. The command applies

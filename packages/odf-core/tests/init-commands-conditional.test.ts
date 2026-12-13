@@ -18,7 +18,7 @@ import type { ProducerInitFlow } from "../src/core/attribution.js";
  * would leak flows between the absent and present cases.
  */
 
-const PRODUCERS = ["semgrep", "tsc", "eslint"] as const;
+const PRODUCERS = ["semgrep", "tsc", "eslint", "manual"] as const;
 const initName = (producer: string): string => `df-init-${producer}`;
 
 function stubFlow(label: string): {
@@ -94,9 +94,10 @@ describe("init commands follow flow presence (all adapters)", () => {
     });
 
     it("registers the df-init-* command when its flow is present", async () => {
-      const { names, cleanup } = await setup([stubFlow("semgrep")]);
+      const { names, cleanup } = await setup([stubFlow("semgrep"), stubFlow("manual")]);
       await cleanup();
       expect(names).toContain("df-init-semgrep");
+      expect(names).toContain("df-init-manual");
     });
   });
 
@@ -143,9 +144,10 @@ describe("init commands follow flow presence (all adapters)", () => {
     });
 
     it("registers the df-init-* command when its flow is present", async () => {
-      const { registered, dispose } = await setup([stubFlow("tsc")]);
+      const { registered, dispose } = await setup([stubFlow("tsc"), stubFlow("manual")]);
       dispose();
       expect(registered.map((def) => def.name)).toContain("df-init-tsc");
+      expect(registered.map((def) => def.name)).toContain("df-init-manual");
     });
   });
 
@@ -178,8 +180,9 @@ describe("init commands follow flow presence (all adapters)", () => {
     });
 
     it("registers the df-init-* command when its flow is present", async () => {
-      const { commands } = await setup([stubFlow("eslint")]);
+      const { commands } = await setup([stubFlow("eslint"), stubFlow("manual")]);
       expect(commands.map((def) => def.name)).toContain("df-init-eslint");
+      expect(commands.map((def) => def.name)).toContain("df-init-manual");
     });
   });
 });

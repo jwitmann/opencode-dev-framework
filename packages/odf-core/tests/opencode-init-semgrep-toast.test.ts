@@ -56,6 +56,38 @@ describe("OpenCode df-init-semgrep interim toast", () => {
     });
   }
 
+  /**
+   * Manual stub: the real parser is companion-tested; this stub's
+   * parse returns a fixed declaration and its run echoes the
+   * threaded `deps.manual` through the refusal-push channel so the
+   * adapter's parseArgs → deps.manual threading stays pinned.
+   */
+  function stubManualFlow(): void {
+    registerInitFlow({
+      label: "manual",
+      format: "odf-test-manual",
+      helpLine: "Wire a manual attribution entry (test stub)",
+      parseArgs: () => ({
+        refresh: false,
+        manual: {
+          check: "make check",
+          producer: "make findings",
+          format: "odf-test-manual",
+          scope: "sub",
+        },
+      }),
+      runCommand: async (deps) => {
+        const text = `df-init-manual: manual=${JSON.stringify(deps.manual)} (test stub refusal).`;
+        if (deps.notify !== undefined) {
+          await deps.notify(text);
+        } else {
+          await deps.deliver(text, deps.delivery);
+        }
+        return true;
+      },
+    });
+  }
+
   beforeEach(() => {
     directory = mkdtempSync(join(tmpdir(), "df-opencode-toast-"));
     clearConfigCache();
@@ -72,6 +104,7 @@ describe("OpenCode df-init-semgrep interim toast", () => {
     stubInitFlow("semgrep", "df-init-semgrep");
     stubInitFlow("tsc", "df-init-tsc");
     stubInitFlow("eslint", "df-init-eslint");
+    stubManualFlow();
     const emitted: Array<{ event: unknown; data: unknown }> = [];
     const emit = vi.fn(async (event: unknown, data: unknown) => {
       emitted.push({ event, data });
@@ -196,6 +229,24 @@ describe("OpenCode df-init-semgrep interim toast", () => {
     // No eslint translator is loaded here: the refusal pushes as a
     // toast instead of spending a turn on the install guidance.
     expect(String(raw.message)).toContain("no translator is registered");
+    expect(h.prompt).not.toHaveBeenCalled();
+  });
+
+  it("registers df-init-manual with its own toast and threads the declaration", async () => {
+    const h = await setup(true);
+    const initManual = h.defs.find((def) => def.name === "df-init-manual");
+    expect(initManual).toBeDefined();
+    await initManual?.execute({ sessionID: "toast-session", prompt: "", delivery: undefined });
+    expect(h.emit).toHaveBeenCalledTimes(2);
+    const [event, raw] = h.emit.mock.calls[1] as [
+      unknown,
+      { title: unknown; message: unknown; variant: unknown },
+    ];
+    expect(event).toBe("toast");
+    expect(raw.title).toBe("df-init-manual");
+    expect(String(raw.message)).toContain('"check":"make check"');
+    expect(String(raw.message)).toContain('"format":"odf-test-manual"');
+    expect(String(raw.message)).toContain('"scope":"sub"');
     expect(h.prompt).not.toHaveBeenCalled();
   });
 

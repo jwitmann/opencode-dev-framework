@@ -1443,8 +1443,17 @@ Plan: `docs/plans/49-multi-project-attribution-implementation.md`
   repo — 4 projects trialed, legacy block converted to list,
   member steps honored by the gate, root errors 224 foreign /
   0 own; plan 49 §5).
-- [ ] 57.5 Slice 5: Go module enumeration + manual declaration
-  (trial-validated; refresh extends unchanged).
+- [x] 57.5 Slice 5: manual declaration front end — Go enumeration
+  DEFERRED (user-directed 2026-12-13: Go projects carry duties in
+  Makefiles; live probe: `go vet` diagnostics on stderr,
+  `-C` paths module-relative — plan 49 §6 revision). The
+  `/df-init-manual` command and `df init-manual` CLI on all hosts:
+  operator-declared
+  scope/check/producer/format, trial-validated, declared refresh
+  (non-exhaustive, pre-trial ownership refusal); peer battery
+  reconciled (2 blocking + 5 should-fix applied); live proof
+  2026-12-13 (plan 49 §6). Go front end re-enters only via a
+  Makefile-shaped producer declaration.
 - [ ] 57.6 Slice 6: reporting + docs + live matrix (per-block
   rows, skips/unmatched named, Findings trailer unchanged;
   §9 evidence bar re-proven live).

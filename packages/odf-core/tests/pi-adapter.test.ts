@@ -46,6 +46,7 @@ import piFactory, {
   type PiToolResultPatch,
 } from "../src/adapters/pi/index";
 import { registerInitFlow } from "../src/core/attribution.js";
+import { splitCommand } from "../src/core/command-utils.js";
 import { parseInitArgs } from "../src/core/commands.js";
 import { clearConfigCache } from "../src/core/config";
 import { type LintOutcome, lintBlockLines } from "../src/core/lint";
@@ -2327,6 +2328,35 @@ describe("pi adapter slice 5: tools and human commands", () => {
         },
       });
     }
+    // Manual stub: a tiny flag scan (the real parser is companion-
+    // tested) whose run echoes the threaded declaration so the
+    // adapter's parseArgs → deps.manual threading stays pinned.
+    registerInitFlow({
+      label: "manual",
+      format: "odf-test-manual",
+      helpLine: "Wire a manual attribution entry (test stub)",
+      parseArgs: (raw: string) => {
+        const tokens = splitCommand(raw);
+        const value = (flag: string): string | undefined => {
+          const index = tokens.indexOf(flag);
+          return index >= 0 ? tokens[index + 1] : undefined;
+        };
+        const scope = value("--scope");
+        return {
+          refresh: raw.includes("--refresh"),
+          manual: {
+            check: value("--check") ?? "",
+            producer: value("--producer") ?? "",
+            format: value("--format") ?? "",
+            ...(scope === undefined ? {} : { scope }),
+          },
+        };
+      },
+      runCommand: async (deps) => {
+        await deps.deliver(`df-init-manual: manual=${JSON.stringify(deps.manual)}`, deps.delivery);
+        return true;
+      },
+    });
   }
 
   async function mountSlice5(
@@ -2402,6 +2432,7 @@ describe("pi adapter slice 5: tools and human commands", () => {
         "df-ignore",
         "df-init",
         "df-init-eslint",
+        "df-init-manual",
         "df-init-semgrep",
         "df-init-tsc",
         "df-profile",
@@ -2694,6 +2725,20 @@ describe("pi adapter slice 5: tools and human commands", () => {
     }
     expect(harness.sent).toHaveLength(1);
     expect(logged.join("\n")).toContain("Unexpected /df-init-eslint argument");
+  });
+
+  it("df-init-manual threads the declared quadruple into the flow deps", async () => {
+    const dir = isolatedDir("profile: standard\n");
+    const harness = await mountSlice5(dir, "s-1");
+    await harness.command(
+      'df-init-manual --check "make check" --producer "make findings" --format odf-test-manual --scope sub',
+    );
+    expect(harness.sent).toHaveLength(1);
+    const text = String(harness.sent[0]?.message.content ?? "");
+    expect(text).toContain('"check":"make check"');
+    expect(text).toContain('"producer":"make findings"');
+    expect(text).toContain('"format":"odf-test-manual"');
+    expect(text).toContain('"scope":"sub"');
   });
 
   it("hands the update report off on drift and stays silent when current", async () => {

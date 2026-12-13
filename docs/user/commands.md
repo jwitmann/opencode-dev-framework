@@ -128,6 +128,20 @@ already runs eslint as a plain `commands.lint` step, the command asks
 an open question: move it under `gate.attribution` and drop it from
 `commands` so blame owns the verdict.
 
+`df-init-manual` wires an attribution entry you declare yourself —
+nothing is detected or guessed:
+`/df-init-manual --check "<command>" --producer "<command>" --format <key> [--scope <dir>]`
+(or `df init-manual` from a shell). It refuses an unregistered
+format, trial-runs the exact producer string through the real
+translator for that format, and merges the block active on pass,
+inert on failure. This is the wiring path for producer shapes
+without a discovery rule — projects whose build system (a Makefile
+above all) already carries the duties declare their check there
+and point the producer at whatever emits findings in a registered
+format. `--refresh` re-declares: re-supply the quadruple and the
+wired entry re-syncs from it; a failed trial leaves the existing
+block intact.
+
 ## Ignore scratch files
 
 `df-ignore` manages the completion-gate ignore hotlist. Bare patterns such as
