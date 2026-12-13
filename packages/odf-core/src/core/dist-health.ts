@@ -182,7 +182,8 @@ export async function listBuiltEntries(
 /** Map a built path from `dist/` into another build tree; leave outsiders alone. */
 function rebaseInto(entry: string, distDir: string, targetDir: string): string {
   const inside = relative(distDir, entry);
-  if (inside.length === 0 || inside.startsWith("..") || isAbsolute(inside)) return entry;
+  if (inside.length === 0 || inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside))
+    return entry;
   return join(targetDir, inside);
 }
 
@@ -211,6 +212,16 @@ export async function checkBuiltEntries(
   const entries = await listBuiltEntries(packageDir, options);
   const failures: BuiltEntryFailure[] = [];
   for (const { key, entry } of entries) {
+    if (options.distDir !== undefined && !isWithinPackage(entry, options.distDir)) {
+      // An entry that resolves outside the staged tree would import the live
+      // build during verification — that is not a check of what will swap in.
+      failures.push({
+        key,
+        entry,
+        error: "entry resolves outside the staged tree and cannot be verified before swap",
+      });
+      continue;
+    }
     let loaded: { default?: unknown };
     try {
       loaded = (await import(pathToFileURL(entry).href)) as { default?: unknown };
@@ -274,11 +285,15 @@ export async function checkDistImports(packageDir: string): Promise<DistImportCh
 async function newestSourceUnder(
   directory: string,
   current: { file: string; mtimeMs: number } | undefined,
+  state: { unreadable: boolean },
 ): Promise<{ file: string; mtimeMs: number } | undefined> {
   let entries: Dirent[];
   try {
     entries = await readdir(directory, { withFileTypes: true });
   } catch {
+    // Any unreadable directory (not just the top) makes the walk partial:
+    // freshness from an incomplete walk must read as unknown, not clean.
+    state.unreadable = true;
     return current;
   }
   let newest = current;
@@ -286,7 +301,7 @@ async function newestSourceUnder(
     const path = join(directory, entry.name);
     if (entry.isDirectory()) {
       if (SOURCE_SKIP_DIRS.has(entry.name)) continue;
-      newest = await newestSourceUnder(path, newest);
+      newest = await newestSourceUnder(path, newest, state);
       continue;
     }
     if (!SOURCE_EXTENSIONS.some((extension) => entry.name.endsWith(extension))) continue;
@@ -320,7 +335,8 @@ export async function checkDistFreshness(packageDir: string): Promise<DistFreshn
       ? { applicable: false, stale: false }
       : { applicable: true, stale: false, unreadable: true };
   }
-  const newestSource = await newestSourceUnder(sourceDir, undefined);
+  const walk = { unreadable: false };
+  const newestSource = await newestSourceUnder(sourceDir, undefined, walk);
   if (newestSource === undefined) {
     return { applicable: true, stale: false, unreadable: true };
   }
@@ -337,6 +353,7 @@ export async function checkDistFreshness(packageDir: string): Promise<DistFreshn
     stale: newestSource.mtimeMs > builtAt,
     newestSource,
     builtAt,
+    ...(walk.unreadable ? { unreadable: true } : {}),
   };
 }
 

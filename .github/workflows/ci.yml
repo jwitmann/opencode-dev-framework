@@ -76,6 +76,9 @@ jobs:
 
       - run: npm ci
       - run: npm run build --workspace opencode-dev-framework
+      # Defense in depth: re-verify in the publishing job itself, not only via
+      # the validate job this one needs.
+      - run: npm run verify:dist
       # Auth is OIDC trusted publishing (id-token: write above) — no token needed.
       - run: npm publish --workspace opencode-dev-framework --provenance --access public
 
@@ -97,6 +100,9 @@ jobs:
 
       - run: npm ci
       - run: npm run build --workspace opencode-dev-framework-attribution
+      # Defense in depth: re-verify in the publishing job itself, not only via
+      # the validate job this one needs.
+      - run: npm run verify:dist
       # Auth is OIDC trusted publishing (id-token: write above) — no token needed.
       - run: npm publish --workspace opencode-dev-framework-attribution --provenance --access public
 

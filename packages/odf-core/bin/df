@@ -198,7 +198,9 @@ async function runDoctor(args) {
     console.log(`df doctor [dir] [--log <file>]
 
 Check that the built plugin can load and scan the host log for load
-failures. Exits 1 when the build is broken or the last load failed.
+failures. Exits 1 when the build is broken or the last load failed, 2 on a
+usage error (e.g. --log with no value, or an explicitly requested log that
+does not exist).
 --log overrides the scanned log (default: the OpenCode log directory,
 $XDG_DATA_HOME/opencode/log).`);
     return;
@@ -247,21 +249,38 @@ $XDG_DATA_HOME/opencode/log).`);
   }
   const targetDir = resolveTargetDir(positional[0]);
   console.log(`df doctor — ${packageDir}`);
-  const imports = await distHealth.checkDistImports(packageDir);
-  if (imports.ok) {
-    console.log(`  build:      imports cleanly (${imports.entry})`);
+  // Every exported entry, not just the root: a broken ./dsh entry is invisible
+  // to a root-only check while its host cannot load it at all.
+  const imports = await distHealth.checkBuiltEntries(packageDir);
+  if (imports.entries.length === 0) {
+    console.log("  build:      BROKEN — manifest exports no built JS entry");
+    console.log("              fix: npm run build");
+    problems.push("build");
+  } else if (imports.failures.length === 0) {
+    console.log(
+      `  build:      imports cleanly (${imports.entries.length} entr${imports.entries.length === 1 ? "y" : "ies"}: ${imports.entries.map((entry) => entry.key).join(", ")})`,
+    );
   } else {
-    console.log(`  build:      BROKEN — ${imports.error}`);
+    for (const failure of imports.failures) {
+      console.log(`  build:      BROKEN ${failure.key} — ${failure.error}`);
+    }
     console.log("              fix: npm run build");
     problems.push("build");
   }
 
   if (await pathExists(join(companionDir, "package.json"))) {
-    const companion = await distHealth.checkDistImports(companionDir);
-    if (companion.ok) {
-      console.log(`  companion:  imports cleanly (${companion.entry})`);
+    const companion = await distHealth.checkBuiltEntries(companionDir);
+    if (companion.entries.length === 0) {
+      console.log("  companion:  BROKEN — manifest exports no built JS entry");
+      problems.push("companion");
+    } else if (companion.failures.length === 0) {
+      console.log(
+        `  companion:  imports cleanly (${companion.entries.length} entr${companion.entries.length === 1 ? "y" : "ies"}: ${companion.entries.map((entry) => entry.key).join(", ")})`,
+      );
     } else {
-      console.log(`  companion:  BROKEN — ${companion.error}`);
+      for (const failure of companion.failures) {
+        console.log(`  companion:  BROKEN ${failure.key} — ${failure.error}`);
+      }
       problems.push("companion");
     }
   }
@@ -278,6 +297,8 @@ $XDG_DATA_HOME/opencode/log).`);
     console.log("  freshness:  build is newer than src");
   }
 
+  // Doctor renders its own snapshot line (age + continuation) rather than the
+  // shared one-liner in format-status: the extra fields are the diagnostic here.
   let readRuntimeStatus = null;
   try {
     ({ readRuntimeStatus } = await import("../dist/core/runtime-status.js"));
@@ -325,19 +346,26 @@ $XDG_DATA_HOME/opencode/log).`);
     }
   }
 
-  // A failure newer than the last successful load means the plugin is
-  // currently absent; an older one means a rebuild already recovered it.
-  const failureAhead =
-    history.lastFailure !== undefined &&
-    (history.lastLoad === undefined || Date.parse(history.lastFailure.at) > Date.parse(history.lastLoad.at));
   if (problems.length > 0) {
     console.log("verdict: build is broken — the host loads no plugin until it is rebuilt");
     process.exitCode = 1;
-  } else if (failureAhead) {
-    console.log("verdict: last plugin load FAILED — rebuild, then restart the session");
+    return;
+  }
+  if (logFlag !== undefined && history.scanned.length === 0) {
+    // The caller asked for that log specifically: absent evidence must not
+    // read as a clean verdict.
+    console.log(`verdict: not loadable from the requested log — nothing was scanned (${logFlag})`);
+    process.exitCode = 2;
+    return;
+  }
+  // The verdict rule (failure newer than the last load = currently absent)
+  // lives in core; the CLI only prints and maps the exit code.
+  const verdict = distHealth.assessPluginLoad({ buildOk: true, history });
+  for (const line of verdict.lines) {
+    console.log(line);
+  }
+  if (verdict.isError) {
     process.exitCode = 1;
-  } else {
-    console.log("verdict: plugin build is loadable");
   }
 }
 

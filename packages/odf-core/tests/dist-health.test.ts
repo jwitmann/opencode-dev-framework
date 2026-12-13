@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -149,6 +149,29 @@ describe("checkDistFreshness", () => {
     expect(result.stale).toBe(false);
     expect(result.unreadable).toBe(true);
   });
+
+  it("reports unknown freshness when a source subdirectory cannot be walked", async () => {
+    const dir = await makeTempDir("subunreadable");
+    await writeTree(dir, {
+      "package.json": JSON.stringify({ main: "dist/index.js" }),
+      "dist/index.js": "export default 1;\n",
+      "src/index.ts": "export const value = 1;\n",
+      "src/core/thing.ts": "export const thing = 1;\n",
+    });
+    const past = new Date(Date.now() - 60_000);
+    const now = new Date();
+    await utimes(join(dir, "src/index.ts"), past, past);
+    await utimes(join(dir, "dist/index.js"), now, now);
+    await chmod(join(dir, "src/core"), 0o000);
+    try {
+      const result = await checkDistFreshness(dir);
+      expect(result.applicable).toBe(true);
+      expect(result.stale).toBe(false);
+      expect(result.unreadable).toBe(true);
+    } finally {
+      await chmod(join(dir, "src/core"), 0o755);
+    }
+  });
 });
 
 describe("isWithinPackage", () => {
@@ -223,6 +246,15 @@ describe("listBuiltEntries", () => {
     expect(entries).toEqual([{ key: ".", entry: join(dir, "dist.staging/index.js") }]);
   });
 
+  it("rebases a dotfile entry instead of treating it as outside dist/", async () => {
+    const dir = await makeTempDir("dotfile");
+    await writeTree(dir, {
+      "package.json": JSON.stringify({ exports: { ".": { import: "./dist/..hidden.js" } } }),
+    });
+    const entries = await listBuiltEntries(dir, { distDir: join(dir, "dist.staging") });
+    expect(entries).toEqual([{ key: ".", entry: join(dir, "dist.staging/..hidden.js") }]);
+  });
+
   it("returns an empty list when the manifest is unavailable", async () => {
     const dir = await makeTempDir("noentries");
     expect(await listBuiltEntries(dir)).toEqual([]);
@@ -260,6 +292,17 @@ describe("checkBuiltEntries", () => {
     const result = await checkBuiltEntries(dir);
     expect(result.failures).toHaveLength(1);
     expect(result.failures[0]?.error).toContain("not a V2 plugin definition");
+  });
+
+  it("fails a staged entry that resolves outside the staging tree", async () => {
+    const dir = await makeTempDir("outside");
+    await writeTree(dir, {
+      "package.json": JSON.stringify({ exports: { ".": { import: "./lib/index.js" } } }),
+      "lib/index.js": "export default { id: 'probe', setup() {} };\n",
+    });
+    const result = await checkBuiltEntries(dir, { distDir: join(dir, "dist.staging") });
+    expect(result.failures).toHaveLength(1);
+    expect(result.failures[0]?.error).toContain("outside the staged tree");
   });
 });
 

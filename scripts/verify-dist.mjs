@@ -47,30 +47,75 @@ async function checkTuiImports(packageDir) {
   let source;
   try {
     source = await readFile(join(packageDir, "tui.tsx"), "utf8");
-  } catch {
+  } catch (error) {
+    // A package whose manifest declares ./tui must ship the entry; a package
+    // without that export legitimately has no tui.tsx.
+    let declaresTui = false;
+    try {
+      const manifest = JSON.parse(await readFile(join(packageDir, "package.json"), "utf8"));
+      declaresTui = manifest?.exports !== undefined && "./tui" in manifest.exports;
+    } catch {
+      declaresTui = false;
+    }
+    if (declaresTui) {
+      failures.push(
+        `tui.tsx: manifest exports ./tui but the entry cannot be read (${error instanceof Error ? error.message : String(error)})`,
+      );
+    }
     return failures;
   }
-  const namedImport = /import\s+(type\s+)?\{([^}]*)\}\s+from\s+"(\.[^"]+)"/g;
-  for (const match of source.matchAll(namedImport)) {
+  const loadedByPath = new Map();
+  async function loadRelative(specifier) {
+    if (!loadedByPath.has(specifier)) {
+      try {
+        loadedByPath.set(specifier, await import(pathToFileURL(join(packageDir, specifier)).href));
+      } catch (error) {
+        loadedByPath.set(specifier, error);
+      }
+    }
+    const loaded = loadedByPath.get(specifier);
+    if (loaded instanceof Error) {
+      failures.push(`tui.tsx ${specifier}: ${loaded.message}`);
+      return undefined;
+    }
+    return loaded;
+  }
+  // Every import form a .tsx entry can use: named clauses (aliases checked by
+  // their left-hand name), default, namespace, and side-effect imports are all
+  // verified by importing the named built module.
+  const importStatement =
+    /import\s+(type\s+)?(?:\{([^}]*)\}|[A-Za-z_$][\w$]*|\*\s+as\s+[A-Za-z_$][\w$]*)?\s*(?:from\s*)?["'](\.[^"']*)["']/g;
+  for (const match of source.matchAll(importStatement)) {
     const [, typeOnly, clause, specifier] = match;
-    if (typeOnly !== undefined) continue;
+    const loaded = await loadRelative(specifier);
+    if (loaded === undefined || typeOnly !== undefined || clause === undefined) continue;
     const names = clause
       .split(",")
-      .map((name) => name.trim())
-      .filter((name) => name.length > 0 && !name.startsWith("type "));
-    const modulePath = join(packageDir, specifier);
-    let loaded;
-    try {
-      loaded = await import(pathToFileURL(modulePath).href);
-    } catch (error) {
-      failures.push(
-        `tui.tsx ${specifier}: ${error instanceof Error ? error.message : String(error)}`,
-      );
-      continue;
-    }
+      .map((part) => part.trim())
+      // Inline `type X` specifiers are erased at compile time: no runtime
+      // export exists to check, and demanding one false-fails the build.
+      .filter((part) => part.length > 0 && !/^type\s+/.test(part))
+      .map((part) => part.split(/\s+as\s+/)[0].trim());
     const missing = names.filter((name) => !(name in loaded));
     if (missing.length > 0) {
       failures.push(`tui.tsx ${specifier}: missing export(s) ${missing.join(", ")}`);
+    }
+  }
+  const reExport = /export\s+(type\s+)?(?:\{([^}]*)\}|\*)\s+from\s*["'](\.[^"']*)["']/g;
+  for (const match of source.matchAll(reExport)) {
+    const [, typeOnly, clause, specifier] = match;
+    const loaded = await loadRelative(specifier);
+    if (loaded === undefined || typeOnly !== undefined || clause === undefined) continue;
+    const names = clause
+      .split(",")
+      .map((part) => part.trim())
+      // Inline `type X` specifiers are erased at compile time: no runtime
+      // export exists to check, and demanding one false-fails the build.
+      .filter((part) => part.length > 0 && !/^type\s+/.test(part))
+      .map((part) => part.split(/\s+as\s+/)[0].trim());
+    const missing = names.filter((name) => !(name in loaded));
+    if (missing.length > 0) {
+      failures.push(`tui.tsx (re-export) ${specifier}: missing export(s) ${missing.join(", ")}`);
     }
   }
   return failures;
