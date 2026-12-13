@@ -6,6 +6,69 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [v1.23.0] - 2026-12-13
+
+### Features
+
+- exclude git internals from review-freshness scope; tier release policy by risk ([`8fd30ac`](https://github.com/jwitmann/opencode-dev-framework/commit/8fd30ac60fe45f25da809be7f96efb35be37c467))
+- push init dead-ends as toasts instead of spending a turn ([`75421d2`](https://github.com/jwitmann/opencode-dev-framework/commit/75421d247feb787c892d056d3dfa1b275b30f020))
+- pin df-init-tsc scope with -p, refuse multi-project trees ([`e0ced40`](https://github.com/jwitmann/opencode-dev-framework/commit/e0ced407e4b64eaa209cd7b22a3c0140d673066c))
+- exclude extends-only bases from tsc project detection ([`721b155`](https://github.com/jwitmann/opencode-dev-framework/commit/721b155a7e6cfa6f46922e62bca8e269f3e8eb86))
+- plan 48 slice 1 — init-flow and evaluator contract seams in core ([`e329ef2`](https://github.com/jwitmann/opencode-dev-framework/commit/e329ef2a161a2781b5b92dba99a0fb4544863a48))
+- plan 48 slice 2 — init flows move to the companion ([`142fe35`](https://github.com/jwitmann/opencode-dev-framework/commit/142fe3535a636e49a0c2f2ede904e6e55989f754))
+- plan 48 slice 3 — analysis bulk moves behind the evaluator contract ([`ea15190`](https://github.com/jwitmann/opencode-dev-framework/commit/ea15190396e18402cabcf5c8eaebae07f2ee31dd))
+- normalize attribution config to entry list with load-time overlap validation (plan 49 slice 1) ([`ac3c8d9`](https://github.com/jwitmann/opencode-dev-framework/commit/ac3c8d92b4189488340fda648b82649caecd03eb))
+- add pure attribution scope selection with innermost-wins (plan 49 slice 2) ([`75ba2c6`](https://github.com/jwitmann/opencode-dev-framework/commit/75ba2c62484a8b42fcef2566bd0f9fb750e1dad5))
+- generalize attribution fold to per-entry loop with outer aggregator (plan 49 slice 3) ([`46b1ce9`](https://github.com/jwitmann/opencode-dev-framework/commit/46b1ce91a53acce4b317dca78357afa9b3fe23e3))
+- wire TS multi-project attribution lists with refresh re-sync (plan 49 slice 4) ([`41fa9ee`](https://github.com/jwitmann/opencode-dev-framework/commit/41fa9ee1cc82d7b9886166e75136bcc44100136b))
+- add manual attribution declaration front end (plan 49 slice 5) ([`e498eb7`](https://github.com/jwitmann/opencode-dev-framework/commit/e498eb7e3faa37ee5a7b6a51f040a1f6b1ec4cae))
+- per-block attribution reporting, docs, and live matrix (plan 49 slice 6) ([`a9b646c`](https://github.com/jwitmann/opencode-dev-framework/commit/a9b646cca6a4771e69ac1763a5ca9c9afecac93e))
+
+### Fixes
+
+- tsc translator attaches multi-line elaboration instead of throwing ([`a767295`](https://github.com/jwitmann/opencode-dev-framework/commit/a767295a78237b439cc8e67ded2d6d17f89e413c))
+- trim un-actionable per-directory advice from tsc multi-project refusal ([`053a247`](https://github.com/jwitmann/opencode-dev-framework/commit/053a24714fa0dd855239b8120fede2d066fe63e7))
+- plan 49 review — load-grammar safety, selection-first checks, efficiency batch ([`4213b4b`](https://github.com/jwitmann/opencode-dev-framework/commit/4213b4b9a77fe41930a3884718178529d8c1c817))
+- live-check command needs --standalone (background service never loads scratch plugins) ([`e279bbc`](https://github.com/jwitmann/opencode-dev-framework/commit/e279bbccd3d97dbf3f72e491b0d65fe78f17a858))
+
+### Documentation
+
+- worked session 9, tsc dogfood on the 4-tsconfig tree ([`a850579`](https://github.com/jwitmann/opencode-dev-framework/commit/a85057992369de67e67fea73fa5938561f19ebe3))
+- plan 47 multi-project attribution direction (PROPOSAL) ([`5e7dfb1`](https://github.com/jwitmann/opencode-dev-framework/commit/5e7dfb17a5b6797b393dcb4714951006aec33fb0))
+- plan 47 full-coverage rewrite, three shapes and 11-row matrix ([`b505bf2`](https://github.com/jwitmann/opencode-dev-framework/commit/b505bf2490e6fa694e6ab9a4790a4d2cf1e132ac))
+- plan 47 delegate-review fixes, overlap scoping and step identity ([`af13059`](https://github.com/jwitmann/opencode-dev-framework/commit/af13059eae75809936fc45bf2f4cc83fd3b04c82))
+- plan 47 closes baselines question per-block-optional ([`495c8a2`](https://github.com/jwitmann/opencode-dev-framework/commit/495c8a2c3a1971cbda245df5f584d061289dd571))
+- plan 47 closes kill-switch question, findings already governs arming ([`ff96838`](https://github.com/jwitmann/opencode-dev-framework/commit/ff96838b0665a30141aa3df8ac1989ae873eeaa0))
+- plan 47 closes refresh question, zero open ([`7262dec`](https://github.com/jwitmann/opencode-dev-framework/commit/7262dec34a51aee4d8056b9a86858343848ad0f7))
+- plan 47 thorough-read corrections, true enumerator semantics ([`40e97d1`](https://github.com/jwitmann/opencode-dev-framework/commit/40e97d113b9f928e373b836fb05a927a041f638c))
+- plan 47 squared on final-pass review, nesting and identity resolved ([`550b4ac`](https://github.com/jwitmann/opencode-dev-framework/commit/550b4ac3d52f58c9074fc9f6dd031c4235430e6e))
+- plan 47 thorough-read, single-project scopeless init and test case ([`86abd09`](https://github.com/jwitmann/opencode-dev-framework/commit/86abd09d04a027309fbf2502c6fb403df3826a38))
+- plan 48 attribution ownership, flows travel to companion (PROPOSAL) ([`0d61da2`](https://github.com/jwitmann/opencode-dev-framework/commit/0d61da2fed45b596458440923c406ad11bb3e59a))
+- plan 48 uniform pluggable rule, evaluator contract and parity ([`f891283`](https://github.com/jwitmann/opencode-dev-framework/commit/f891283b0beba737e610937ca72dba032ddc7945))
+- plan 48 records decided layout and no re-exports ([`2918677`](https://github.com/jwitmann/opencode-dev-framework/commit/2918677ecae0b5b7cf4fa81026cb767e7123f29f))
+- plan 48 thorough-read, split-fold wording and probe fallback ([`15247c7`](https://github.com/jwitmann/opencode-dev-framework/commit/15247c75297265f17623f0e13b37bff1b9446075))
+- plan 48 confirms tri-host registration sites ([`0527e25`](https://github.com/jwitmann/opencode-dev-framework/commit/0527e2593ef6d6e053551fbd9ea5590df5f4ffa9))
+- plan 48 retargets probe at host-free registration module ([`414d362`](https://github.com/jwitmann/opencode-dev-framework/commit/414d36258acf9ce2308716f4e9190310f5cb9de0))
+- plan 48 drops probe for companion-first load order ([`c0b58ba`](https://github.com/jwitmann/opencode-dev-framework/commit/c0b58baeedcc1867dac72f3b3056bbb329657e94))
+- plan 48 grounded on plan 42, slice 0 spike gates the build ([`e51a76c`](https://github.com/jwitmann/opencode-dev-framework/commit/e51a76c5688abc5ec77b35d69d9485c8be2ae691))
+- approve plan 48, wire 47 as dependent track ([`a0cc9a0`](https://github.com/jwitmann/opencode-dev-framework/commit/a0cc9a0d6b55d771e66f676d3405a530d69d8624))
+- plan 48 records core-alone parity criterion ([`6798537`](https://github.com/jwitmann/opencode-dev-framework/commit/6798537e6c35394a04efe26d09fd10b45b0f69f9))
+- plan 48 records slice 0 spike PASS on OpenCode ([`07d73f3`](https://github.com/jwitmann/opencode-dev-framework/commit/07d73f381b958a8286c079733c9b8e4b5dc89b83))
+- plan 48 slice 4 — companion-first docs, live matrix, session receipt ([`4a327a8`](https://github.com/jwitmann/opencode-dev-framework/commit/4a327a8f96c3b012bfe8d868db53cdf8d78f9ce3))
+- companion-first load order everywhere, plan 48 IMPLEMENTED ([`980ec24`](https://github.com/jwitmann/opencode-dev-framework/commit/980ec2490c4627740c4ef3a80a8727e772eaa1b2))
+- plan 47 slice-0 spike GO, nested proof plus matrix sweep ([`c24234d`](https://github.com/jwitmann/opencode-dev-framework/commit/c24234da849583110add32e09aa0c1b5f1e92dc8))
+- plan 47 unmatched verdict leans fail-closed per single-block precedent ([`882e115`](https://github.com/jwitmann/opencode-dev-framework/commit/882e115ff544d04a11b8cf41e3563bfcfe82e283))
+- plan 47 baseline state home leans session-local/private ([`cbae49a`](https://github.com/jwitmann/opencode-dev-framework/commit/cbae49a9cc9260cf6e6dc5d6e7bfe7391323bcbe))
+- plan 49 multi-project attribution implementation (PROPOSAL) ([`391e943`](https://github.com/jwitmann/opencode-dev-framework/commit/391e943699d992ac15db49e6cb039c4cb27ff897))
+- plan 49 APPROVED, checklist Phase 57 opened ([`f7bb617`](https://github.com/jwitmann/opencode-dev-framework/commit/f7bb6171a0269516ccca163f989a0fd9783b18e2))
+- plan 49 slice 4 TS-only, Go plus manual move to slice 5 ([`428b5d5`](https://github.com/jwitmann/opencode-dev-framework/commit/428b5d5939e5ea9eb363711fdc580f879585e9bc))
+- record in-repo refresh and verifyGate proof for slice 4 ([`7d0f51e`](https://github.com/jwitmann/opencode-dev-framework/commit/7d0f51e4a307893795ea6e3f2f8f546d836a314b))
+- audit sweep — manual command in README table, exit-code rules, config reference ([`632aaf5`](https://github.com/jwitmann/opencode-dev-framework/commit/632aaf56cbb72b5b8015a1a9b0a7cbd93d9467be))
+
+### Other
+
+- rename root tsconfig.json to tsconfig.base.json ([`8be3b20`](https://github.com/jwitmann/opencode-dev-framework/commit/8be3b2010b2bb896b159fe7cca3593ef878950fd))
+
 ## [v1.22.0] - 2026-12-12
 
 ### Features
