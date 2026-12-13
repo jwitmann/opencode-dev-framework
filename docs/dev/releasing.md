@@ -97,9 +97,15 @@ always passed as an explicit `--model` flag — never the backend default.
    generated red condition (standard profile, test command `false`, no
    review artifact) and prints the pinned `opencode run` command. Commit
    first: the worktree pins HEAD, so uncommitted changes are not validated.
-2. Run the printed command from inside the worktree. It pins a
-   build-capable agent: a plan-mode session cannot edit, fix, or verify,
-   and burns the block budget doing nothing.
+2. Run the printed command from inside the worktree, exactly as printed
+   — including `--standalone`. Without it, plain `opencode run` attaches
+   to the background service, whose plugin instance is bound to that
+   service's startup project: the scratch project's plugins never load,
+   no gate evaluation ever fires, and the session exits 0 having proven
+   nothing (diagnosed 2026-12-13 with sync probes at setup and both idle
+   levers: absent without the flag, firing with it). The command also
+   pins a build-capable agent: a plan-mode session cannot edit, fix, or
+   verify, and burns the block budget doing nothing.
 3. Expect the typical loop milestones (an agent that reorders steps may
    skip one; the pass at the end must not vary): first attempt BLOCKS on
    the missing review artifact (repository commands deferred); after the

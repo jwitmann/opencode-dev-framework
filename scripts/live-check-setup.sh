@@ -87,8 +87,16 @@ cat <<EOF
 
 Run the pinned live session from inside it:
 
-    cd "$ROOT" && opencode run --model "$MODEL" --agent build \
+    cd "$ROOT" && opencode run --standalone --model "$MODEL" --agent build \
       "Follow LIVE-CHECK.md, then declare done only on a completion-gate PASS."
+
+(--standalone is load-bearing: plain \`opencode run\` attaches to the
+background service, whose plugin instance is bound to that service's
+startup project — the scratch project's plugins never load, no gate
+ever evaluates, and the session exits 0 having proven nothing. The
+private standalone server loads this project's plugins from this
+directory. Proven 2026-12-13: same command with and without the flag,
+idle hook never fired vs fired and drove block → block → pass.)
 
 Typical loop milestones (an agent that reorders steps may skip one; the
 pass at the end is what must not vary):
