@@ -18,6 +18,12 @@
 // (so a broken dist-health fails its own build), a companion falls back to
 // the resolved core package. Either way the swap only happens after every
 // staged entry imported successfully.
+//
+// Core's TUI declaration step runs AFTER commit, never into staging:
+// tui.tsx imports `./dist/...` at runtime, so its types only resolve once
+// the swapped `dist/` exists — on a fresh checkout there is no prior dist
+// to resolve against (CI clean-build failure, 2026-12-13). The step emits
+// only `tui.d.ts`, so post-commit ordering cannot expose partial JS.
 
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
