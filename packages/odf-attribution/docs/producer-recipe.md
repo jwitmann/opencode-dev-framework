@@ -100,11 +100,13 @@ original merits):
 - The `format` value is the companion's registration contract — the
   closed set of values this package registers. Core accepts an open
   string; an unregistered value fails closed regardless of what it is.
-- The producer runs only on the check step's failure and its exit code
-  is ignored (0 and 1 both carry findings — only spawn/timeout/
-  unparseable output or zero findings block, on the gate's original
-  merits: nothing attributable. The init trial is the exception —
-  valid-but-empty output passes it and wires the block active).
+- The producer runs only on the check step's failure. Exits 0 and 1
+  both carry findings; a fatal exit (above 1 — killed, misconfigured)
+  fails closed rather than attributing partial output. Only
+  spawn/timeout/unparseable output or zero findings block, on the
+  gate's original merits: nothing attributable. The init trial is the
+  exception — valid-but-empty output passes it and wires the block
+  active.
 - Blame targets the worktree with an mtime race guard; missing session
   start, non-git repos, and blame failures all block.
 - SARIF is the interchange — any baseline-capable producer emitting it

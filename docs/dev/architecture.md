@@ -35,8 +35,9 @@ see [plan 42](../plans/42-two-package-split.md).
   the core `package.json` `exports` map; one OpenCode `plugins` entry loads
   server + TUI. DSH uses host commands returning text instead.
 - `packages/odf-core/bin/df` — shared shell CLI (`init`, `profile`,
-  `status`, `version`) plus the DSH-specific `install-dsh` profile
-  installer. Scaffolding lives in `packages/odf-core/src/core/installer.ts` +
+  `status`, `version`, companion-backed `init-semgrep` / `init-tsc` /
+  `init-eslint` / `init-manual`) plus the DSH-specific `install-dsh`
+  profile installer. Scaffolding lives in `packages/odf-core/src/core/installer.ts` +
   `packages/odf-core/templates/`; `df init --wizard` also prints the
   wizard brief.
 
@@ -59,6 +60,8 @@ see [plan 42](../plans/42-two-package-split.md).
 | `registry.ts` | Per-project adapter state registry |
 | `host.ts` | `RunCommand` abstraction (stubbed in tests, real spawn in prod) |
 | `block-store.ts` | Storage-backed gate block counts and no-progress snapshots |
+| `attribution-selection.ts` | Attribution scope algebra + innermost-wins entry selection (pure) |
+| `attribution.ts` | Finding split/blame, evaluator + init-flow registries core ports |
 
 ## Shared lifecycle and adapter wiring
 

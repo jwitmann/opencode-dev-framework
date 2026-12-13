@@ -190,12 +190,14 @@ opencode-dev-framework/          # npm-workspaces monorepo (plan 42)
 ├── packages/odf-attribution/      # Attribution companion (published as `opencode-dev-framework-attribution`)
 │   ├── src/
 │   │   ├── index.ts            # Hookless plugin entry (registers translators)
-│   │   └── scanners/
-│   │       ├── sarif.ts        # SARIF translator (moved from core src/scanners/)
-│   │       └── semgrep.ts      # semgrep-json translator (moved from core src/scanners/)
+│   │   ├── register.ts         # Translator + evaluator + init-flow registration
+│   │   ├── evaluator.ts        # Gate-time attribution evaluator (producer → blame → split)
+│   │   ├── scanners/           # sarif / semgrep-json / eslint-json / tsc translators (+ formats.ts keys)
+│   │   ├── adapters/           # Host registration adapters (dsh, pi)
+│   │   └── init/               # Producer init flows (semgrep/tsc/eslint/manual) + shared skeleton
 │   ├── tests/                  # Translator + seam + build-artifact smoke tests
 │   ├── docs/                   # Semgrep recipe + worked baseline session
-│   └── package.json            # name `opencode-dev-framework-attribution`, version 0.2.0
+│   └── package.json            # name `opencode-dev-framework-attribution`, version 0.3.0
 ├── examples/               # Example project configs (repo root, not shipped)
 │   └── go-service/
 ├── docs/plans/             # Implementation plans

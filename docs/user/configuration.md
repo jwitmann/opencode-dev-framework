@@ -80,6 +80,17 @@ gate:
   #   file: .dev-framework/baseline.json
   #   checks: [lint]
 
+  # Optional: finding attribution (companion-provided formats). The
+  # check runs as a gate step; on failure the producer's findings are
+  # blamed — session findings block, foreign ones notify. A list of
+  # scoped entries is supported (see commands.md, "Multiple
+  # attribution blocks"); shown here in single-block form.
+  # attribution:
+  #   findings: true
+  #   check: "semgrep scan --error --baseline-commit <release-tag> --config auto"
+  #   producer: "semgrep scan --sarif --quiet --baseline-commit <release-tag> --config auto"
+  #   format: sarif
+
   # Optional: finding rows before the overflow line on a blocked summary
   # (default 10). The full text is always above the block, so the budget
   # only changes how many rows render, never what is visible.

@@ -95,7 +95,9 @@ When the gate first blocks you on someone else's commit, add the
 on its failure the `producer` re-scans for machine parsing, and the
 gate blames each finding: session-attributed findings block (named
 in the block), foreign ones become a notice and never block. One
-block, one tool, both functions side by side.
+block, one tool, both functions side by side — and `gate.attribution`
+can be a list of such blocks, each optionally scoped to a directory
+(see [multiple attribution blocks](commands.md#multiple-attribution-blocks)).
 
 Translators are companion-provided — the core registry ships empty
 and the `format` value names a companion's registration. A gate
@@ -120,12 +122,13 @@ original merits):
 - `findings: true` needs `check` and `producer` (load-time error otherwise).
 - `{files}` is rejected in both (scanners scope themselves — per-file
   substitution would silently narrow the scan).
-- The producer runs only on the check step's failure and its exit code
-  is ignored (0 and 1 both carry findings — only spawn/timeout/
-  unparseable output or zero findings block, on the gate's original
-  merits: nothing attributable. The `/df-init-semgrep` trial is the
-  exception — valid-but-empty output passes it and wires the block
-  active).
+- The producer runs only on the check step's failure. Exits 0 and 1
+  both carry findings; a fatal exit (above 1 — killed, misconfigured)
+  fails closed rather than attributing partial output. Only
+  spawn/timeout/unparseable output or zero findings block, on the
+  gate's original merits: nothing attributable. The
+  `/df-init-semgrep` trial is the exception — valid-but-empty output
+  passes it and wires the block active.
 - Blame targets the worktree with an mtime race guard; missing session
   start, non-git repos, and blame failures all block.
 - The interchange is format-agnostic — SARIF is the convention, and any

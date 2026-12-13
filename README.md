@@ -146,12 +146,13 @@ Host mechanics: [`OpenCode`](https://github.com/jwitmann/opencode-dev-framework/
 | `/df-init-semgrep` | Server-side command (companion): wires a Semgrep findings producer (preconditions, trial-run, attribution block). |
 | `/df-init-tsc` | Server-side command (companion): wires a tsc findings producer (preconditions, trial-run, attribution block). |
 | `/df-init-eslint` | Server-side command (companion): wires an ESLint findings producer (preconditions, trial-run, attribution block). |
+| `/df-init-manual` | Server-side command (companion): wires a manually declared attribution entry (`--check`/`--producer`/`--format`/`--scope`, trial-run, attribution block); nothing is detected. |
 | `/df-update` | Server-side command: backs up overwritten files to `.dev-framework/backup/`, applies all template drift at once (respects `update.exclude`), and reports. Drift is also mentioned once at session startup. |
 | `/df-goal <objective>` | Server-side command: starts a **verified** native goal (requires native `/goal`, a blocking profile, and at least one real check). |
 
 The TUI commands open instantly and never feed the LLM; `/df-init`,
-`/df-init-semgrep`, `/df-init-tsc`, `/df-init-eslint`, `/df-update`, and `/df-goal` are server-side and drive
-the session. Same twelve names on DSH, where they run as host commands
+`/df-init-semgrep`, `/df-init-tsc`, `/df-init-eslint`, `/df-init-manual`, `/df-update`, and `/df-goal` are server-side and drive
+the session. Same thirteen names on DSH, where they run as host commands
 returning text instead of modals. Full reference:
 [`docs/user/commands.md`](https://github.com/jwitmann/opencode-dev-framework/blob/main/docs/user/commands.md).
 
