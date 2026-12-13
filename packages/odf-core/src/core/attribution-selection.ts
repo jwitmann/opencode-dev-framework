@@ -145,11 +145,155 @@ export function attributionScopesIntersect(left: string[], right: string[]): boo
   return true;
 }
 
+/** One armed entry's slice of the workspace files (plan 49 slice 2). */
+export interface AttributionEntrySelection {
+  entry: AttributionConfig;
+  /**
+   * True when no changed file landed on this scoped entry — a skip
+   * claims nothing, never a pass. Unconditional entries never skip.
+   */
+  skipped: boolean;
+  skipReason?: "out-of-scope";
+  files: string[];
+}
+
+/** Pure scope-selection result over the armed entries (plan 49 slice 2). */
+export interface AttributionSelection {
+  /** Per armed entry, in declaration order; inert entries never appear. */
+  perEntry: AttributionEntrySelection[];
+  /** Changed files matching no armed entry's scope — the named gap. */
+  unmatched: string[];
+  /** Fail-closed verdict input: unmatched files proven by no block. */
+  unmatchedFailClosed: boolean;
+}
+
+const scopeMatcherCache = new Map<string, Array<(candidate: string) => boolean>>();
+
+/**
+ * True when `file` (project-relative, forward slashes) falls under
+ * `scope`: the scope itself or a descendant. Compiled through the
+ * shared glob matcher as prefix shorthand (`scope` + `scope/**`) —
+ * not a second matcher. An absent/root scope matches everything.
+ */
+export function attributionScopeMatchesFile(scope: string | undefined, file: string): boolean {
+  const normalized = normalizeAttributionScope(scope);
+  if (normalized === undefined) return true;
+  let matchers = scopeMatcherCache.get(normalized);
+  if (matchers === undefined) {
+    matchers = compileGlobMatchers([normalized, `${normalized}/**`]).map((m) => m.match);
+    scopeMatcherCache.set(normalized, matchers);
+  }
+  return matchers.some((match) => match(file));
+}
+
+/**
+ * Per-segment specificity: literal > `?`-bearing > partial-`*` >
+ * whole-segment `*` > `**`. Compared lexicographically (a missing
+ * segment ranks below any present one, so deeper scopes win), the
+ * narrower of two glob scopes at equal depth owns the file — a
+ * `[depth, literal-count]` rank ties `a/*` with `a/?` and would
+ * hand the file to whichever was declared first.
+ */
+function attributionSegmentSpecificity(segment: string): number {
+  if (segment === "**") return 0;
+  if (segment === "*") return 1;
+  if (!hasSegmentGlob(segment)) return 4;
+  return segment.includes("*") ? 2 : 3;
+}
+
+function attributionEntrySpecificity(entry: AttributionConfig): number[] {
+  return attributionScopeSegments(normalizeAttributionScope(entry.scope)).map(
+    attributionSegmentSpecificity,
+  );
+}
+
+/** True when specificity `a` strictly outranks `b` (segment-wise, deeper wins ties of prefix). */
+function attributionOutranks(a: readonly number[], b: readonly number[]): boolean {
+  const length = Math.max(a.length, b.length);
+  for (let index = 0; index < length; index++) {
+    const left = a[index] ?? -1;
+    const right = b[index] ?? -1;
+    if (left !== right) return left > right;
+  }
+  return false;
+}
+
+const normalizeWorkspaceFile = (file: string): string =>
+  file
+    .replace(/\\/g, "/")
+    .split("/")
+    .filter((segment) => segment !== "" && segment !== ".")
+    .join("/");
+
+/**
+ * Pure selection (plan 49 slice 2): given the normalized entries and
+ * the session's changed files, each armed entry receives the files
+ * it owns — run-if-intersect (a scoped block with no intersecting
+ * files skips, loudly marked, never passes) and innermost-wins (a
+ * file under nested scopes belongs to exactly one block per
+ * translator, the most specific; equal-rank ties keep the first
+ * declared). Files matching no armed scope are
+ * reported unattributed and fail closed (slice 3 flips the verdict).
+ */
+export function selectAttributionEntries(
+  entries: readonly AttributionConfig[] | undefined,
+  workspaceFiles: readonly string[],
+): AttributionSelection {
+  const armed = (entries ?? []).filter((entry) => entry.findings === true);
+  // Nothing armed = feature off: no selection, no unmatched gap.
+  if (armed.length === 0) {
+    return { perEntry: [], unmatched: [], unmatchedFailClosed: false };
+  }
+  const ranks = armed.map(attributionEntrySpecificity);
+  const assigned: string[][] = armed.map(() => []);
+  const unmatched: string[] = [];
+  const seenFiles = new Set<string>();
+  for (const rawFile of workspaceFiles) {
+    const file = normalizeWorkspaceFile(rawFile);
+    if (seenFiles.has(file)) continue;
+    seenFiles.add(file);
+    const winners = new Map<string, number>();
+    armed.forEach((entry, index) => {
+      if (!attributionScopeMatchesFile(entry.scope, file)) return;
+      const format = entry.format ?? "sarif";
+      const current = winners.get(format);
+      if (current === undefined) {
+        winners.set(format, index);
+        return;
+      }
+      const challenger = ranks[index] ?? [];
+      const reigning = ranks[current] ?? [];
+      if (attributionOutranks(challenger, reigning)) {
+        winners.set(format, index);
+      }
+    });
+    if (winners.size === 0) {
+      unmatched.push(file);
+      continue;
+    }
+    for (const index of winners.values()) {
+      assigned[index]?.push(file);
+    }
+  }
+  const perEntry: AttributionEntrySelection[] = armed.map((entry, index) => {
+    const files = assigned[index] ?? [];
+    // Run-if-intersect applies to scoped blocks only: an
+    // unconditional entry runs even on an empty workspace (the
+    // pre-list single-block behavior, plan 49 §2 parity).
+    const unconditional = normalizeAttributionScope(entry.scope) === undefined;
+    return files.length === 0 && !unconditional
+      ? { entry, skipped: true, skipReason: "out-of-scope", files }
+      : { entry, skipped: false, files };
+  });
+  return { perEntry, unmatched, unmatchedFailClosed: unmatched.length > 0 };
+}
+
 /**
  * Interim selection seam (plan 49): until the slice-3 per-entry loop
  * lands, the first armed entry (findings enabled) is the one that
  * runs; gate and harness read through here so slice 3 replaces one
- * seam. Slice 2 generalizes this to per-file innermost-wins selection.
+ * seam. Slice 2's `selectAttributionEntries` is the per-file
+ * innermost-wins selection the loop consumes.
  */
 export function firstArmedAttributionEntry(
   entries: readonly AttributionConfig[] | undefined,
