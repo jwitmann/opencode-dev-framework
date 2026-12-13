@@ -132,8 +132,9 @@ an open question: move it under `gate.attribution` and drop it from
 nothing is detected or guessed:
 `/df-init-manual --check "<command>" --producer "<command>" --format <key> [--scope <dir>]`
 (or `df init-manual` from a shell). It refuses an unregistered
-format, trial-runs the exact producer string through the real
-translator for that format, and merges the block active on pass,
+format, a malformed scope, or `{files}` in check/producer before the
+trial; trial-runs the exact producer string through the real
+translator for that format, and writes the block active on pass,
 inert on failure. This is the wiring path for producer shapes
 without a discovery rule — projects whose build system (a Makefile
 above all) already carries the duties declare their check there
@@ -158,7 +159,9 @@ At the gate, each armed block's check runs as its own step
 selection is innermost-wins per translator format: a file under
 nested scopes belongs to the most specific block, so a member
 project's findings are judged by the member's producer, not the
-root's. A scoped block that owns no changed file is skipped —
+root's. A scoped block that owns no changed file is skipped — its
+check does not run (pre-existing errors in an untouched project
+neither block this session nor need waiving), and the skip is
 marked `out-of-scope` on its step line, never a silent pass. When
 the attribution fold runs (a failed attribution step evaluated for
 foreign/session findings), gate output lists per-block rows
@@ -166,6 +169,10 @@ foreign/session findings), gate output lists per-block rows
 are armed or any block skipped; on a clean gate the step-line note
 is the mark. `/df-status` shows the last evaluation's rows under
 "Attribution blocks" either way.
+
+A producer must exit 0 or 1 (findings-bearing codes); a fatal exit
+(killed, misconfigured) fails closed instead of attributing the
+partial output it managed to print.
 
 Changed files that match no armed block's scope block the gate
 fail-closed and are named (`Unattributed changed files`), even when

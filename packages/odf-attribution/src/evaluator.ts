@@ -7,8 +7,11 @@
  * Self-registers on import, like the scanner translators; `register.ts`
  * pulls it in so every host entry gets it with the translators.
  *
- * Behavior mirrors the retired core inline body closely: exit code is
- * ignored (0 and 1 both carry findings); a timed-out producer fails
+ * Behavior mirrors the retired core inline body closely: exit codes
+ * 0 and 1 both carry findings, but any higher exit (fatal tool
+ * failure — killed, misconfigured) fails closed as `AttributionError`
+ * instead of parsing a partial stdout prefix as all-foreign (review
+ * #11); a timed-out producer fails
  * closed; translation/blame failures propagate as `AttributionError`
  * (the harness blocks on the gate's merits); unknown errors propagate.
  * With one deliberate edge: a producer run reporting `cancelled`
@@ -31,20 +34,42 @@ import { isAbortedSignal } from "opencode-dev-framework/dist/core/host.js";
 
 const evaluator: AttributionEvaluator = {
   evaluate: async (input) => {
-    const producerResult = await input.run(splitCommand(input.producer), {
-      cwd: input.directory,
-      timeout: input.timeout,
-      signal: input.signal,
-    });
-    if (producerResult.cancelled === true || isAbortedSignal(input.signal)) {
-      throw new AttributionError("Producer run was cancelled");
+    let producerStdout = input.producerStdout;
+    if (producerStdout === undefined) {
+      const producerResult = await input.run(splitCommand(input.producer), {
+        cwd: input.directory,
+        timeout: input.timeout,
+        signal: input.signal,
+      });
+      if (producerResult.cancelled === true || isAbortedSignal(input.signal)) {
+        throw new AttributionError("Producer run was cancelled");
+      }
+      if (producerResult.timedOut) {
+        // Parsing partial output could under-report and wrongly clear a
+        // session finding — that skip is what keeps this fail-closed.
+        throw new AttributionError("Producer timed out");
+      }
+      if (producerResult.exitCode > 1) {
+        // Partial stdout from a fatal run (killed, misconfigured)
+        // must never read as a complete all-foreign feed.
+        throw new AttributionError(
+          `Producer exited with code ${producerResult.exitCode} — refusing to attribute partial output`,
+        );
+      }
+      producerStdout = producerResult.stdout;
     }
-    if (producerResult.timedOut) {
-      // Parsing partial output could under-report and wrongly clear a
-      // session finding — that skip is what keeps this fail-closed.
-      throw new AttributionError("Producer timed out");
-    }
-    const findings = translateProducerOutput(producerResult.stdout, input.format);
+    const translated = translateProducerOutput(producerStdout, input.format);
+    // Findings partition (review #3): innermost-wins assigned this
+    // entry a slice of the changed files; findings outside the
+    // slice belong to a sibling entry (or no entry) and must not be
+    // blamed or counted here — an unconditional root entry would
+    // otherwise double-report a member's findings. An empty slice
+    // (empty workspace parity) keeps the full feed.
+    const slice = new Set(input.changedFiles.map((file) => file.replace(/^\.\//, "")));
+    const findings =
+      slice.size === 0
+        ? translated
+        : translated.filter((finding) => slice.has(finding.path.replace(/^\.\//, "")));
     const blamed = await blameFindings(
       input.run,
       input.directory,

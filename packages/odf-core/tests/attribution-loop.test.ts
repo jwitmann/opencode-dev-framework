@@ -57,13 +57,21 @@ type EvaluatorBehavior =
   | { kind: "throw"; error: unknown };
 
 const behaviors = new Map<string, EvaluatorBehavior>();
-const seenInputs: Array<{ producer: string; changedFiles: string[] }> = [];
+const seenInputs: Array<{
+  producer: string;
+  changedFiles: string[];
+  producerStdout?: string;
+}> = [];
 
 let abortDuringEvaluate: (() => void) | undefined;
 
 registerAttributionEvaluator({
   evaluate: async (input) => {
-    seenInputs.push({ producer: input.producer, changedFiles: [...input.changedFiles] });
+    seenInputs.push({
+      producer: input.producer,
+      changedFiles: [...input.changedFiles],
+      producerStdout: input.producerStdout,
+    });
     abortDuringEvaluate?.();
     const behavior = behaviors.get(input.producer) ?? {
       kind: "analysis" as const,
@@ -214,15 +222,18 @@ describe("harness attribution loop (plan 49 slice 3)", () => {
     expect(bInput?.changedFiles).toEqual(["packages/b/y.ts"]);
   });
 
-  it("blocks when a skipped block's check failed — a skip claims nothing", async () => {
+  it("skips an out-of-scope block without running its check — no permanent block (review batch B)", async () => {
     behaviors.set("odf-loop-produce-a", {
       kind: "analysis",
       analysis: stubAnalysis([], [FOREIGN_A], []),
     });
-    const { deps } = drive([blockA, blockB], ["packages/a/x.ts"], "loop-skipped-blocks");
+    const { deps, calls } = drive([blockA, blockB], ["packages/a/x.ts"], "loop-skipped-blocks");
     const verdict = await evaluateCompletion(deps);
-    expect(verdict.decision).toBe("blocked");
+    // Selection precedes the checks: beta owns no changed file, so
+    // its (failing) check never runs and cannot block alpha's work.
+    expect(verdict.decision).toBe("pass");
     expect(seenInputs.some((i) => i.producer === "odf-loop-produce-b")).toBe(false);
+    expect(calls.some((c) => c.command[0] === "odf-loop-check-b")).toBe(false);
   });
 
   it("blocks when any block has session findings, naming them in the appendix", async () => {
@@ -335,9 +346,12 @@ describe("harness attribution loop (plan 49 slice 3)", () => {
     });
     const report = await runGate(run, two, ["packages/a/x.ts"]);
     const beta = report.steps.find((s) => s.name === "attribution:beta");
-    expect(beta?.note).toContain("out-of-scope");
+    // Review batch B: the out-of-scope check never runs — the step
+    // itself is the loud skip, not a failed step with a note.
+    expect(beta?.skipped).toBe(true);
+    expect(beta?.reason).toContain("out-of-scope");
     expect(summarizeGate(report)).toContain(
-      "attribution:beta: failed (exit 1) — out-of-scope (no changed files in scope)",
+      "attribution:beta: skipped (out-of-scope (no changed files in scope))",
     );
     expect(
       report.attributionRows?.some(
@@ -404,17 +418,23 @@ describe("harness attribution loop (plan 49 slice 3)", () => {
     );
   });
 
-  it("skipped block row names the failed check in the blocking appendix (slice 6)", async () => {
+  it("skipped block row stays out-of-scope and never blocks (review batch B)", async () => {
     behaviors.set("odf-loop-produce-a", {
       kind: "analysis",
       analysis: stubAnalysis([], [FOREIGN_A], []),
     });
+    const holder: { rows: string[] | undefined } = { rows: undefined };
     const { deps } = drive([blockA, blockB], ["packages/a/x.ts"], "loop-rows-skipped");
-    const verdict = await evaluateCompletion(deps);
-    expect(verdict.decision).toBe("blocked");
-    expect(verdict.summary).toContain(
-      "attribution:beta (scope packages/b): skipped — out-of-scope (no changed files in scope) — check failed, blocks",
-    );
+    const verdict = await evaluateCompletion({ ...deps, attributionRows: holder });
+    expect(verdict.decision).toBe("pass");
+    expect(
+      holder.rows?.some((r) =>
+        r.includes(
+          "attribution:beta (scope packages/b): skipped — out-of-scope (no changed files in scope) · 0 changed file(s) in scope",
+        ),
+      ),
+    ).toBe(true);
+    expect(holder.rows?.join("\n") ?? "").not.toContain("check failed, blocks");
   });
 
   it("lone unconditional block renders no rows section — parity (slice 6)", async () => {
@@ -476,5 +496,48 @@ describe("harness attribution loop (plan 49 slice 3)", () => {
     });
     expect(verdict.decision).toBe("cancelled");
     expect(holder.rows).toEqual(["prior row"]);
+  });
+
+  it("unknown evaluator errors propagate after restoring prior rows (review pin)", async () => {
+    behaviors.set("odf-loop-produce-a", {
+      kind: "analysis",
+      analysis: stubAnalysis([], [FOREIGN_A], []),
+    });
+    behaviors.set("odf-loop-produce-b", {
+      kind: "throw",
+      error: new TypeError("spawn blew up"),
+    });
+    const holder: { rows: string[] | undefined } = { rows: ["prior row"] };
+    const { deps } = drive(
+      [blockA, blockB],
+      ["packages/a/x.ts", "packages/b/y.ts"],
+      "loop-unknown-throw",
+    );
+    await expect(evaluateCompletion({ ...deps, attributionRows: holder })).rejects.toBeInstanceOf(
+      TypeError,
+    );
+    expect(holder.rows).toEqual(["prior row"]);
+  });
+
+  it("threads the completed check stdout when producer === check (review #2)", async () => {
+    const same = {
+      name: "same",
+      scope: "packages/a",
+      findings: true,
+      check: "odf-loop-check-a --fail",
+      producer: "odf-loop-check-a --fail",
+      format: "odf-loop",
+    };
+    behaviors.set("odf-loop-check-a --fail", {
+      kind: "analysis",
+      analysis: stubAnalysis([], [FOREIGN_A], []),
+    });
+    const { deps } = drive([same], ["packages/a/x.ts"], "loop-stdout-thread");
+    const verdict = await evaluateCompletion(deps);
+    expect(verdict.decision).toBe("pass");
+    // loopResultFor completes the check with empty stdout, exit 1 —
+    // the threaded value ("" included) must reach the evaluator.
+    expect(seenInputs).toHaveLength(1);
+    expect(seenInputs[0]?.producerStdout).toBe("");
   });
 });

@@ -258,7 +258,64 @@ Live matrix (re-run 2026-12-13; raw logs `/tmp/opencode/s6-matrix/`
 | Go single-module clean | `go` 1.27.5 (`go vet`) | Clean module: vet exit 0; `df init-manual --format tsc` trial PASS (0 findings), block active. Dirty variant recorded as obligation: vet diagnostic shape (`main.go:6:14: …`) is unparseable by the tsc translator → inert write; Go findings need their own translator shape before any Go detection row can claim coverage |
 | Repo-wide semgrep single invocation | `semgrep` 1.189.0 | `semgrep scan --sarif --quiet --config <probe-rule.yaml> packages/odf-core/src packages/odf-attribution/src <fixture-dir>` (one invocation): repo srcs clean (0 results), 2 fixture findings translated through the real `sarif` translator, zero throws |
 
-## 8. Tracker
+## 8. Post-implementation review addendum (2026-12-13)
+
+An efficiency/robustness/gaps review of slices 1–6 (three-reviewer
+battery; evidence GROUNDED under independent reproduction) landed
+five fix batches. Recorded here because two change slice contracts:
+
+- **A — load-grammar at the manual boundary (contract fix).**
+  `normalizeAttributionScope` ran for inert entries too, so a
+  hand-edited or manual-written inert block with a malformed scope
+  bricked every later load — against §2 ("an inert block never
+  runs, so retaining one must not brick load"). Inert entries now
+  keep their raw scope at load (arming re-runs the refusal), and
+  `/df-init-manual` validates scope grammar + `{files}` in its
+  precheck before any trial/write, writing the canonical scope.
+  Refresh identity compares canonical scopes, so a
+  differently-spelled equal scope re-syncs instead of appending a
+  duplicate that bricks on the duplicate-name refusal. Drive-relative
+  scopes (`C:foo`) refuse as absolute; effective step identity
+  (name ?? scope ?? `#index`) is validated unique among armed
+  entries at load.
+- **B — selection before checks (spec change).** Scope selection
+  now runs before attribution checks launch: a scoped block owning
+  no changed file is skipped *without running its check*. Previously
+  its failed check blocked the gate forever (producer never ran, so
+  blame could never waive it) and every idle paid the wasted run.
+  The skip stays loud (step line + row). The slice-6 test codifying
+  "skipped + check failed blocks" was rewritten to the new contract.
+- **C — efficiency.** The companion evaluator partitions findings
+  to the entry's slice before blame (a root entry no longer
+  double-reports a member's findings); a completed gate check
+  threads its stdout into the evaluator when producer ≡ check
+  (identical command no longer runs twice per failed entry — the
+  failure-memo replay path still re-runs, having no stdout to
+  thread); the gate computes selection once and reuses it for its
+  rows; scope normalization is memoized; the harness fold maps
+  entries through bounded concurrency (4) like the gate checks
+  (which are now bounded the same way); breakdown-diagnosis git
+  reads run once per evaluation.
+- **D — robustness.** Unknown evaluator errors now restore the
+  full pre-evaluation snapshot (rows + pass cache + failure memo)
+  before propagating, so repeated throws cannot burn memo reuses.
+  Producer exit codes above 1 fail closed (fatal/partial output is
+  never attributed). The overlap algebra handles variable-depth
+  `**` intersection/containment exactly; case/symlink scope
+  aliasing is a documented lexical limitation. Tests pin:
+  per-entry unknown-throw restore, equal-specificity tie-break,
+  abort during the producer run, fatal-exit fail-closed.
+- **E — pattern/docs.** OpenCode and DSH init dispatch factored to
+  one registrar per adapter (Pi's plan-48 shape); `bin/df`
+  detection commands table-driven with one outcome printer and the
+  companion-exported manual flag set; stale companion README tsc
+  section and "merges the block" wording corrected; shared
+  `attributionScopeLabel`/`attributionEntryLabel` derivations.
+
+Verification: full ladder green on the final tree (check, dup,
+typecheck, test, build, lint:md); battery in the review artifact.
+
+## 9. Tracker
 
 Checklist Phase 57: 57.1 schema (slice 1),
 57.2 selection (slice 2), 57.3 gate loop (slice 3), 57.4 TS

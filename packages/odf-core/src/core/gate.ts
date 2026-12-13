@@ -367,17 +367,50 @@ export async function runGate(
   // full-tree (scanners scope themselves); scope selection decides
   // which blocks the harness evaluates in the fold. A lone armed
   // entry keeps the bare step name — single-block parity.
+  // Selection runs BEFORE the checks (review batch B): a scoped
+  // entry owning no changed file is skipped without paying its
+  // check — its pre-existing errors are not this session's to
+  // waive or block on, and the skipped step still reports loudly.
+  // Runnable checks fan out bounded (MAX_CONCURRENT_LINTS), like
+  // the lint legs, instead of one process per entry unbounded.
   const armedAttribution = armedAttributionEntries(config.gate.attribution);
+  const attributionSelection =
+    armedAttribution.length > 0
+      ? selectAttributionEntries(armedAttribution, changedFiles)
+      : undefined;
+  const runnableAttributionChecks: Array<{
+    index: number;
+    stepName: string;
+    command: string[];
+  }> = [];
   armedAttribution.forEach((entry, index) => {
     if (entry.check === undefined) return;
     const command = splitCommand(entry.check);
     const stepName = attributionStepName(entry, armedAttribution.length, index);
-    independent.push(
-      run(command, runOptions).then((result) => {
-        attributionSteps[index] = { name: stepName, command, skipped: false, result };
-      }),
-    );
+    if (attributionSelection?.perEntry[index]?.skipped === true) {
+      attributionSteps[index] = {
+        name: stepName,
+        command,
+        skipped: true,
+        reason: "out-of-scope (no changed files in scope)",
+      };
+      return;
+    }
+    runnableAttributionChecks.push({ index, stepName, command });
   });
+  if (runnableAttributionChecks.length > 0) {
+    independent.push(
+      mapBounded(runnableAttributionChecks, MAX_CONCURRENT_LINTS, async (check) => {
+        const result = await run(check.command, runOptions);
+        attributionSteps[check.index] = {
+          name: check.stepName,
+          command: check.command,
+          skipped: false,
+          result,
+        };
+      }).then(() => {}),
+    );
+  }
 
   await Promise.all(independent);
   if (typecheckStep !== null) {
@@ -500,12 +533,12 @@ export async function runGate(
   // The harness fold overwrites the rows with attribution verdicts
   // when it runs; on a clean gate these step-level rows stand.
   let attributionRows: string[] | undefined;
-  if (armedAttribution.length > 0) {
-    const selection = selectAttributionEntries(armedAttribution, changedFiles);
+  if (armedAttribution.length > 0 && attributionSelection !== undefined) {
+    const selection = attributionSelection;
     attributionRows = armedAttribution.map((entry, index) => {
       const stepName = attributionStepName(entry, armedAttribution.length, index);
       const row = selection.perEntry[index];
-      const scopeLabel = entry.scope ?? "root";
+      const scopeLabel = attributionScopeLabel(entry);
       const step = steps.find((s) => s.name === stepName);
       if (row?.skipped === true) {
         if (step !== undefined && !step.skipped) {
@@ -564,6 +597,11 @@ export const ATTRIBUTION_OUT_OF_SCOPE_VERDICT =
  * rows (attribution verdicts), so `/df-status` wording cannot
  * diverge by which evaluation path recorded it.
  */
+/** Scope display label for attribution rows — one derivation for gate-seeded and fold rows. */
+export function attributionScopeLabel(entry: AttributionConfig): string {
+  return entry.scope ?? "root";
+}
+
 export function formatAttributionRow(
   stepName: string,
   scopeLabel: string,

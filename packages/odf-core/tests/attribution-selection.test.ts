@@ -163,4 +163,16 @@ describe("attribution scope selection (plan 49 slice 2)", () => {
     expect(byName(selection, "literal")?.files).toEqual(["packages/abc/a.ts"]);
     expect(byName(selection, "glob")?.skipped).toBe(true);
   });
+
+  it("breaks equal-specificity ties to the first declared entry (review pin)", () => {
+    const selection = selectAttributionEntries(
+      [
+        armed({ name: "first", scope: "packages/a", producer: "produce-1" }),
+        armed({ name: "second", scope: "packages/a", producer: "produce-2" }),
+      ],
+      ["packages/a/x.ts"],
+    );
+    expect(byName(selection, "first")?.files).toEqual(["packages/a/x.ts"]);
+    expect(byName(selection, "second")).toMatchObject({ skipped: true, files: [] });
+  });
 });

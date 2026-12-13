@@ -89,6 +89,13 @@ Fix by nesting one scope inside the other (innermost wins at the
 gate) or making them disjoint. Entries with different formats may
 overlap freely — the refusal only compares same-format pairs.
 
+Scope matching is lexical and case-sensitive: a scope reached
+through a symlink, or spelled with different case than the paths
+git reports, is treated as a different (disjoint) scope — it owns
+nothing and skips as out-of-scope rather than silently covering
+the tree. Write scopes exactly as git reports them, relative to
+the project root.
+
 ## Review artifact blocks
 
 A review block lists detectable artifact problems together: unfinished markers,

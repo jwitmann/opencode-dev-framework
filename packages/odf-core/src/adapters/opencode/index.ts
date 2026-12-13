@@ -1373,141 +1373,45 @@ const plugin = Plugin.define({
       );
     }
 
-    // 3c-bis) Semgrep producer setup — server-side `/df-init-semgrep`
-    // through `ctx.command.transform` (same shape as `/df-init`). Runs
-    // the deterministic half in code (preconditions, detection,
-    // trial-run, attribution write) and submits the report back through
-    // `session.prompt` with the invocation delivery, so the agent does
-    // the judgment half (resolve the open questions). Conditional
-    // registration: the flow lives in the companion — when the host
-    // loads it before core, a present flow registers the command and
-    // an absent flow offers nothing (help matches capability).
-    const semgrepFlow = getInitFlow("semgrep");
-    if (semgrepFlow === undefined) {
-      await safeLog(
-        state,
-        "info",
-        "df-init-semgrep unavailable: no semgrep init flow is registered",
-      );
-    } else {
-      try {
-        trackRegistration(
-          await ctx.command.transform((editor) => {
-            editor.add({
-              name: "df-init-semgrep",
-              description:
-                "Wire a Semgrep findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect tag/rules, rewrite check/producer in place).",
-              execute: async (invocation) => {
-                if (getActiveState() !== state) {
-                  throw new Error(
-                    "Cannot wire semgrep attribution: the plugin session state changed " +
-                      "(teardown or reload raced the command); retry /df-init-semgrep.",
-                  );
-                }
-                // Interim feedback: the TUI shows nothing while the trial
-                // runs, so toast first. Best-effort — a toast failure never
-                // fails the wiring itself.
-                if (notifyToast !== undefined) {
-                  await notifyToast({
-                    title: "df-init-semgrep",
-                    message:
-                      "df-init-semgrep: initializing — checking preconditions and trial-running semgrep…",
-                    variant: "info",
-                  }).catch(() => undefined);
-                }
-                const [{ extractObjectiveText }] = await Promise.all([
-                  import("../../core/goal.js"),
-                ]);
-                const rawArgs = extractObjectiveText(invocation.prompt);
-                const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = {
-                  directory: state.directory,
-                  run: state.run,
-                  delivery: invocation.delivery,
-                  checkAlive: () => {
-                    if (getActiveState() !== state) {
-                      throw new Error(
-                        "Semgrep wiring was superseded mid-run (teardown or reload raced the command); " +
-                          "retry /df-init-semgrep — a re-run reports status without touching anything.",
-                      );
-                    }
-                  },
-                  reload: () => forceReloadHookConfig(state),
-                  deliver: async (text, delivery) => {
-                    await ctx.session.prompt({
-                      sessionID: invocation.sessionID,
-                      text,
-                      delivery,
-                    } as never);
-                  },
-                  // Deterministic dead-ends (refusals, precheck failures)
-                  // push instead of turning: the user sees the guidance,
-                  // the session spends nothing.
-                  notify:
-                    notifyToast === undefined
-                      ? undefined
-                      : async (text) => {
-                          await notifyToast({
-                            title: "df-init-semgrep",
-                            message: text,
-                            variant: "info",
-                          }).catch(() => undefined);
-                        },
-                  note: async (level, message, extra) => {
-                    await safeLog(state, level, message, extra);
-                  },
-                };
-                const delivered = await semgrepFlow.runCommand({
-                  ...initDeps,
-                  refresh: semgrepFlow.parseArgs(rawArgs).refresh,
-                });
-                if (!delivered) {
-                  await safeLog(
-                    state,
-                    "info",
-                    "df-init-semgrep: already wired or nothing to do, staying silent (no handoff)",
-                  );
-                }
-              },
-            });
-          }),
-        );
-      } catch (err) {
+    // 3c) Producer init commands — server-side `/df-init-*` through
+    // `ctx.command.transform`. Each runs the deterministic half in
+    // code (preconditions, detection, trial-run, attribution write)
+    // and submits the report back through `session.prompt` with the
+    // invocation delivery, so the agent does the judgment half
+    // (resolve the open questions). Conditional registration: the
+    // flows live in the companion — when the host loads it before
+    // core, a present flow registers its command and an absent flow
+    // offers nothing (help matches capability). One registrar for
+    // all four flows (review batch E, following the Pi adapter's
+    // factored shape): the per-flow remainder is the command name,
+    // description, and wording labels.
+    const registerProducerInitCommand = async (spec: {
+      kind: "semgrep" | "tsc" | "eslint" | "manual";
+      supersededLabel: string;
+      toastMessage: string;
+      description: string;
+    }): Promise<void> => {
+      const commandName = `df-init-${spec.kind}`;
+      const flow = getInitFlow(spec.kind);
+      if (flow === undefined) {
         await safeLog(
           state,
-          "warn",
-          "could not register df-init-semgrep command; semgrep setup unavailable",
-          {
-            error: String(err),
-          },
+          "info",
+          `${commandName} unavailable: no ${spec.kind} init flow is registered`,
         );
+        return;
       }
-    }
-
-    // 3c-ter) tsc producer setup — server-side `/df-init-tsc`
-    // through `ctx.command.transform` (same shape as `/df-init-semgrep`).
-    // Runs the deterministic half in code (preconditions, detection,
-    // trial-run, attribution write) and submits the report back through
-    // `session.prompt` with the invocation delivery, so the agent does
-    // the judgment half (resolve the open questions). Conditional
-    // registration: the flow lives in the companion — when the host
-    // loads it before core, a present flow registers the command and
-    // an absent flow offers nothing (help matches capability).
-    const tscFlow = getInitFlow("tsc");
-    if (tscFlow === undefined) {
-      await safeLog(state, "info", "df-init-tsc unavailable: no tsc init flow is registered");
-    } else {
       try {
         trackRegistration(
           await ctx.command.transform((editor) => {
             editor.add({
-              name: "df-init-tsc",
-              description:
-                "Wire a tsc findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect tsconfig/prefix, rewrite check/producer in place).",
+              name: commandName,
+              description: spec.description,
               execute: async (invocation) => {
                 if (getActiveState() !== state) {
                   throw new Error(
-                    "Cannot wire tsc attribution: the plugin session state changed " +
-                      "(teardown or reload raced the command); retry /df-init-tsc.",
+                    `Cannot wire ${spec.kind} attribution: the plugin session state changed ` +
+                      `(teardown or reload raced the command); retry /${commandName}.`,
                   );
                 }
                 // Interim feedback: the TUI shows nothing while the trial
@@ -1515,9 +1419,8 @@ const plugin = Plugin.define({
                 // fails the wiring itself.
                 if (notifyToast !== undefined) {
                   await notifyToast({
-                    title: "df-init-tsc",
-                    message:
-                      "df-init-tsc: initializing — checking preconditions and trial-running tsc…",
+                    title: commandName,
+                    message: spec.toastMessage,
                     variant: "info",
                   }).catch(() => undefined);
                 }
@@ -1525,6 +1428,7 @@ const plugin = Plugin.define({
                   import("../../core/goal.js"),
                 ]);
                 const rawArgs = extractObjectiveText(invocation.prompt);
+                const parsed = flow.parseArgs(rawArgs);
                 const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = {
                   directory: state.directory,
                   run: state.run,
@@ -1532,8 +1436,8 @@ const plugin = Plugin.define({
                   checkAlive: () => {
                     if (getActiveState() !== state) {
                       throw new Error(
-                        "tsc wiring was superseded mid-run (teardown or reload raced the command); " +
-                          "retry /df-init-tsc — a re-run reports status without touching anything.",
+                        `${spec.supersededLabel} wiring was superseded mid-run (teardown or reload raced the command); ` +
+                          `retry /${commandName} — a re-run reports status without touching anything.`,
                       );
                     }
                   },
@@ -1553,7 +1457,7 @@ const plugin = Plugin.define({
                       ? undefined
                       : async (text) => {
                           await notifyToast({
-                            title: "df-init-tsc",
+                            title: commandName,
                             message: text,
                             variant: "info",
                           }).catch(() => undefined);
@@ -1562,228 +1466,16 @@ const plugin = Plugin.define({
                     await safeLog(state, level, message, extra);
                   },
                 };
-                const delivered = await tscFlow.runCommand({
-                  ...initDeps,
-                  refresh: tscFlow.parseArgs(rawArgs).refresh,
-                });
-                if (!delivered) {
-                  await safeLog(
-                    state,
-                    "info",
-                    "df-init-tsc: already wired or nothing to do, staying silent (no handoff)",
-                  );
-                }
-              },
-            });
-          }),
-        );
-      } catch (err) {
-        await safeLog(
-          state,
-          "warn",
-          "could not register df-init-tsc command; tsc setup unavailable",
-          {
-            error: String(err),
-          },
-        );
-      }
-    }
-
-    // 3c-quater) eslint producer setup — server-side `/df-init-eslint`
-    // through `ctx.command.transform` (same shape as `/df-init-tsc`).
-    // Runs the deterministic half in code (preconditions, detection,
-    // trial-run, attribution write) and submits the report back through
-    // `session.prompt` with the invocation delivery, so the agent does
-    // the judgment half (resolve the open questions). Conditional
-    // registration: the flow lives in the companion — when the host
-    // loads it before core, a present flow registers the command and
-    // an absent flow offers nothing (help matches capability).
-    const eslintFlow = getInitFlow("eslint");
-    if (eslintFlow === undefined) {
-      await safeLog(state, "info", "df-init-eslint unavailable: no eslint init flow is registered");
-    } else {
-      try {
-        trackRegistration(
-          await ctx.command.transform((editor) => {
-            editor.add({
-              name: "df-init-eslint",
-              description:
-                "Wire an ESLint findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect config/prefix, rewrite check/producer in place).",
-              execute: async (invocation) => {
-                if (getActiveState() !== state) {
-                  throw new Error(
-                    "Cannot wire eslint attribution: the plugin session state changed " +
-                      "(teardown or reload raced the command); retry /df-init-eslint.",
-                  );
-                }
-                // Interim feedback: the TUI shows nothing while the trial
-                // runs, so toast first. Best-effort — a toast failure never
-                // fails the wiring itself.
-                if (notifyToast !== undefined) {
-                  await notifyToast({
-                    title: "df-init-eslint",
-                    message:
-                      "df-init-eslint: initializing — checking preconditions and trial-running eslint…",
-                    variant: "info",
-                  }).catch(() => undefined);
-                }
-                const [{ extractObjectiveText }] = await Promise.all([
-                  import("../../core/goal.js"),
-                ]);
-                const rawArgs = extractObjectiveText(invocation.prompt);
-                const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = {
-                  directory: state.directory,
-                  run: state.run,
-                  delivery: invocation.delivery,
-                  checkAlive: () => {
-                    if (getActiveState() !== state) {
-                      throw new Error(
-                        "eslint wiring was superseded mid-run (teardown or reload raced the command); " +
-                          "retry /df-init-eslint — a re-run reports status without touching anything.",
-                      );
-                    }
-                  },
-                  reload: () => forceReloadHookConfig(state),
-                  deliver: async (text, delivery) => {
-                    await ctx.session.prompt({
-                      sessionID: invocation.sessionID,
-                      text,
-                      delivery,
-                    } as never);
-                  },
-                  // Deterministic dead-ends (refusals, precheck failures)
-                  // push instead of turning: the user sees the guidance,
-                  // the session spends nothing.
-                  notify:
-                    notifyToast === undefined
-                      ? undefined
-                      : async (text) => {
-                          await notifyToast({
-                            title: "df-init-eslint",
-                            message: text,
-                            variant: "info",
-                          }).catch(() => undefined);
-                        },
-                  note: async (level, message, extra) => {
-                    await safeLog(state, level, message, extra);
-                  },
-                };
-                const delivered = await eslintFlow.runCommand({
-                  ...initDeps,
-                  refresh: eslintFlow.parseArgs(rawArgs).refresh,
-                });
-                if (!delivered) {
-                  await safeLog(
-                    state,
-                    "info",
-                    "df-init-eslint: already wired or nothing to do, staying silent (no handoff)",
-                  );
-                }
-              },
-            });
-          }),
-        );
-      } catch (err) {
-        await safeLog(
-          state,
-          "warn",
-          "could not register df-init-eslint command; eslint setup unavailable",
-          {
-            error: String(err),
-          },
-        );
-      }
-    }
-
-    // 3c-quinquies) manual producer setup — server-side
-    // `/df-init-manual` through `ctx.command.transform` (same shape as
-    // `/df-init-tsc`). Nothing is detected: the operator declares the
-    // scope/check/producer/format quadruple in the invocation, the
-    // flow trial-runs the declared producer through the declared
-    // translator, and writes the block. Conditional registration: the
-    // flow lives in the companion — when the host loads it before
-    // core, a present flow registers the command and an absent flow
-    // offers nothing (help matches capability).
-    const manualFlow = getInitFlow("manual");
-    if (manualFlow === undefined) {
-      await safeLog(state, "info", "df-init-manual unavailable: no manual init flow is registered");
-    } else {
-      try {
-        trackRegistration(
-          await ctx.command.transform((editor) => {
-            editor.add({
-              name: "df-init-manual",
-              description:
-                'Wire a manually declared attribution entry into .dev-framework.yml: trial-run the declared producer through its declared translator, write the attribution block (active or inert), and hand the report to the agent. Declare with --check "..." --producer "..." --format <key> [--scope <dir>]. Safe to re-run; reports status when already wired. --refresh re-syncs from the re-declared quadruple.',
-              execute: async (invocation) => {
-                if (getActiveState() !== state) {
-                  throw new Error(
-                    "Cannot wire manual attribution: the plugin session state changed " +
-                      "(teardown or reload raced the command); retry /df-init-manual.",
-                  );
-                }
-                // Interim feedback: the TUI shows nothing while the trial
-                // runs, so toast first. Best-effort — a toast failure never
-                // fails the wiring itself.
-                if (notifyToast !== undefined) {
-                  await notifyToast({
-                    title: "df-init-manual",
-                    message: "df-init-manual: initializing — trial-running the declared producer…",
-                    variant: "info",
-                  }).catch(() => undefined);
-                }
-                const [{ extractObjectiveText }] = await Promise.all([
-                  import("../../core/goal.js"),
-                ]);
-                const rawArgs = extractObjectiveText(invocation.prompt);
-                const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = {
-                  directory: state.directory,
-                  run: state.run,
-                  delivery: invocation.delivery,
-                  checkAlive: () => {
-                    if (getActiveState() !== state) {
-                      throw new Error(
-                        "manual wiring was superseded mid-run (teardown or reload raced the command); " +
-                          "retry /df-init-manual — a re-run reports status without touching anything.",
-                      );
-                    }
-                  },
-                  reload: () => forceReloadHookConfig(state),
-                  deliver: async (text, delivery) => {
-                    await ctx.session.prompt({
-                      sessionID: invocation.sessionID,
-                      text,
-                      delivery,
-                    } as never);
-                  },
-                  // Deterministic dead-ends (refusals, precheck failures)
-                  // push instead of turning: the user sees the guidance,
-                  // the session spends nothing.
-                  notify:
-                    notifyToast === undefined
-                      ? undefined
-                      : async (text) => {
-                          await notifyToast({
-                            title: "df-init-manual",
-                            message: text,
-                            variant: "info",
-                          }).catch(() => undefined);
-                        },
-                  note: async (level, message, extra) => {
-                    await safeLog(state, level, message, extra);
-                  },
-                };
-                const parsed = manualFlow.parseArgs(rawArgs);
-                const delivered = await manualFlow.runCommand({
+                const delivered = await flow.runCommand({
                   ...initDeps,
                   refresh: parsed.refresh,
-                  manual: parsed.manual,
+                  ...(parsed.manual !== undefined ? { manual: parsed.manual } : {}),
                 });
                 if (!delivered) {
                   await safeLog(
                     state,
                     "info",
-                    "df-init-manual: already wired or nothing to do, staying silent (no handoff)",
+                    `${commandName}: already wired or nothing to do, staying silent (no handoff)`,
                   );
                 }
               },
@@ -1794,13 +1486,44 @@ const plugin = Plugin.define({
         await safeLog(
           state,
           "warn",
-          "could not register df-init-manual command; manual setup unavailable",
+          `could not register ${commandName} command; ${spec.kind} setup unavailable`,
           {
             error: String(err),
           },
         );
       }
-    }
+    };
+
+    await registerProducerInitCommand({
+      kind: "semgrep",
+      supersededLabel: "Semgrep",
+      toastMessage:
+        "df-init-semgrep: initializing — checking preconditions and trial-running semgrep…",
+      description:
+        "Wire a Semgrep findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect tag/rules, rewrite check/producer in place).",
+    });
+    await registerProducerInitCommand({
+      kind: "tsc",
+      supersededLabel: "tsc",
+      toastMessage: "df-init-tsc: initializing — checking preconditions and trial-running tsc…",
+      description:
+        "Wire a tsc findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect tsconfig/prefix, rewrite check/producer in place).",
+    });
+    await registerProducerInitCommand({
+      kind: "eslint",
+      supersededLabel: "eslint",
+      toastMessage:
+        "df-init-eslint: initializing — checking preconditions and trial-running eslint…",
+      description:
+        "Wire an ESLint findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect config/prefix, rewrite check/producer in place).",
+    });
+    await registerProducerInitCommand({
+      kind: "manual",
+      supersededLabel: "manual",
+      toastMessage: "df-init-manual: initializing — trial-running the declared producer…",
+      description:
+        'Wire a manually declared attribution entry into .dev-framework.yml: trial-run the declared producer through its declared translator, write the attribution block (active or inert), and hand the report to the agent. Declare with --check "..." --producer "..." --format <key> [--scope <dir>]. Safe to re-run; reports status when already wired. --refresh re-syncs from the re-declared quadruple.',
+    });
 
     // 3d) Template refresh — server-side `/df-update` through
     // `ctx.command.transform` (same shape as `/df-init`). Backs up,

@@ -15,7 +15,7 @@ export type {
   AttributionRefreshResult,
 } from "./attribution-init.js";
 export { runEslintInit } from "./eslint-init.js";
-export { parseManualInitArgTokens, runManualInit } from "./manual-init.js";
+export { MANUAL_VALUE_FLAGS, parseManualInitArgTokens, runManualInit } from "./manual-init.js";
 export type { SemgrepInitOutcome } from "./semgrep-init.js";
 export { runSemgrepInit } from "./semgrep-init.js";
 export { runTscInit } from "./tsc-init.js";

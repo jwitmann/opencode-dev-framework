@@ -506,7 +506,21 @@ function normalizeAttribution(
   const list = Array.isArray(input) ? input : [input];
   if (list.length === 0) return undefined;
   return list.map((entry) => {
-    const scope = normalizeAttributionScope(entry.scope);
+    // Scope grammar refusal binds armed entries only: an inert
+    // entry never runs, so retaining one with a stale or malformed
+    // scope must not brick load (the §2 contract the duplicate/
+    // overlap checks already honor). Its raw scope is preserved;
+    // arming it later re-runs this refusal with the load error.
+    let scope: string | undefined;
+    if (entry.findings === true) {
+      scope = normalizeAttributionScope(entry.scope);
+    } else {
+      try {
+        scope = normalizeAttributionScope(entry.scope);
+      } catch {
+        scope = entry.scope;
+      }
+    }
     const name = entry.name ?? scope;
     return {
       ...(name !== undefined ? { name } : {}),
@@ -564,6 +578,27 @@ function assertAttributionConfig(config: ResolvedConfig): void {
       );
     }
     seenNames.set(entry.name, index);
+  });
+  // Effective step identity must also be unique among armed
+  // entries: the gate names a nameless unconditional entry by its
+  // armed index (`attribution:#<n>`), which can collide with a
+  // scope-derived name (a scope literally "#1"). Step lookups key
+  // off that identity, so a collision cross-fires check results.
+  const seenSteps = new Map<string, number>();
+  let armedIndex = 0;
+  entries.forEach((entry, index) => {
+    if (entry.findings !== true) return;
+    const effective = entry.name ?? `#${armedIndex}`;
+    armedIndex += 1;
+    const first = seenSteps.get(effective);
+    if (first !== undefined) {
+      throw new Error(
+        `duplicate attribution step name "${effective}" ` +
+          `(gate.attribution[${first}] and gate.attribution[${index}]). ` +
+          `Step names key gate reporting — give one entry an explicit name.`,
+      );
+    }
+    seenSteps.set(effective, index);
   });
   // Structural refusals within one translator (format), armed
   // entries only: exact duplicates would double-report identically,

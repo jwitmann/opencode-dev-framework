@@ -2509,18 +2509,32 @@ export function apply(ctx: DshContext): () => void {
     },
   });
 
-  // Conditional registration (plan 48 slice 2): the flow lives in
-  // the companion — when the host loads it before core, a present
-  // flow registers the command and an absent flow offers nothing
-  // (help matches capability).
-  const semgrepFlow = getInitFlow("semgrep");
-  if (semgrepFlow === undefined) {
-    void safeLog(state, "info", "df-init-semgrep unavailable: no semgrep init flow is registered");
-  } else {
+  // Producer init commands — server-side `/df-init-*` through
+  // `ctx.commands.register`, with a `followup` handoff instead of
+  // OpenCode's `session.prompt`. Conditional registration (plan 48
+  // slice 2): the flows live in the companion — when the host loads
+  // it before core, a present flow registers its command and an
+  // absent flow offers nothing (help matches capability). One
+  // registrar for all four flows (review batch E, following the Pi
+  // adapter's factored shape): the per-flow remainder is the
+  // command name and description.
+  const registerProducerInitCommand = (spec: {
+    kind: "semgrep" | "tsc" | "eslint" | "manual";
+    description: string;
+  }): void => {
+    const commandName = `df-init-${spec.kind}`;
+    const flow = getInitFlow(spec.kind);
+    if (flow === undefined) {
+      void safeLog(
+        state,
+        "info",
+        `${commandName} unavailable: no ${spec.kind} init flow is registered`,
+      );
+      return;
+    }
     ctx.commands.register({
-      name: "df-init-semgrep",
-      description:
-        "Wire a Semgrep findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect tag/rules, rewrite check/producer in place).",
+      name: commandName,
+      description: spec.description,
       handler: async (invocation) => {
         try {
           invocation.signal?.throwIfAborted();
@@ -2539,7 +2553,7 @@ export function apply(ctx: DshContext): () => void {
               const agent = invocation.agent;
               if (typeof agent.followup !== "function") {
                 throw new Error(
-                  "df-init-semgrep: the host agent has no followup seam; setup report could not be handed off",
+                  `${commandName}: the host agent has no followup seam; setup report could not be handed off`,
                 );
               }
               agent.followup(dshUserMessage(text));
@@ -2548,221 +2562,49 @@ export function apply(ctx: DshContext): () => void {
               await safeLog(state, level, message, extra);
             },
           };
-          const delivered = await semgrepFlow.runCommand({
-            ...initDeps,
-            refresh: semgrepFlow.parseArgs(invocation.rawInput).refresh,
-          });
-          if (!delivered) {
-            return { kind: "success", text: "df-init-semgrep: already wired or nothing to do." };
-          }
-          return {
-            kind: "success",
-            text: "df-init-semgrep: wiring complete; setup report handed to the session.",
-          };
-        } catch (error) {
-          return {
-            kind: "error",
-            text: `df-init-semgrep failed: ${(error as Error)?.message ?? error}`,
-          };
-        }
-      },
-    });
-  }
-
-  // tsc producer setup — server-side `/df-init-tsc` through
-  // `ctx.commands.register`. Mirrors opencode's `/df-init-tsc` with a
-  // `followup` handoff instead of `session.prompt`. The command checks
-  // preconditions, trial-runs the producer, and writes the attribution
-  // block — the invocation is the consent. Conditional registration
-  // (plan 48 slice 2): the flow lives in the companion — when the
-  // host loads it before core, a present flow registers the command
-  // and an absent flow offers nothing (help matches capability).
-  const tscFlow = getInitFlow("tsc");
-  if (tscFlow === undefined) {
-    void safeLog(state, "info", "df-init-tsc unavailable: no tsc init flow is registered");
-  } else {
-    ctx.commands.register({
-      name: "df-init-tsc",
-      description:
-        "Wire a tsc findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect tsconfig/prefix, rewrite check/producer in place).",
-      handler: async (invocation) => {
-        try {
-          invocation.signal?.throwIfAborted();
-          await reloadConfigIfChanged(state);
-          const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = {
-            directory: state.directory,
-            run,
-            delivery: undefined,
-            signal: invocation.signal,
-            checkAlive: () => invocation.signal?.throwIfAborted(),
-            reload: () => forceReloadHookConfig(state),
-            deliver: async (text) => {
-              // Receiver-preserving method call: a bare-function
-              // extraction would drop a `this`-dependent host
-              // implementation (same class as the tools.register fix).
-              const agent = invocation.agent;
-              if (typeof agent.followup !== "function") {
-                throw new Error(
-                  "df-init-tsc: the host agent has no followup seam; setup report could not be handed off",
-                );
-              }
-              agent.followup(dshUserMessage(text));
-            },
-            note: async (level, message, extra) => {
-              await safeLog(state, level, message, extra);
-            },
-          };
-          const delivered = await tscFlow.runCommand({
-            ...initDeps,
-            refresh: tscFlow.parseArgs(invocation.rawInput).refresh,
-          });
-          if (!delivered) {
-            return { kind: "success", text: "df-init-tsc: already wired or nothing to do." };
-          }
-          return {
-            kind: "success",
-            text: "df-init-tsc: wiring complete; setup report handed to the session.",
-          };
-        } catch (error) {
-          return {
-            kind: "error",
-            text: `df-init-tsc failed: ${(error as Error)?.message ?? error}`,
-          };
-        }
-      },
-    });
-  }
-
-  // ESLint producer setup — server-side `/df-init-eslint` through
-  // `ctx.commands.register`. Mirrors opencode's `/df-init-eslint` with
-  // a `followup` handoff instead of `session.prompt`. The command wires
-  // the attribution block server-side and hands back the report — the
-  // invocation is the consent. Conditional registration (plan 48 slice
-  // 2): the flow lives in the companion, which the host loads before
-  // core — a present flow registers the command, an absent flow offers
-  // nothing (help matches capability).
-  const eslintFlow = getInitFlow("eslint");
-  if (eslintFlow === undefined) {
-    void safeLog(state, "info", "df-init-eslint unavailable: no eslint init flow is registered");
-  } else {
-    ctx.commands.register({
-      name: "df-init-eslint",
-      description:
-        "Wire an ESLint findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect config/prefix, rewrite check/producer in place).",
-      handler: async (invocation) => {
-        try {
-          invocation.signal?.throwIfAborted();
-          await reloadConfigIfChanged(state);
-          const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = {
-            directory: state.directory,
-            run,
-            delivery: undefined,
-            signal: invocation.signal,
-            checkAlive: () => invocation.signal?.throwIfAborted(),
-            reload: () => forceReloadHookConfig(state),
-            deliver: async (text) => {
-              // Receiver-preserving method call: a bare-function
-              // extraction would drop a `this`-dependent host
-              // implementation (same class as the tools.register fix).
-              const agent = invocation.agent;
-              if (typeof agent.followup !== "function") {
-                throw new Error(
-                  "df-init-eslint: the host agent has no followup seam; setup report could not be handed off",
-                );
-              }
-              agent.followup(dshUserMessage(text));
-            },
-            note: async (level, message, extra) => {
-              await safeLog(state, level, message, extra);
-            },
-          };
-          const delivered = await eslintFlow.runCommand({
-            ...initDeps,
-            refresh: eslintFlow.parseArgs(invocation.rawInput).refresh,
-          });
-          if (!delivered) {
-            return { kind: "success", text: "df-init-eslint: already wired or nothing to do." };
-          }
-          return {
-            kind: "success",
-            text: "df-init-eslint: wiring complete; setup report handed to the session.",
-          };
-        } catch (error) {
-          return {
-            kind: "error",
-            text: `df-init-eslint failed: ${(error as Error)?.message ?? error}`,
-          };
-        }
-      },
-    });
-  }
-
-  // Manual producer setup — server-side `/df-init-manual` through
-  // `ctx.commands.register`. Mirrors opencode's `/df-init-manual` with
-  // a `followup` handoff instead of `session.prompt`. Nothing is
-  // detected: the operator declares the scope/check/producer/format
-  // quadruple in the invocation and the flow trial-runs it. The
-  // invocation is the consent. Conditional registration (plan 48
-  // slice 2): the flow lives in the companion, which the host loads
-  // before core — a present flow registers the command, an absent
-  // flow offers nothing (help matches capability).
-  const manualFlow = getInitFlow("manual");
-  if (manualFlow === undefined) {
-    void safeLog(state, "info", "df-init-manual unavailable: no manual init flow is registered");
-  } else {
-    ctx.commands.register({
-      name: "df-init-manual",
-      description:
-        'Wire a manually declared attribution entry into .dev-framework.yml: trial-run the declared producer through its declared translator, write the attribution block (active or inert), and hand the report to the agent. Declare with --check "..." --producer "..." --format <key> [--scope <dir>]. Safe to re-run; reports status when already wired. --refresh re-syncs from the re-declared quadruple.',
-      handler: async (invocation) => {
-        try {
-          invocation.signal?.throwIfAborted();
-          await reloadConfigIfChanged(state);
-          const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = {
-            directory: state.directory,
-            run,
-            delivery: undefined,
-            signal: invocation.signal,
-            checkAlive: () => invocation.signal?.throwIfAborted(),
-            reload: () => forceReloadHookConfig(state),
-            deliver: async (text) => {
-              // Receiver-preserving method call: a bare-function
-              // extraction would drop a `this`-dependent host
-              // implementation (same class as the tools.register fix).
-              const agent = invocation.agent;
-              if (typeof agent.followup !== "function") {
-                throw new Error(
-                  "df-init-manual: the host agent has no followup seam; setup report could not be handed off",
-                );
-              }
-              agent.followup(dshUserMessage(text));
-            },
-            note: async (level, message, extra) => {
-              await safeLog(state, level, message, extra);
-            },
-          };
-          const parsed = manualFlow.parseArgs(invocation.rawInput);
-          const delivered = await manualFlow.runCommand({
+          const parsed = flow.parseArgs(invocation.rawInput);
+          const delivered = await flow.runCommand({
             ...initDeps,
             refresh: parsed.refresh,
-            manual: parsed.manual,
+            ...(parsed.manual !== undefined ? { manual: parsed.manual } : {}),
           });
           if (!delivered) {
-            return { kind: "success", text: "df-init-manual: already wired or nothing to do." };
+            return { kind: "success", text: `${commandName}: already wired or nothing to do.` };
           }
           return {
             kind: "success",
-            text: "df-init-manual: wiring complete; setup report handed to the session.",
+            text: `${commandName}: wiring complete; setup report handed to the session.`,
           };
         } catch (error) {
           return {
             kind: "error",
-            text: `df-init-manual failed: ${(error as Error)?.message ?? error}`,
+            text: `${commandName} failed: ${(error as Error)?.message ?? error}`,
           };
         }
       },
     });
-  }
+  };
+
+  registerProducerInitCommand({
+    kind: "semgrep",
+    description:
+      "Wire a Semgrep findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect tag/rules, rewrite check/producer in place).",
+  });
+  registerProducerInitCommand({
+    kind: "tsc",
+    description:
+      "Wire a tsc findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect tsconfig/prefix, rewrite check/producer in place).",
+  });
+  registerProducerInitCommand({
+    kind: "eslint",
+    description:
+      "Wire an ESLint findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect config/prefix, rewrite check/producer in place).",
+  });
+  registerProducerInitCommand({
+    kind: "manual",
+    description:
+      'Wire a manually declared attribution entry into .dev-framework.yml: trial-run the declared producer through its declared translator, write the attribution block (active or inert), and hand the report to the agent. Declare with --check "..." --producer "..." --format <key> [--scope <dir>]. Safe to re-run; reports status when already wired. --refresh re-syncs from the re-declared quadruple.',
+  });
 
   // Template refresh — server-side `/df-update` through
   // `ctx.commands.register`. Mirrors opencode's `/df-update` with a

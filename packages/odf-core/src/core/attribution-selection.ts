@@ -22,14 +22,23 @@ import type { AttributionConfig } from "./types.js";
  * Absolute scopes ("/srv/app", "C:/…") and `..` segments refuse:
  * silently re-rooting them would scope a different tree than written.
  */
+const normalizeScopeCache = new Map<string, string | undefined>();
+
 export function normalizeAttributionScope(scope: string | undefined): string | undefined {
   if (scope === undefined) return undefined;
+  const cached = normalizeScopeCache.get(scope);
+  if (cached !== undefined || normalizeScopeCache.has(scope)) return cached;
+  const normalized = normalizeAttributionScopeUncached(scope);
+  normalizeScopeCache.set(scope, normalized);
+  return normalized;
+}
+
+function normalizeAttributionScopeUncached(scope: string): string | undefined {
   const slash = scope.replace(/\\/g, "/");
   const segments = slash.split("/").filter((segment) => segment !== "" && segment !== ".");
   while (segments[segments.length - 1] === "**") segments.pop();
   if (segments.length === 0) return undefined;
-  const first = segments[0] ?? "";
-  if (slash.startsWith("/") || /^[A-Za-z]:$/.test(first)) {
+  if (slash.startsWith("/") || /^[A-Za-z]:/.test(slash)) {
     throw new Error(
       `gate.attribution scope "${scope}" is absolute — scopes are project-relative directories. ` +
         `Rewrite it relative to the project root.`,
@@ -130,19 +139,47 @@ function attributionSegmentPatternsIntersect(a: string, b: string): boolean {
  * fold resolves it at runtime via innermost-wins selection.
  */
 export function attributionScopeContains(outer: string[], inner: string[]): boolean {
-  if (outer.length > inner.length) return false;
-  return outer.every((segment, index) => attributionSegmentCovers(segment, inner[index] ?? ""));
+  // `**` matches zero or more segments: containment holds when the
+  // rest of `outer` contains `inner` (zero segments consumed) or when
+  // `**` consumes one `inner` segment and still contains the rest.
+  // The empty outer (unconditional) contains everything; an exhausted
+  // `inner` is contained only by an all-`**` remainder.
+  if (outer.length === 0) return true;
+  if (inner.length === 0) return outer.every((segment) => segment === "**");
+  const [head, ...rest] = outer;
+  if (head === "**") {
+    if (attributionScopeContains(rest, inner)) return true;
+    return attributionScopeContains(outer, inner.slice(1));
+  }
+  const innerHead = inner[0] ?? "";
+  if (!attributionSegmentCovers(head ?? "", innerHead)) return false;
+  return attributionScopeContains(rest, inner.slice(1));
 }
 
-/** True when two scopes can both match some file (prefix semantics). */
+/**
+ * True when two scopes can both match some file (prefix semantics:
+ * a scope matches itself and every descendant, so exhaustion of
+ * either side still intersects — the longer side's remaining
+ * segments name the shared descendant). `**` segments match zero or
+ * more segments at their position, so `a/**\/b` intersects
+ * `a/x/y/b` (the `**` consumes `x/y`) — decided by memoized search
+ * over segment positions, with single-segment compatibility from
+ * the exact automaton above.
+ */
 export function attributionScopesIntersect(left: string[], right: string[]): boolean {
-  const shared = Math.min(left.length, right.length);
-  for (let index = 0; index < shared; index++) {
-    if (!attributionSegmentPatternsIntersect(left[index] ?? "", right[index] ?? "")) {
-      return false;
-    }
-  }
-  return true;
+  const seen = new Set<string>();
+  const visit = (i: number, j: number): boolean => {
+    const key = `${i},${j}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    if (i >= left.length || j >= right.length) return true;
+    const l = left[i] ?? "";
+    const r = right[j] ?? "";
+    if (l === "**") return visit(i + 1, j) || visit(i, j + 1);
+    if (r === "**") return visit(i, j + 1) || visit(i + 1, j);
+    return attributionSegmentPatternsIntersect(l, r) && visit(i + 1, j + 1);
+  };
+  return visit(0, 0);
 }
 
 /**

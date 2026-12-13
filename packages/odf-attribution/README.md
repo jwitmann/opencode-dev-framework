@@ -156,12 +156,18 @@ and the same flow triaged 281 findings to zero before tagging in the
 
 ### `/df-init-tsc`
 
-Checks `tsconfig.json` present and `tsc` runnable (global, else
-project-local via `npx --no-install`), trial-runs
-`tsc --noEmit --pretty false` through the real translator. When the
-project already runs tsc as a plain `commands.typecheck` step, the
-command asks an open question: move it under `gate.attribution` so
-blame owns the verdict.
+Checks a registered `tsc` translator, a present `tsconfig.json`, and
+`tsc` runnable (global, else project-local via `npx --no-install`),
+trial-runs `tsc --noEmit --pretty false -p tsconfig.json` through the
+real translator, and writes the attribution block — active on pass,
+inert on failure. The `-p` pinning is load-bearing: trial and gate
+run the same tsconfig project. With more than one tsconfig project
+(per-package typechecks in a monorepo), each project gets its own
+entry scoped to its directory and `gate.attribution` becomes a list.
+When the project already runs tsc as a plain `commands.typecheck`
+step, the command asks an open question: move it under
+`gate.attribution` and drop it from `commands` so blame — not the
+plain step — owns the verdict.
 
 ### `/df-init-eslint`
 
@@ -180,8 +186,9 @@ verdict.
 Wires an entry you declare — nothing is detected:
 `/df-init-manual --check "<command>" --producer "<command>" --format <key> [--scope <dir>]`
 (or `df init-manual` from a shell). It refuses an unregistered
-format, trial-runs the exact producer string through the real
-translator, and merges the block active on pass, inert on failure.
+format, a malformed scope, or `{files}` in check/producer before the
+trial; trial-runs the exact producer string through the real
+translator, and writes the block active on pass, inert on failure.
 This is the wiring path for producer shapes without a discovery
 rule — Makefile-carried duties above all: declare the check there
 and point the producer at whatever emits findings in a registered

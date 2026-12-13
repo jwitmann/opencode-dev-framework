@@ -49,6 +49,7 @@ import { compileGlobMatchers } from "./command-utils.js";
 import {
   ATTRIBUTION_OUT_OF_SCOPE_VERDICT,
   ATTRIBUTION_STEP_NAME,
+  attributionScopeLabel,
   attributionStepName,
   type ChangedFileTracker,
   DEFAULT_GATE_TIMEOUT_SECONDS,
@@ -61,7 +62,7 @@ import {
 } from "./gate.js";
 import type { RunCommand } from "./host.js";
 import { isAbortedSignal } from "./host.js";
-import { type LintLimiter, mapBounded } from "./lint.js";
+import { type LintLimiter, MAX_CONCURRENT_LINTS, mapBounded } from "./lint.js";
 import type { LogFn } from "./logger.js";
 import {
   LEGACY_PREFLIGHT_ARTIFACT_REL,
@@ -2394,79 +2395,123 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
         split?: FindingSplit;
         blameByLine: Map<string, BlameInfo>;
         raced: Set<string>;
+        /** Unknown (non-AttributionError) evaluator failure, rethrown after the bounded fold settles. */
+        unknownError?: unknown;
+        /** Abort observed mid-entry; the whole evaluation cancels. */
+        cancelled?: boolean;
       }
-      const outcomes: BlockOutcome[] = [];
-      for (const [index, entry] of armedAttribution.entries()) {
-        const stepFailed = report.failedSteps.some(
-          (step) => step.name === attributionStepName(entry, armedAttribution.length, index),
-        );
-        const row = selection.perEntry[index];
-        if (!stepFailed) {
-          outcomes.push({ verdict: "pass", blameByLine: new Map(), raced: new Set() });
-          continue;
-        }
-        if (row?.skipped === true || evaluator === undefined || entry.producer === undefined) {
-          outcomes.push({ verdict: "block", blameByLine: new Map(), raced: new Set() });
-          continue;
-        }
-        let outcome: BlockOutcome = {
-          verdict: "block",
-          blameByLine: new Map(),
-          raced: new Set(),
-        };
-        try {
-          const analysis = await evaluator.evaluate({
-            producer: entry.producer,
-            // Interchange-convention default (plan 42); unregistered
-            // values fail closed at the registry — the evaluator owns
-            // that refusal the same way the inline path did.
-            format: entry.format ?? "sarif",
-            changedFiles: [...(row?.files ?? [])],
-            directory,
-            sessionStartedAt: sessionStart,
-            run: deps.run,
-            signal: deps.signal,
-            timeout,
+      // Entries are independent (own producer/blame runs), so the
+      // fold maps bounded like the gate checks instead of paying
+      // N×(producer+blame) serial subprocess time. Workers never
+      // throw (mapBounded contract): AttributionError folds to a
+      // block outcome inline; unknown errors ride along and rethrow
+      // after the fold, with the full pre-evaluation snapshot
+      // restored first — rows, pass cache, and failure memo alike,
+      // so a repeated throw cannot burn memo reuses (review #6).
+      const outcomes = await mapBounded(
+        armedAttribution,
+        MAX_CONCURRENT_LINTS,
+        async (entry, index): Promise<BlockOutcome> => {
+          const blockOutcome = (): BlockOutcome => ({
+            verdict: "block",
+            blameByLine: new Map(),
+            raced: new Set(),
           });
-          if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
-          if (
-            !(
-              analysis.own.length === 0 &&
-              analysis.foreign.length === 0 &&
-              analysis.unattributable.length === 0
-            )
-          ) {
-            // Empty analysis is contradictory state (a failed check
-            // with zero findings proves nothing), never a pass — the
-            // evaluator-side equivalent of the retired inline
-            // EmptyFindingsError rule: block on the gate's merits.
-            const split: FindingSplit = {
-              session: [...analysis.own, ...analysis.unattributable],
-              foreign: analysis.foreign,
-            };
-            outcome = {
-              verdict: split.session.length === 0 ? "foreign" : "block",
-              split,
-              blameByLine: analysis.blame,
-              raced: analysis.raced,
-            };
+          const stepName = attributionStepName(entry, armedAttribution.length, index);
+          const stepFailed = report.failedSteps.some((step) => step.name === stepName);
+          const row = selection.perEntry[index];
+          if (!stepFailed) {
+            return { verdict: "pass", blameByLine: new Map(), raced: new Set() };
           }
-        } catch (error) {
-          if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
-          // Evaluator failure fails closed like the retired inline
-          // unattributable path: block on the gate's original merits.
-          // Unknown errors still throw — but an unverdicted evaluation
-          // records no rows: restore the pre-evaluation record first.
-          if (!(error instanceof AttributionError)) {
-            if (deps.attributionRows !== undefined) {
-              deps.attributionRows.rows = attributionRowsBefore;
+          if (row?.skipped === true || evaluator === undefined || entry.producer === undefined) {
+            return blockOutcome();
+          }
+          // check≡producer dedupe (review #2): when the gate check
+          // already ran the identical command to completion, thread
+          // its stdout into the evaluator instead of paying the
+          // same subprocess twice per failed entry.
+          const checkStep = report.steps.find((step) => step.name === stepName);
+          const producerStdout =
+            entry.check !== undefined &&
+            entry.check === entry.producer &&
+            checkStep !== undefined &&
+            !checkStep.skipped &&
+            checkStep.result !== undefined &&
+            !checkStep.result.timedOut &&
+            checkStep.result.cancelled !== true &&
+            checkStep.result.exitCode <= 1
+              ? checkStep.result.stdout
+              : undefined;
+          try {
+            const analysis = await evaluator.evaluate({
+              producer: entry.producer,
+              // Interchange-convention default (plan 42); unregistered
+              // values fail closed at the registry — the evaluator owns
+              // that refusal the same way the inline path did.
+              format: entry.format ?? "sarif",
+              changedFiles: [...(row?.files ?? [])],
+              directory,
+              sessionStartedAt: sessionStart,
+              run: deps.run,
+              signal: deps.signal,
+              timeout,
+              ...(producerStdout !== undefined ? { producerStdout } : {}),
+            });
+            if (isAbortedSignal(deps.signal)) return { ...blockOutcome(), cancelled: true };
+            if (
+              !(
+                analysis.own.length === 0 &&
+                analysis.foreign.length === 0 &&
+                analysis.unattributable.length === 0
+              )
+            ) {
+              // Empty analysis is contradictory state (a failed check
+              // with zero findings proves nothing), never a pass — the
+              // evaluator-side equivalent of the retired inline
+              // EmptyFindingsError rule: block on the gate's merits.
+              const split: FindingSplit = {
+                session: [...analysis.own, ...analysis.unattributable],
+                foreign: analysis.foreign,
+              };
+              return {
+                verdict: split.session.length === 0 ? "foreign" : "block",
+                split,
+                blameByLine: analysis.blame,
+                raced: analysis.raced,
+              };
             }
-            throw error;
+            return blockOutcome();
+          } catch (error) {
+            if (isAbortedSignal(deps.signal)) return { ...blockOutcome(), cancelled: true };
+            // Evaluator failure fails closed like the retired inline
+            // unattributable path: block on the gate's original merits.
+            if (error instanceof AttributionError) return blockOutcome();
+            return { ...blockOutcome(), unknownError: error };
           }
-        }
-        outcomes.push(outcome);
+        },
+      );
+      if (isAbortedSignal(deps.signal) || outcomes.some((outcome) => outcome.cancelled === true)) {
+        return cancelled(changedFiles);
       }
-      if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
+      const unknownFailure = outcomes.find((outcome) => outcome.unknownError !== undefined);
+      if (unknownFailure !== undefined) {
+        // Unverdicted evaluation records nothing: restore the full
+        // pre-evaluation snapshot (the cancelled() contract) before
+        // the unknown error propagates.
+        if (deps.passCache !== undefined && passCacheBefore !== undefined) {
+          deps.passCache.key = passCacheBefore.key;
+          deps.passCache.summary = passCacheBefore.summary;
+        }
+        if (deps.failureMemo !== undefined && failureMemoBefore !== undefined) {
+          deps.failureMemo.fingerprint = failureMemoBefore.fingerprint;
+          deps.failureMemo.report = failureMemoBefore.report;
+          deps.failureMemo.reuses = failureMemoBefore.reuses;
+        }
+        if (deps.attributionRows !== undefined) {
+          deps.attributionRows.rows = attributionRowsBefore;
+        }
+        throw unknownFailure.unknownError;
+      }
       // Per-block rows (plan 49 slice 6): entry, scope, attribution
       // verdict (or skipped-out-of-scope), counts. Recorded for
       // /df-status always; rendered into gate output only when the
@@ -2477,7 +2522,7 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
         const stepName = attributionStepName(entry, armedAttribution.length, index);
         const row = selection.perEntry[index];
         const outcome = outcomes[index];
-        const scopeLabel = entry.scope ?? "root";
+        const scopeLabel = attributionScopeLabel(entry);
         const fileCount = row?.files.length ?? 0;
         if (row?.skipped === true) {
           const failed = report.failedSteps.some((s) => s.name === stepName);
@@ -2570,6 +2615,47 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
       // Blocking fallthrough: each block with session findings renders
       // its appendix section (the pre-loop shapes, per block), and the
       // unmatched gap is named when it blocks.
+      // Breakdown diagnosis reads (git status / rev-parse) run at most
+      // once per evaluation, lazily — the per-outcome loop below would
+      // otherwise repeat identical subprocesses per blocking block.
+      let gitDiagnosisCache: { untracked: string[]; notARepo: boolean } | undefined;
+      const loadGitDiagnosis = async (): Promise<
+        { untracked: string[]; notARepo: boolean } | "cancelled"
+      > => {
+        if (gitDiagnosisCache !== undefined) return gitDiagnosisCache;
+        let untracked: string[] = [];
+        let notARepo = false;
+        try {
+          const statusResult = await deps.run(
+            ["git", "status", "--porcelain=v1", "--untracked-files=normal"],
+            { cwd: directory, timeout, signal: deps.signal },
+          );
+          if (isAbortedSignal(deps.signal) || statusResult.cancelled === true) {
+            return "cancelled";
+          }
+          if (!statusResult.timedOut && statusResult.exitCode === 0) {
+            untracked = parseGitStatusPorcelain(statusResult.stdout, true);
+          }
+          const probeResult = await deps.run(["git", "rev-parse", "--is-inside-work-tree"], {
+            cwd: directory,
+            timeout,
+            signal: deps.signal,
+          });
+          if (isAbortedSignal(deps.signal) || probeResult.cancelled === true) {
+            return "cancelled";
+          }
+          notARepo = probeResult.timedOut || probeResult.exitCode !== 0;
+        } catch {
+          if (isAbortedSignal(deps.signal)) return "cancelled";
+          // Diagnostic reads must never veto the verdict: a spawn failure
+          // means git itself failed, which the sentence already covers.
+          untracked = [];
+          notARepo = true;
+        }
+        if (isAbortedSignal(deps.signal)) return "cancelled";
+        gitDiagnosisCache = { untracked, notARepo };
+        return gitDiagnosisCache;
+      };
       const appendixParts: string[] = [];
       for (const outcome of outcomes) {
         const split = outcome.split;
@@ -2615,41 +2701,13 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
         };
         const needsDiagnosis = split.session.some(lacksBlame);
         if (needsDiagnosis) {
-          let untracked: string[] = [];
-          let notARepo = false;
-          try {
-            const statusResult = await deps.run(
-              ["git", "status", "--porcelain=v1", "--untracked-files=normal"],
-              { cwd: directory, timeout, signal: deps.signal },
-            );
-            if (isAbortedSignal(deps.signal) || statusResult.cancelled === true) {
-              return cancelled(changedFiles);
-            }
-            if (!statusResult.timedOut && statusResult.exitCode === 0) {
-              untracked = parseGitStatusPorcelain(statusResult.stdout, true);
-            }
-            const probeResult = await deps.run(["git", "rev-parse", "--is-inside-work-tree"], {
-              cwd: directory,
-              timeout,
-              signal: deps.signal,
-            });
-            if (isAbortedSignal(deps.signal) || probeResult.cancelled === true) {
-              return cancelled(changedFiles);
-            }
-            notARepo = probeResult.timedOut || probeResult.exitCode !== 0;
-          } catch {
-            if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
-            // Diagnostic reads must never veto the verdict: a spawn failure
-            // means git itself failed, which the sentence already covers.
-            untracked = [];
-            notARepo = true;
-          }
-          if (isAbortedSignal(deps.signal)) return cancelled(changedFiles);
+          const loaded = await loadGitDiagnosis();
+          if (loaded === "cancelled") return cancelled(changedFiles);
           diagnosis = formatAttributionHints({
             session: split.session,
             raced,
-            untracked,
-            notARepo,
+            untracked: loaded.untracked,
+            notARepo: loaded.notARepo,
           });
         }
         appendixParts.push(

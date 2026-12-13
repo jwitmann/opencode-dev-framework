@@ -163,6 +163,68 @@ describe("runManualInit", () => {
     expect(entry?.name).toBe("sub");
   });
 
+  it("refuses a malformed scope before trial or write (review batch A)", async () => {
+    registerTestTranslator(MANUAL.format);
+    const run = okRun();
+    const outcome = await runManualInit(dir, run, {
+      manual: { ...MANUAL, scope: "../outside" },
+    });
+    expect(outcome.clean).toBe(true);
+    expect(outcome.handoff).toBe(true);
+    expect(outcome.lines.join("\n")).toContain("parent traversal");
+    expect(run).not.toHaveBeenCalled();
+    await expect(stat(join(dir, ".dev-framework.yml"))).rejects.toThrow();
+  });
+
+  it("refuses {files} in check/producer before trial or write (review batch A)", async () => {
+    registerTestTranslator(MANUAL.format);
+    const run = okRun();
+    const outcome = await runManualInit(dir, run, {
+      manual: { ...MANUAL, check: "make check {files}" },
+    });
+    expect(outcome.clean).toBe(true);
+    expect(outcome.lines.join("\n")).toContain("{files}");
+    expect(run).not.toHaveBeenCalled();
+    await expect(stat(join(dir, ".dev-framework.yml"))).rejects.toThrow();
+  });
+
+  it("writes the scope in canonical form (trailing slash dropped)", async () => {
+    registerTestTranslator(MANUAL.format);
+    await runManualInit(dir, okRun(), { manual: { ...MANUAL, scope: "packages/a/" } });
+    clearConfigCache();
+    const entry = loadConfig(dir).gate.attribution[0];
+    expect(entry?.scope).toBe("packages/a");
+    expect(entry?.findings).toBe(true);
+  });
+
+  it("refresh matches a differently-spelled equal wired scope instead of appending a duplicate (review #4b)", async () => {
+    registerTestTranslator(MANUAL.format);
+    await writeFile(
+      join(dir, ".dev-framework.yml"),
+      [
+        "gate:",
+        "  attribution:",
+        "    - scope: packages/a/",
+        "      findings: true",
+        '      check: "make check"',
+        '      producer: "make findings"',
+        `      format: ${MANUAL.format}`,
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    const refreshed = await runManualInit(dir, okRun(), {
+      refresh: true,
+      manual: { ...MANUAL, scope: "packages/a", producer: "make findings-v2" },
+    });
+    expect(refreshed.clean).toBe(false);
+    clearConfigCache();
+    const entries = loadConfig(dir).gate.attribution;
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.producer).toBe("make findings-v2");
+    expect(entries[0]?.scope).toBe("packages/a");
+  });
+
   it("reports already-wired silently on a bare re-run", async () => {
     registerTestTranslator(MANUAL.format);
     await runManualInit(dir, okRun(), { manual: MANUAL });

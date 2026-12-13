@@ -952,6 +952,97 @@ describe("gate attribution (plan 41)", () => {
     ).toThrowError(/parent traversal/);
   });
 
+  it("loads inert entries with malformed scopes but refuses the same scopes armed (review batch A)", () => {
+    const resolved = resolveConfig({
+      profile: "standard",
+      gate: {
+        attribution: [
+          { scope: "../outside", findings: false },
+          { scope: "/absolute/path", findings: false },
+          { scope: "packages/[abc]", findings: false },
+          { scope: "C:drive-relative", findings: false },
+        ],
+      },
+    });
+    expect(resolved.gate.attribution).toHaveLength(4);
+    for (const scope of ["../outside", "packages/[abc]", "C:drive-relative"]) {
+      expect(() =>
+        resolveConfig({
+          profile: "standard",
+          gate: {
+            attribution: [{ scope, findings: true, check: "scan-a", producer: "produce-a" }],
+          },
+        }),
+      ).toThrowError(/gate\.attribution scope/);
+    }
+  });
+
+  it("refuses a scope-derived step name colliding with the unnamed index fallback (review #8)", () => {
+    expect(() =>
+      resolveConfig({
+        profile: "standard",
+        gate: {
+          attribution: [
+            { scope: "#1", findings: true, check: "scan-a", producer: "produce-a" },
+            { findings: true, check: "scan-b", producer: "produce-b" },
+          ],
+        },
+      }),
+    ).toThrowError(/duplicate attribution step name "#1"/);
+  });
+
+  it("refuses ?-segment partial overlaps and variable-depth ** partial overlaps (review batch A)", () => {
+    expect(() =>
+      resolveConfig({
+        profile: "standard",
+        gate: {
+          attribution: [
+            { scope: "packages/?b", findings: true, check: "scan-a", producer: "produce-a" },
+            { scope: "packages/a*", findings: true, check: "scan-b", producer: "produce-b" },
+          ],
+        },
+      }),
+    ).toThrowError(/partially overlaps/);
+    expect(() =>
+      resolveConfig({
+        profile: "standard",
+        gate: {
+          attribution: [
+            { scope: "a/**/b", findings: true, check: "scan-a", producer: "produce-a" },
+            { scope: "a/*/c", findings: true, check: "scan-b", producer: "produce-b" },
+          ],
+        },
+      }),
+    ).toThrowError(/partially overlaps/);
+  });
+
+  it("treats variable-depth ** nesting as containment, not partial overlap (review #9)", () => {
+    const resolved = resolveConfig({
+      profile: "standard",
+      gate: {
+        attribution: [
+          { scope: "a/**/b", findings: true, check: "scan-a", producer: "produce-a" },
+          { scope: "a/x/y/b", findings: true, check: "scan-b", producer: "produce-b" },
+        ],
+      },
+    });
+    expect(resolved.gate.attribution).toHaveLength(2);
+  });
+
+  it("normalizes a trailing /** away — the equivalent scope collides on the default name", () => {
+    expect(() =>
+      resolveConfig({
+        profile: "standard",
+        gate: {
+          attribution: [
+            { scope: "packages/a", findings: true, check: "scan-a", producer: "produce-a" },
+            { scope: "packages/a/**", findings: true, check: "scan-b", producer: "produce-b" },
+          ],
+        },
+      }),
+    ).toThrowError(/duplicate attribution entry name "packages\/a"/);
+  });
+
   it("names the entry index and field in schema errors on the list path", () => {
     const dir = mkdtempSync(join(tmpdir(), "odf-attr-"));
     try {

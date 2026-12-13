@@ -24,9 +24,9 @@
  * loudly unless the declared quadruple exactly matches a wired
  * entry (the idempotent re-run) — `--refresh` is the converge path.
  *
- * Unlike its siblings this front end deliberately ships no
- * label-bound thin wrappers: there is no detection to wrap, and the
- * tests exercise the flow end to end.
+ * Unlike its siblings this front end has no detection step to wrap;
+ * the thin `runManualInitCommand` wrapper below mirrors the sibling
+ * command shape so every host registers the four flows uniformly.
  *
  * The producer-agnostic machinery (block read/write/refresh,
  * trial-run, command executor) lives in `attribution-init.ts`; this
@@ -35,6 +35,7 @@
 
 import type { ManualAttributionArgs } from "opencode-dev-framework/dist/core/attribution.js";
 import { registerInitFlow } from "opencode-dev-framework/dist/core/attribution.js";
+import { normalizeAttributionScope } from "opencode-dev-framework/dist/core/attribution-selection.js";
 import { splitCommand } from "opencode-dev-framework/dist/core/command-utils.js";
 import type { RunCommand } from "opencode-dev-framework/dist/core/host.js";
 import {
@@ -47,6 +48,8 @@ import {
   type AttributionInitCommandDeps,
   type AttributionInitOutcome,
   type AttributionPlan,
+  attributionEntryLabel,
+  canonicalAttributionScope,
   readAttributionBlocks,
   runAttributionInitCommand,
   runProducerInitFlow,
@@ -56,6 +59,13 @@ const USAGE =
   '/df-init-manual --check "<command>" --producer "<command>" --format <key> [--scope <dir>] [--refresh]';
 
 const VALUE_FLAGS = ["--check", "--producer", "--format", "--scope"] as const;
+
+/**
+ * The value-flag set external splitters (`bin/df` argv handling)
+ * consume alongside the parser — exported so the CLI never grows a
+ * second copy of the flag list that drifts from this parser.
+ */
+export const MANUAL_VALUE_FLAGS: readonly string[] = VALUE_FLAGS;
 
 /**
  * Parse `/df-init-manual` raw input (shared by all harnesses — each
@@ -175,6 +185,40 @@ export async function runManualInit(
         "check the spelling and re-run. Nothing written.",
     ],
     precheck: async () => {
+      // Load-grammar validation BEFORE the trial (review batch A):
+      // the manual front end is the one place operator strings go
+      // straight to disk, and a scope/check the loader would refuse
+      // (`..`/absolute/glob-class scope, `{files}` substitution)
+      // must never be written — an unloadable file bricks every
+      // later load until hand-edited. The scope is normalized once
+      // here so the plan, the identity compares, and the written
+      // entry all share the canonical form the loader produces.
+      for (const key of ["check", "producer"] as const) {
+        if (manual[key].includes("{files}")) {
+          return {
+            ok: false as const,
+            lines: [
+              `df-init-manual: --${key} must not contain {files} — scanners scope themselves; per-file substitution would silently narrow the scan. Nothing written.`,
+            ],
+          };
+        }
+      }
+      let normalizedScope: string | undefined;
+      try {
+        normalizedScope = normalizeAttributionScope(manual.scope);
+      } catch (error) {
+        return {
+          ok: false as const,
+          lines: [
+            `df-init-manual: ${error instanceof Error ? error.message : String(error)} Nothing written.`,
+          ],
+        };
+      }
+      if (normalizedScope === undefined) {
+        delete plan.scope;
+      } else {
+        plan.scope = normalizedScope;
+      }
       // Fresh declaration against an already-wired config: only an
       // exact quadruple match is the idempotent re-run; anything
       // else refuses loudly (the shared writer would silently skip).
@@ -186,12 +230,10 @@ export async function runManualInit(
               entry.check === plan.check &&
               entry.producer === plan.producer &&
               entry.format === plan.format &&
-              entry.scope === plan.scope,
+              canonicalAttributionScope(entry.scope) === canonicalAttributionScope(plan.scope),
           );
           if (!exact) {
-            const existing = wired.entries
-              .map((entry) => entry.name ?? entry.scope ?? "(unscoped)")
-              .join(", ");
+            const existing = wired.entries.map((entry) => attributionEntryLabel(entry)).join(", ");
             return {
               ok: false as const,
               lines: [

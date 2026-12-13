@@ -20,6 +20,7 @@ import {
   EmptyFindingsError,
   translateProducerOutput,
 } from "opencode-dev-framework/dist/core/attribution.js";
+import { normalizeAttributionScope } from "opencode-dev-framework/dist/core/attribution-selection.js";
 import { splitCommand } from "opencode-dev-framework/dist/core/command-utils.js";
 import { docHasNativeKeys, existingConfigPath } from "opencode-dev-framework/dist/core/config.js";
 import {
@@ -592,13 +593,29 @@ export async function refreshAttributionBlock(
   return { action: "updated", changes };
 }
 
-/** Identity of one attribution entry across refreshes: its name when
- * named, else its scope, else the legacy unkeyed slot. */
-function attributionEntryKey(entry: { name?: string; scope?: string }): string {
-  return entry.name ?? entry.scope ?? "";
+/**
+ * Canonical scope for identity compares: the loader's normalized
+ * form, so a wired entry spelled `packages/a/` matches a plan
+ * scoped `packages/a` (and vice versa) instead of appending a
+ * second entry that normalizes to a duplicate name at load.
+ * Un-normalizable wired scopes (legacy hand-edits) compare raw.
+ */
+export function canonicalAttributionScope(scope: string | undefined): string {
+  if (scope === undefined) return "";
+  try {
+    return normalizeAttributionScope(scope) ?? "";
+  } catch {
+    return scope;
+  }
 }
 
-function attributionEntryLabel(entry: { name?: string; scope?: string }): string {
+/** Identity of one attribution entry across refreshes: its name when
+ * named, else its canonical scope, else the legacy unkeyed slot. */
+function attributionEntryKey(entry: { name?: string; scope?: string }): string {
+  return entry.name ?? canonicalAttributionScope(entry.scope);
+}
+
+export function attributionEntryLabel(entry: { name?: string; scope?: string }): string {
   return entry.name ?? entry.scope ?? "(unscoped)";
 }
 
@@ -613,10 +630,11 @@ function findWiredEntryForPlan(
 ): AttributionBlockState | undefined {
   const byKey = entries.find((entry) => attributionEntryKey(entry) === attributionEntryKey(plan));
   if (byKey !== undefined) return byKey;
-  const scopeKey = plan.scope ?? "";
+  const scopeKey = canonicalAttributionScope(plan.scope);
   return entries.find(
     (entry) =>
-      (entry.name === undefined || plan.name === undefined) && (entry.scope ?? "") === scopeKey,
+      (entry.name === undefined || plan.name === undefined) &&
+      canonicalAttributionScope(entry.scope) === scopeKey,
   );
 }
 

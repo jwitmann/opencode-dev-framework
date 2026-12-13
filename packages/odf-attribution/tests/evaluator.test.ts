@@ -113,11 +113,11 @@ function stubRun(opts: EvalRun): { run: RunCommand; calls: string[][] } {
   return { run, calls };
 }
 
-function evaluateInput(dir: string, run: RunCommand) {
+function evaluateInput(dir: string, run: RunCommand, changedFiles: string[] = ["app.py"]) {
   return {
     producer: "produce-findings",
     format: "sarif",
-    changedFiles: ["app.py"],
+    changedFiles,
     directory: dir,
     sessionStartedAt: SESSION_START_MS,
     run,
@@ -181,7 +181,7 @@ describe("companion evaluator (moved analysis bulk)", () => {
         ],
       ]),
     });
-    const analysis = await evaluator.evaluate(evaluateInput(dir, run));
+    const analysis = await evaluator.evaluate(evaluateInput(dir, run, ["mix.py"]));
     expect(analysis.own.map((f) => f.startLine)).toEqual([9]);
     expect(analysis.foreign.map((f) => f.startLine)).toEqual([2]);
     expect(analysis.unattributable).toHaveLength(0);
@@ -192,7 +192,7 @@ describe("companion evaluator (moved analysis bulk)", () => {
       producerStdout: sarifDoc([sarifFinding("gone.py", 1)]),
       blame: new Map(),
     });
-    const analysis = await evaluator.evaluate(evaluateInput(dir, run));
+    const analysis = await evaluator.evaluate(evaluateInput(dir, run, ["gone.py"]));
     expect(analysis.unattributable.map((f) => f.path)).toEqual(["gone.py"]);
     expect(analysis.own).toHaveLength(0);
     expect(analysis.foreign).toHaveLength(0);
@@ -206,6 +206,58 @@ describe("companion evaluator (moved analysis bulk)", () => {
     });
     const analysis = await evaluator.evaluate(evaluateInput(dir, run));
     expect(analysis.foreign).toHaveLength(1);
+  });
+
+  it("fails closed on fatal producer exit codes above 1 (review #11)", async () => {
+    const { run } = stubRun({
+      producerStdout: sarifDoc([sarifFinding("app.py", 5)]),
+      producerExitCode: 137,
+      blame: new Map([["app.py", porcelain([{ line: 5, time: OLD_TIME, commit: OLD_COMMIT }])]]),
+    });
+    await expect(evaluator.evaluate(evaluateInput(dir, run))).rejects.toBeInstanceOf(
+      AttributionError,
+    );
+  });
+
+  it("partitions findings to the entry slice — sibling findings are neither blamed nor counted (review #3)", async () => {
+    const authorTime = Math.floor(SESSION_START_MS / 1000) + 100;
+    const { run, calls } = stubRun({
+      producerStdout: sarifDoc([sarifFinding("app.py", 5), sarifFinding("sibling.py", 3)]),
+      blame: new Map([
+        ["app.py", porcelain([{ line: 5, time: authorTime, commit: NEW_COMMIT }])],
+        ["sibling.py", porcelain([{ line: 3, time: authorTime, commit: NEW_COMMIT }])],
+      ]),
+    });
+    const analysis = await evaluator.evaluate(evaluateInput(dir, run, ["app.py"]));
+    expect(analysis.own.map((f) => f.path)).toEqual(["app.py"]);
+    expect(calls.some((c) => c[c.length - 1] === "sibling.py")).toBe(false);
+  });
+
+  it("translates threaded producerStdout without re-running the producer (review #2)", async () => {
+    const { run, calls } = stubRun({
+      producerStdout: "SHOULD NOT RUN",
+      blame: new Map([["app.py", porcelain([{ line: 5, time: OLD_TIME, commit: OLD_COMMIT }])]]),
+    });
+    const analysis = await evaluator.evaluate({
+      ...evaluateInput(dir, run),
+      producerStdout: sarifDoc([sarifFinding("app.py", 5)]),
+    });
+    expect(analysis.foreign.map((f) => f.path)).toEqual(["app.py"]);
+    expect(calls.some((c) => c.join(" ") === "produce-findings")).toBe(false);
+  });
+
+  it("fails closed when the signal aborts during the producer run", async () => {
+    const controller = new AbortController();
+    const { run } = stubRun({
+      producerStdout: sarifDoc([sarifFinding("app.py", 5)]),
+    });
+    const abortingRun: RunCommand = async (command, options) => {
+      controller.abort();
+      return run(command, options);
+    };
+    await expect(
+      evaluator.evaluate({ ...evaluateInput(dir, abortingRun), signal: controller.signal }),
+    ).rejects.toBeInstanceOf(AttributionError);
   });
 
   it("fails closed on producer timeout", async () => {
@@ -252,7 +304,7 @@ describe("companion evaluator (moved analysis bulk)", () => {
 
 describe("evaluator end to end (same fixture, same verdict)", () => {
   const REVIEW_BODY =
-    "Scope: src/a.ts changed to fix the completion gate test fixture. " +
+    "Scope: src/a.ts and app.py changed to fix the completion gate test fixture. " +
     "Findings: style-enforcer reported no violations on the changed file; " +
     "test-grounder confirmed the new test fails without the change and passes with it; " +
     "code-reviewer found no correctness defects; pattern-guardian confirmed no new abstractions. " +
@@ -262,9 +314,11 @@ describe("evaluator end to end (same fixture, same verdict)", () => {
 
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), "odf-eval-e2e-"));
+    // app.py lands BEFORE the review artifact: freshness compares
+    // mtimes, and a later app.py write intermittently reads stale.
+    await writeFile(join(dir, "app.py"), "x = 1\n");
     await mkdir(dirname(join(dir, REVIEW_ARTIFACT_REL)), { recursive: true });
     await writeFile(join(dir, REVIEW_ARTIFACT_REL), REVIEW_BODY);
-    await writeFile(join(dir, "app.py"), "x = 1\n");
   });
 
   afterEach(async () => {
@@ -297,9 +351,11 @@ describe("evaluator end to end (same fixture, same verdict)", () => {
       entries.push({ level, message });
     };
     const tracker = createChangedFileTracker();
-    // The review body covers src/a.ts (never the finding paths —
-    // findings need not be session changes to attribute).
+    // The review body covers src/a.ts; app.py joins the journal so
+    // the unconditional entry's slice owns the finding path (the
+    // slice partition drops findings outside the entry's files).
     tracker.add("src/a.ts");
+    tracker.add("app.py");
     const config = resolveConfig({
       profile: "standard",
       gate: {
@@ -330,7 +386,7 @@ describe("evaluator end to end (same fixture, same verdict)", () => {
       "eval-e2e-foreign",
     );
     const verdict = await evaluateCompletion(deps);
-    expect(verdict.decision).toBe("pass");
+    expect(verdict.decision, JSON.stringify(verdict).slice(0, 800)).toBe("pass");
     expect(entries.some((e) => e.message.includes("finding attribution"))).toBe(true);
   });
 

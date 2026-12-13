@@ -269,6 +269,15 @@ export interface AttributionEvaluator {
     /** Worktree-relative changed files at gate time (a copy; do not retain). */
     changedFiles: string[];
     /**
+     * Stdout of a gate check that already ran the identical command
+     * to completion (producer === check), when the caller supplies
+     * it — the evaluator translates it instead of paying the same
+     * subprocess twice. Absent on the failure-memo replay path and
+     * whenever check and producer differ; the evaluator then runs
+     * the producer itself.
+     */
+    producerStdout?: string;
+    /**
      * Worktree root: cwd for the producer and blame runs, containment
      * base for blame. The retired inline body used the harness's
      * directory; the evaluator needs the same root.

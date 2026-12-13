@@ -233,6 +233,19 @@ async function loadCompanionInit(targetDir) {
   return undefined;
 }
 
+/** Print one init-flow outcome (report lines, then open questions). */
+function printInitOutcome(outcome) {
+  for (const line of outcome.lines) {
+    console.log(line);
+  }
+  if (outcome.questions.length > 0) {
+    console.log("");
+    for (const question of outcome.questions) {
+      console.log(`Open: ${question}`);
+    }
+  }
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const command = args[0];
@@ -318,75 +331,29 @@ async function main() {
 
   const targetDir = resolveTargetDir(positional[0]);
 
-  if (command === "init-semgrep") {
+  // Detection-driven init commands share one dispatch (review
+  // batch E): command -> companion run*Init entry. The manual
+  // command below parses operator-declared flags and dispatches
+  // separately.
+  const DETECTION_INIT_COMMANDS = {
+    "init-semgrep": "runSemgrepInit",
+    "init-tsc": "runTscInit",
+    "init-eslint": "runEslintInit",
+  };
+  const detectionRun = DETECTION_INIT_COMMANDS[command];
+  if (detectionRun !== undefined) {
     const init = await loadCompanionInit(targetDir);
     if (init === undefined) {
       console.error(
-        "df init-semgrep requires the opencode-dev-framework-attribution companion plugin; install it and re-run.",
+        `df ${command} requires the opencode-dev-framework-attribution companion plugin; install it and re-run.`,
       );
       process.exitCode = 1;
       return;
     }
-    const outcome = await init.runSemgrepInit(targetDir, runCommand, {
+    const outcome = await init[detectionRun](targetDir, runCommand, {
       refresh: flags.has("--refresh"),
     });
-    for (const line of outcome.lines) {
-      console.log(line);
-    }
-    if (outcome.questions.length > 0) {
-      console.log("");
-      for (const question of outcome.questions) {
-        console.log(`Open: ${question}`);
-      }
-    }
-    return;
-  }
-
-  if (command === "init-tsc") {
-    const init = await loadCompanionInit(targetDir);
-    if (init === undefined) {
-      console.error(
-        "df init-tsc requires the opencode-dev-framework-attribution companion plugin; install it and re-run.",
-      );
-      process.exitCode = 1;
-      return;
-    }
-    const outcome = await init.runTscInit(targetDir, runCommand, {
-      refresh: flags.has("--refresh"),
-    });
-    for (const line of outcome.lines) {
-      console.log(line);
-    }
-    if (outcome.questions.length > 0) {
-      console.log("");
-      for (const question of outcome.questions) {
-        console.log(`Open: ${question}`);
-      }
-    }
-    return;
-  }
-
-  if (command === "init-eslint") {
-    const init = await loadCompanionInit(targetDir);
-    if (init === undefined) {
-      console.error(
-        "df init-eslint requires the opencode-dev-framework-attribution companion plugin; install it and re-run.",
-      );
-      process.exitCode = 1;
-      return;
-    }
-    const outcome = await init.runEslintInit(targetDir, runCommand, {
-      refresh: flags.has("--refresh"),
-    });
-    for (const line of outcome.lines) {
-      console.log(line);
-    }
-    if (outcome.questions.length > 0) {
-      console.log("");
-      for (const question of outcome.questions) {
-        console.log(`Open: ${question}`);
-      }
-    }
+    printInitOutcome(outcome);
     return;
   }
 
@@ -394,9 +361,28 @@ async function main() {
     // Split argv into the target-dir positional and flag tokens; the
     // companion's own parser (parseManualInitArgTokens) is the single
     // source of flag semantics — unknown/duplicate/missing-value all
-    // refuse through it, never a second CLI-side interpretation.
+    // refuse through it, never a second CLI-side interpretation. The
+    // value-flag set itself comes from the companion export
+    // (MANUAL_VALUE_FLAGS) so a future flag cannot drift between the
+    // splitter here and the parser; the literal fallback only serves
+    // an older companion without the export. The companion loads
+    // before the split (the split needs its flag set), guessed from
+    // the first non-flag token with a cwd fallback — either way the
+    // same installed module parses and runs.
     const rest = args.slice(1);
-    const valueFlags = new Set(["--check", "--producer", "--format", "--scope"]);
+    const guessedPositional = rest.find((token) => !token.startsWith("--"));
+    let init = await loadCompanionInit(
+      guessedPositional !== undefined ? resolveTargetDir(guessedPositional) : resolveTargetDir(undefined),
+    );
+    init ??= await loadCompanionInit(resolveTargetDir(undefined));
+    if (init === undefined) {
+      console.error(
+        "df init-manual requires the opencode-dev-framework-attribution companion plugin; install it and re-run.",
+      );
+      process.exitCode = 1;
+      return;
+    }
+    const valueFlags = new Set(init.MANUAL_VALUE_FLAGS ?? ["--check", "--producer", "--format", "--scope"]);
     const flagTokens = [];
     const positionals = [];
     for (let i = 0; i < rest.length; i += 1) {
@@ -423,14 +409,6 @@ async function main() {
       return;
     }
     const manualTargetDir = resolveTargetDir(positionals[0]);
-    const init = await loadCompanionInit(manualTargetDir);
-    if (init === undefined) {
-      console.error(
-        "df init-manual requires the opencode-dev-framework-attribution companion plugin; install it and re-run.",
-      );
-      process.exitCode = 1;
-      return;
-    }
     let parsed;
     try {
       parsed = init.parseManualInitArgTokens(flagTokens);
@@ -443,15 +421,7 @@ async function main() {
       refresh: parsed.refresh,
       manual: parsed.manual,
     });
-    for (const line of outcome.lines) {
-      console.log(line);
-    }
-    if (outcome.questions.length > 0) {
-      console.log("");
-      for (const question of outcome.questions) {
-        console.log(`Open: ${question}`);
-      }
-    }
+    printInitOutcome(outcome);
     return;
   }
 

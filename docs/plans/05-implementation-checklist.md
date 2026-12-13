@@ -1468,3 +1468,10 @@ Plan: `docs/plans/49-multi-project-attribution-implementation.md`
   correctness 2 should-fix + 2 notes, pattern 1 should-fix,
   style 2 should-fix + 4 notes — all applied with regression
   tests; grounder GROUNDED.)
+- [x] 57.8 Post-implementation review (efficiency/robustness/gaps):
+  manual load-grammar validation + inert-scope load exemption,
+  selection-before-checks (out-of-scope check never runs),
+  slice-partitioned findings, check≡producer stdout threading,
+  bounded fold/checks, unknown-throw full snapshot restore,
+  fatal producer-exit fail-closed, `**`-exact overlap algebra,
+  adapter/bin-df dedup, docs corrections — plan 49 §8.

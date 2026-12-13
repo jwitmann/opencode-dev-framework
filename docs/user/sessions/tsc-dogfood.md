@@ -69,3 +69,8 @@ df-init-tsc: 4 tsconfig projects found (packages/odf-attribution/tsconfig.json, 
   written."
 - This tree is the multi-config direction's reference case: 4 projects,
   live refusal observed, schema holds one block.
+- Superseded by plan 49 (multi-project attribution lists, 2026-12-13):
+  `/df-init-tsc` now wires one scoped entry per tsconfig project, and
+  the root config — renamed `tsconfig.base.json`, a shared base rather
+  than a project — no longer counts. The refusal above is the
+  historical record.
