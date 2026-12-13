@@ -151,6 +151,23 @@ today. Live proof at close: tsc wired in this repo end to end
 recorded — "working" means wired and honored (pre-existing
 errors attribute foreign), not green.
 
+Live proof (2026-12-13, `tsc` 7.0.2 via `npx --no-install`;
+raw logs `/tmp/opencode/49s4-live/`, numbers durable here):
+`runTscInit` refresh against this repo discovered 4 projects
+(root + odf-attribution + odf-core + odf-core/tsconfig.tui),
+all trials PASS through the real translator (root: 428
+findings), and converted the legacy inert single block into
+the 4-entry list in place (root entry re-pinned `-p
+tsconfig.json`, findings preserved inert; 3 member blocks
+added active). `runGate` then honored the wiring: three
+namespaced member steps (`attribution:<project>`) ran clean.
+The companion evaluator over the root producer split its
+pre-existing errors 0 own / 224 foreign / 204 unattributable
+(the unattributable share is uncommitted working-tree state
+blaming no commit) — pre-existing errors attribute foreign,
+as required. Root stays inert by the operator-owned refresh
+rule until flipped.
+
 ## 6. Slice 5 — Go + manual declaration (companion flows)
 
 - Go: enumerate `go.mod` files → one block per module (scope =

@@ -303,7 +303,7 @@ export async function runSemgrepInit(
         ok: true as const,
         lines,
         questions,
-        plan: buildSemgrepAttributionPlan(rulesSource, releaseTag),
+        plans: [buildSemgrepAttributionPlan(rulesSource, releaseTag)],
       };
     },
     postWrite: async (dir, _r, trialOk) => {

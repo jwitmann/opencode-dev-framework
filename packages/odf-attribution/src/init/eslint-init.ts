@@ -256,7 +256,7 @@ export async function runEslintInit(
         ok: true as const,
         lines,
         questions,
-        plan: buildEslintAttributionPlan(binary.prefix),
+        plans: [buildEslintAttributionPlan(binary.prefix)],
       };
     },
   });

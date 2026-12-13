@@ -6,6 +6,7 @@ import {
   EmptyFindingsError,
   registerFindingTranslator,
 } from "opencode-dev-framework/dist/core/attribution.js";
+import { clearConfigCache, loadConfig } from "opencode-dev-framework/dist/core/config.js";
 import type { CommandResult, RunCommand } from "opencode-dev-framework/dist/core/host.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runAttributionInitCommand } from "../src/init/attribution-init.js";
@@ -505,6 +506,14 @@ function happyRun(trialStdout: string): RunCommand {
   });
 }
 
+/** Resolved attribution entries for the fixture dir. The flow's
+ * precheck reads (and caches) the pre-write config, so clear first —
+ * the command executor's reload does the same in production. */
+function wiredEntries() {
+  clearConfigCache();
+  return loadConfig(dir).gate.attribution ?? [];
+}
+
 async function setupMonorepo(members: string[]): Promise<void> {
   await writeFile(join(dir, "tsconfig.json"), "{}\n");
   await writeFile(join(dir, "package.json"), JSON.stringify({ workspaces: ["packages/*"] }));
@@ -605,25 +614,28 @@ describe("runTscInit", () => {
     );
   });
 
-  it("refuses a multi-project tree, writing nothing", async () => {
+  it("wires a multi-project tree as a list instead of refusing it (plan 49 slice 4)", async () => {
     await setupMonorepo(["a"]);
     const outcome = await runTscInit(dir, happyRun(TSC_ERROR));
-    expect(outcome.clean).toBe(true);
-    expect(outcome.handoff).toBe(true);
+    expect(outcome.clean).toBe(false);
     const text = outcome.lines.join("\n");
     expect(text).toContain("2 tsconfig projects");
     expect(text).toContain("packages/a/tsconfig.json");
-    expect(text).toContain("Nothing written");
-    await expect(stat(join(dir, ".dev-framework.yml"))).rejects.toThrow();
+    const entries = wiredEntries();
+    expect(entries).toHaveLength(2);
+    expect(entries.map((e) => e.producer).sort()).toEqual([
+      "tsc --noEmit --pretty false -p packages/a/tsconfig.json",
+      "tsc --noEmit --pretty false -p tsconfig.json",
+    ]);
   });
 
-  it("refuses when root sibling configs make it multi-project", async () => {
+  it("wires root sibling configs as a two-block list", async () => {
     await writeFile(join(dir, "tsconfig.json"), "{}\n");
     await writeFile(join(dir, "tsconfig.tui.json"), "{}\n");
     const outcome = await runTscInit(dir, happyRun(""));
-    expect(outcome.clean).toBe(true);
+    expect(outcome.clean).toBe(false);
     expect(outcome.lines.join("\n")).toContain("2 tsconfig projects");
-    await expect(stat(join(dir, ".dev-framework.yml"))).rejects.toThrow();
+    expect(wiredEntries()).toHaveLength(2);
   });
 
   it("wires a base-plus-main tree instead of refusing it as multi-project", async () => {
@@ -639,12 +651,13 @@ describe("runTscInit", () => {
     );
   });
 
-  it("caps a long project list in the refusal", async () => {
+  it("caps a long project list in the report while wiring every project", async () => {
     const members = Array.from({ length: 12 }, (_, i) => `pkg${i}`);
     await setupMonorepo(members);
     const outcome = await runTscInit(dir, happyRun(""));
-    expect(outcome.clean).toBe(true);
+    expect(outcome.clean).toBe(false);
     expect(outcome.lines.join("\n")).toContain("more");
+    expect(wiredEntries()).toHaveLength(13);
   });
 
   it("writes nothing on a cancelled trial", async () => {
@@ -667,6 +680,194 @@ describe("runTscInit", () => {
       return { ...TSC_VERSION, stdout: TSC_ERROR };
     });
     await expect(runTscInit(dir, run)).rejects.toThrowError("flat shape");
+  });
+});
+
+describe("runTscInit multi-project lists (plan 49 slice 4)", () => {
+  /** Per-project trial stub: garbage output only for the named project. */
+  function perProjectRun(failingProject?: string): RunCommand {
+    return stubRun((command) => {
+      if (command[0] === "tsc" && command[1] === "--version") return TSC_VERSION;
+      if (command[0] === "npx") return TSC_VERSION;
+      const joined = command.join(" ");
+      if (failingProject !== undefined && joined.includes(`-p ${failingProject}`)) {
+        return { ...TSC_VERSION, stdout: "not a diagnostic" };
+      }
+      return { ...TSC_VERSION, stdout: TSC_ERROR };
+    });
+  }
+
+  it("wires one -p block per project as a scoped list the loader accepts", async () => {
+    await setupMonorepo(["a", "b"]);
+    const outcome = await runTscInit(dir, perProjectRun());
+    expect(outcome.clean).toBe(false);
+    const entries = wiredEntries();
+    expect(entries).toHaveLength(3);
+    const byProducer = new Map(entries.map((e) => [e.producer ?? "", e]));
+    expect(byProducer.get("tsc --noEmit --pretty false -p tsconfig.json")).toMatchObject({
+      findings: true,
+      format: "tsc",
+    });
+    expect(byProducer.get("tsc --noEmit --pretty false -p tsconfig.json")?.scope).toBeUndefined();
+    expect(byProducer.get("tsc --noEmit --pretty false -p packages/a/tsconfig.json")).toMatchObject(
+      { findings: true, scope: "packages/a", name: "packages/a/tsconfig.json" },
+    );
+    expect(byProducer.get("tsc --noEmit --pretty false -p packages/b/tsconfig.json")).toMatchObject(
+      { findings: true, scope: "packages/b", name: "packages/b/tsconfig.json" },
+    );
+    // Names are the key namespace — all distinct.
+    expect(new Set(entries.map((e) => e.name)).size).toBe(3);
+    expect(outcome.lines.join("\n")).toContain("3 tsconfig projects");
+  });
+
+  it("wires root sibling configs as two root blocks with distinct -p pins", async () => {
+    await writeFile(join(dir, "tsconfig.json"), "{}\n");
+    await writeFile(join(dir, "tsconfig.tui.json"), "{}\n");
+    const outcome = await runTscInit(dir, perProjectRun());
+    expect(outcome.clean).toBe(false);
+    const entries = wiredEntries();
+    expect(entries).toHaveLength(2);
+    expect(entries.map((e) => e.producer).sort()).toEqual([
+      "tsc --noEmit --pretty false -p tsconfig.json",
+      "tsc --noEmit --pretty false -p tsconfig.tui.json",
+    ]);
+    expect(entries.every((e) => e.scope === undefined)).toBe(true);
+  });
+
+  it("writes only the failed project's block inert on a partial trial failure", async () => {
+    await setupMonorepo(["a", "b"]);
+    const outcome = await runTscInit(dir, perProjectRun("packages/a/tsconfig.json"));
+    expect(outcome.clean).toBe(false);
+    const entries = wiredEntries();
+    const byName = new Map(entries.map((e) => [e.name ?? e.producer ?? "", e]));
+    expect(byName.get("packages/a/tsconfig.json")?.findings).toBe(false);
+    expect(byName.get("packages/b/tsconfig.json")?.findings).toBe(true);
+    expect(byName.get("tsconfig.json")?.findings).toBe(true);
+    const text = await readFile(join(dir, ".dev-framework.yml"), "utf8");
+    expect(text).toContain("# ");
+    expect(outcome.lines.join("\n")).toContain("packages/a/tsconfig.json");
+  });
+
+  it("refresh drops a vanished directory's block loudly and converges", async () => {
+    await setupMonorepo(["a", "b"]);
+    await runTscInit(dir, perProjectRun());
+    await rm(join(dir, "packages", "b"), { recursive: true, force: true });
+    const outcome = await runTscInit(dir, perProjectRun(), { refresh: true });
+    expect(outcome.clean).toBe(false);
+    expect(outcome.lines.join("\n")).toContain("packages/b");
+    const entries = wiredEntries();
+    expect(entries.map((e) => e.name).sort()).toEqual([
+      "packages/a/tsconfig.json",
+      "tsconfig.json",
+    ]);
+  });
+
+  it("refresh refuses the write when the directory persists but the project is undiscoverable", async () => {
+    await setupMonorepo(["a", "b"]);
+    await runTscInit(dir, perProjectRun());
+    const before = await readFile(join(dir, ".dev-framework.yml"), "utf8");
+    await rm(join(dir, "packages", "b", "tsconfig.json"));
+    await expect(runTscInit(dir, perProjectRun(), { refresh: true })).rejects.toThrowError(
+      /undiscoverable|persists/,
+    );
+    expect(await readFile(join(dir, ".dev-framework.yml"), "utf8")).toBe(before);
+  });
+
+  it("refresh reports current and writes nothing when detection matches the wired list", async () => {
+    await setupMonorepo(["a"]);
+    await runTscInit(dir, perProjectRun());
+    const before = await readFile(join(dir, ".dev-framework.yml"), "utf8");
+    const outcome = await runTscInit(dir, perProjectRun(), { refresh: true });
+    expect(outcome.clean).toBe(true);
+    expect(outcome.handoff).toBe(false);
+    expect(await readFile(join(dir, ".dev-framework.yml"), "utf8")).toBe(before);
+  });
+
+  it("refresh converts a legacy single map to a list when a member project appears", async () => {
+    await setupTsconfig();
+    await runTscInit(dir, perProjectRun());
+    // A workspace member appears later; refresh re-discovery converts.
+    await writeFile(join(dir, "package.json"), JSON.stringify({ workspaces: ["packages/*"] }));
+    await mkdir(join(dir, "packages", "a"), { recursive: true });
+    await writeFile(join(dir, "packages", "a", "tsconfig.json"), "{}\n");
+    const outcome = await runTscInit(dir, perProjectRun(), { refresh: true });
+    expect(outcome.clean).toBe(false);
+    const entries = wiredEntries();
+    expect(entries).toHaveLength(2);
+    const byName = new Map(entries.map((e) => [e.name ?? "", e]));
+    expect(byName.get("tsconfig.json")).toMatchObject({
+      findings: true,
+      producer: "tsc --noEmit --pretty false -p tsconfig.json",
+    });
+    expect(byName.get("packages/a/tsconfig.json")).toMatchObject({
+      findings: true,
+      scope: "packages/a",
+    });
+  });
+
+  it("refresh converges a multi list back to one entry when the last member vanishes", async () => {
+    await setupMonorepo(["a"]);
+    await runTscInit(dir, perProjectRun());
+    expect(wiredEntries()).toHaveLength(2);
+    await rm(join(dir, "packages", "a"), { recursive: true, force: true });
+    const outcome = await runTscInit(dir, perProjectRun(), { refresh: true });
+    expect(outcome.clean).toBe(false);
+    expect(outcome.lines.join("\n")).toContain("dropped packages/a/tsconfig.json");
+    const entries = wiredEntries();
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      findings: true,
+      producer: "tsc --noEmit --pretty false -p tsconfig.json",
+    });
+    expect(entries[0]?.name).toBeUndefined();
+    expect(entries[0]?.scope).toBeUndefined();
+  });
+
+  it("writes and re-syncs a JSON list container (name/scope preserved)", async () => {
+    await setupMonorepo(["a"]);
+    await writeFile(join(dir, ".dev-framework.json"), "{}\n");
+    const outcome = await runTscInit(dir, perProjectRun());
+    expect(outcome.clean).toBe(false);
+    const readJson = async () =>
+      JSON.parse(await readFile(join(dir, ".dev-framework.json"), "utf8")) as {
+        gate: { attribution: Array<Record<string, unknown>> };
+      };
+    let parsed = await readJson();
+    expect(Array.isArray(parsed.gate.attribution)).toBe(true);
+    expect(parsed.gate.attribution).toHaveLength(2);
+    expect(
+      parsed.gate.attribution.find((e) => e.name === "packages/a/tsconfig.json"),
+    ).toMatchObject({
+      scope: "packages/a",
+      findings: true,
+    });
+    // Refresh drop path through the JSON rewriter.
+    await rm(join(dir, "packages", "a"), { recursive: true, force: true });
+    const refreshed = await runTscInit(dir, perProjectRun(), { refresh: true });
+    expect(refreshed.clean).toBe(false);
+    parsed = await readJson();
+    expect(parsed.gate.attribution).toHaveLength(1);
+    expect(parsed.gate.attribution[0]).toMatchObject({
+      producer: "tsc --noEmit --pretty false -p tsconfig.json",
+    });
+    expect(parsed.gate.attribution[0]?.name).toBeUndefined();
+  });
+
+  it("refresh re-syncs producer lines when the binary prefix changes", async () => {
+    await setupMonorepo(["a"]);
+    await runTscInit(dir, perProjectRun());
+    const npxOnly = stubRun((command) => {
+      if (command[0] === "tsc" && command[1] === "--version") {
+        return { ...TSC_VERSION, exitCode: 127 };
+      }
+      if (command[0] === "npx" && command.includes("--version")) return TSC_VERSION;
+      return { ...TSC_VERSION, stdout: TSC_ERROR };
+    });
+    const outcome = await runTscInit(dir, npxOnly, { refresh: true });
+    expect(outcome.clean).toBe(false);
+    const entries = wiredEntries();
+    expect(entries).toHaveLength(2);
+    expect(entries.every((e) => e.producer?.startsWith("npx --no-install tsc"))).toBe(true);
   });
 });
 

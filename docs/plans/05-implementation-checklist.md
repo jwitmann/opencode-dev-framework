@@ -1437,9 +1437,12 @@ Plan: `docs/plans/49-multi-project-attribution-implementation.md`
 - [x] 57.3 Slice 3: gate-time loop + outer aggregator (per-block
   intersected files, entry-namespaced keys, AND over verdicts,
   combined foreign notice; single-entry parity byte-identical).
-- [ ] 57.4 Slice 4: TS init/discovery list-writing (nested
+- [x] 57.4 Slice 4: TS init/discovery list-writing (nested
   `-p` blocks, Phase-56 refusal superseded for TS, refresh
-  drop/refuse; live proof: tsc works in this repo).
+  drop/refuse; live proof 2026-12-13: tsc 7.0.2 wired in this
+  repo — 4 projects trialed, legacy block converted to list,
+  member steps honored by the gate, root errors 224 foreign /
+  0 own; plan 49 §5).
 - [ ] 57.5 Slice 5: Go module enumeration + manual declaration
   (trial-validated; refresh extends unchanged).
 - [ ] 57.6 Slice 6: reporting + docs + live matrix (per-block

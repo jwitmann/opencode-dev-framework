@@ -11,11 +11,15 @@
  * starter scaffold — the compiler needs none of those.
  *
  * Scope is pinned with `-p`: trial and gate run the same tsconfig
- * project, so (unlike bare `tsc --noEmit`, whose scope is discovered
- * from the cwd) they cannot disagree the way eslint's `.` and
- * semgrep's scan do not. A tree with more than one tsconfig project
- * (per-package typechecks in a monorepo) is refused — no single
- * producer string can cover it, and wiring one would be a trap.
+ * project, unlike bare `tsc --noEmit` (scope discovered from the
+ * cwd, like eslint's `.`), so they cannot disagree on scope. A tree
+ * with more than one tsconfig project
+ * (per-package typechecks in a monorepo) wires one `-p`-pinned block
+ * per project as an attribution list (plan 49 slice 4) — each entry
+ * named by its project path and scoped to its directory (the root
+ * project stays unscoped: innermost-wins hands member files to the
+ * member blocks). A single-project tree keeps the pre-list shape
+ * exactly: one unscoped entry, no name, no scope.
  *
  * The producer-agnostic machinery (block read/write/refresh,
  * trial-run, command executor) lives in `attribution-init.ts`; this
@@ -26,10 +30,10 @@ import type { Dirent } from "node:fs";
 import { promises as fs } from "node:fs";
 import { join, posix } from "node:path";
 import { registerInitFlow } from "opencode-dev-framework/dist/core/attribution.js";
+import { compileGlobMatchers } from "opencode-dev-framework/dist/core/command-utils.js";
 import { type DfInitArgs, parseInitArgs } from "opencode-dev-framework/dist/core/commands.js";
 import { loadConfig } from "opencode-dev-framework/dist/core/config.js";
 import type { RunCommand } from "opencode-dev-framework/dist/core/host.js";
-import picomatch from "picomatch";
 import { TSC_FORMAT } from "../scanners/formats.js";
 import {
   type AttributionBlockState,
@@ -43,11 +47,14 @@ import {
   type ProducerVersion,
   probeProducerVersion,
   readAttributionBlock,
+  readAttributionBlocks,
   refreshAttributionBlock,
+  refreshAttributionBlocks,
   runAttributionInitCommand,
   runProducerInitFlow,
   trialRunProducer,
   writeAttributionBlock,
+  writeAttributionBlocks,
 } from "./attribution-init.js";
 
 /**
@@ -81,8 +88,8 @@ export async function detectTsconfig(directory: string): Promise<string | null> 
  * Every tsconfig project visible from the directory: the root
  * `tsconfig.json`, root `tsconfig.*.json` siblings, and the same for
  * each declared workspace package. Relative POSIX paths, sorted,
- * deduplicated. A tree with more than one project cannot be served by
- * a single `-p`-pinned producer — the caller refuses it.
+ * deduplicated. Every project found becomes its own `-p`-pinned
+ * attribution block (plan 49 slice 4).
  *
  * Workspace membership comes from the root `package.json`
  * (`workspaces` array or `{ packages: [...] }` object form); any
@@ -96,8 +103,8 @@ export async function detectTsconfig(directory: string): Promise<string | null> 
  *
  * Configs that only serve as `extends` bases are not projects either:
  * a discovered config extended by another discovered config is shared
- * options, not an independent typecheck (counting it false-refuses
- * base-plus-main single-project trees as multi-project).
+ * options, not an independent typecheck (counting it would wire a
+ * phantom `-p` block for base-plus-main single-project trees).
  */
 export async function detectTsconfigProjects(directory: string): Promise<string[]> {
   const projects: string[] = [];
@@ -148,11 +155,11 @@ function isSiblingConfig(name: string): boolean {
  * multi-project tree into a false single-project write (the dangerous
  * direction). Only a strict-JSON-parseable target is demoted; JSONC
  * bases (comments, trailing commas — legal in tsconfig) keep their
- * vote and degrade to a loud refusal, never to blind wiring.
+ * vote and become a block of their own, never a guessed exclusion.
  * Unreadable configs keep their vote — detection degrades to today's
  * count, never to an exclusion. An exclusion that would empty the
- * list is discarded (an extends cycle is a broken tree; the refusal
- * path reports it loudly instead of wiring blind).
+ * list is discarded (an extends cycle is a broken tree; the full
+ * discovered list is wired instead of an empty guess).
  */
 async function excludeExtendsBases(directory: string, projects: string[]): Promise<string[]> {
   if (projects.length < 2) return projects;
@@ -237,7 +244,8 @@ async function extendsTargets(directory: string, rel: string): Promise<string[]>
 async function workspaceProjectDirs(directory: string): Promise<string[]> {
   const patterns = await workspacePatterns(directory);
   if (patterns.length === 0) return [];
-  const isMatch = picomatch(patterns);
+  const matchers = compileGlobMatchers(patterns);
+  const isMatch = (rel: string): boolean => matchers.some((m) => m.match(rel));
   // A globstar has no natural depth (packages/** matches packages/a/nested
   // below its own segment count) — bounding by the pattern's depth would
   // silently miss nested projects and fail open. Cap generously instead.
@@ -289,7 +297,7 @@ async function workspacePatterns(directory: string): Promise<string[]> {
   return workspaces.filter((p): p is string => typeof p === "string" && p.trim().length > 0);
 }
 
-/** Cap a project list for refusal wording. */
+/** Cap a project list for report wording. */
 function formatProjectList(projects: string[]): string {
   const shown = projects.slice(0, 10);
   const rest = projects.length - shown.length;
@@ -344,6 +352,37 @@ export async function refreshTscAttribution(
   plan: AttributionPlan,
 ): Promise<AttributionRefreshResult> {
   return refreshAttributionBlock(state, plan, "tsc");
+}
+
+/** Write a multi-entry block list — tsc front end over the shared writer. */
+export async function writeTscAttributionBlocks(
+  directory: string,
+  entries: Array<{ plan: AttributionPlan; active: boolean; reason?: string }>,
+): Promise<AttributionWriteResult> {
+  return writeAttributionBlocks(directory, entries, "tsc");
+}
+
+/** Read every wired entry — tsc front end over the shared reader. */
+export async function readTscAttributionBlocks(
+  directory: string,
+): Promise<
+  { entries: AttributionBlockState[]; list: boolean; configPath: string; json: boolean } | undefined
+> {
+  return readAttributionBlocks(directory, "tsc");
+}
+
+/** Re-sync a wired container — tsc front end over the shared re-sync. */
+export async function refreshTscAttributionBlocks(
+  directory: string,
+  wired: {
+    entries: AttributionBlockState[];
+    list: boolean;
+    configPath?: string;
+    json?: boolean;
+  },
+  attempts: Array<{ plan: AttributionPlan; trialOk: boolean }>,
+): Promise<AttributionRefreshResult> {
+  return refreshAttributionBlocks(directory, wired, attempts, "tsc");
 }
 
 /** Trial-run the exact producer string — tsc front end over the shared trial. */
@@ -405,18 +444,18 @@ export async function runTscInit(
           ],
         };
       }
-      // One producer, one project: a multi-project tree (per-package
-      // typechecks in a monorepo) cannot be served by a single
-      // `-p`-pinned command, and bare `tsc --noEmit` would typecheck
-      // files the per-package projects exclude. Refuse instead of
-      // wiring a scope the project's own typecheck disowns.
+      // Every discovered project gets its own `-p`-pinned block
+      // (plan 49 slice 4 supersedes the Phase-56 multi-project
+      // refusal): bare `tsc --noEmit` would typecheck files the
+      // per-package projects exclude, so no single producer string
+      // may stand in for the set.
       const projects = await detectTsconfigProjects(dir);
-      if (projects.length > 1) {
+      if (projects.length === 0) {
         return {
           ok: false as const,
           lines: [
-            `df-init-tsc: ${projects.length} tsconfig projects found ` +
-              `(${formatProjectList(projects)}) — a single producer can't cover them. Nothing written.`,
+            `df-init-tsc: no tsconfig project discovered in ${dir} — ` +
+              "looked for tsconfig.json, tsconfig.*.json siblings, and declared-workspace configs. Nothing written.",
           ],
         };
       }
@@ -424,7 +463,9 @@ export async function runTscInit(
         binary.prefix === "tsc"
           ? `tsc ${binary.version}`
           : `tsc ${binary.version} (via ${binary.prefix})`,
-        "project: tsconfig.json (wired with -p, so trial and gate share the scope)",
+        projects.length === 1
+          ? "project: tsconfig.json (wired with -p, so trial and gate share the scope)"
+          : `${projects.length} tsconfig projects (${formatProjectList(projects)}) — one -p block per project, so trial and gate share each scope`,
       ];
       // The recipe's wiring rule, asked only when it bites: a plain
       // commands.typecheck step running tsc fails on any error before the
@@ -443,11 +484,25 @@ export async function runTscInit(
       } catch {
         // Absent or broken config — the writability check reports it.
       }
+      // Identity is written only when N > 1 (direction §7): a later
+      // second project arrives via refresh re-discovery converting
+      // the shape, never via a behavior-changing first write.
+      const plans =
+        projects.length === 1
+          ? [buildTscAttributionPlan(binary.prefix, "tsconfig.json")]
+          : projects.map((project) => {
+              const dirName = posix.dirname(project);
+              return {
+                ...buildTscAttributionPlan(binary.prefix, project),
+                name: project,
+                ...(dirName === "." ? {} : { scope: dirName }),
+              };
+            });
       return {
         ok: true as const,
         lines,
         questions,
-        plan: buildTscAttributionPlan(binary.prefix, "tsconfig.json"),
+        plans,
       };
     },
   });
