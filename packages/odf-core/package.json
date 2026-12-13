@@ -40,7 +40,7 @@
     "df": "bin/df"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && npm run build:tui",
+    "build": "node ../../scripts/build-staging.mjs begin && tsc -p tsconfig.json --outDir dist.staging && npm run build:tui:staging && node ../../scripts/build-staging.mjs commit",
     "build:tui": "tsc -p tsconfig.tui.json --declaration --emitDeclarationOnly --noEmit false --outDir dist",
     "bench": "node bench/run.mjs",
     "pretypecheck": "npm run build",
@@ -57,7 +57,8 @@
     "lint:md": "markdownlint-cli2 --config ../../.markdownlint-cli2.jsonc \"**/*.md\"",
     "lint:dup": "jscpd --config ../../.jscpd.json src",
     "prepack": "cp ../../README.md ./README.md",
-    "dev:clean": "rm -rf ~/.cache/opencode/packages/opencode-dev-framework* && npm run build"
+    "dev:clean": "rm -rf ~/.cache/opencode/packages/opencode-dev-framework* && npm run build",
+    "build:tui:staging": "tsc -p tsconfig.tui.json --declaration --emitDeclarationOnly --noEmit false --outDir dist.staging"
   },
   "keywords": [
     "opencode",

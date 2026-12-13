@@ -37,6 +37,9 @@ jobs:
       - run: npm run typecheck --workspace opencode-dev-framework-attribution
       - run: npm run test --workspace opencode-dev-framework-attribution
       - run: npm run build --workspace opencode-dev-framework-attribution
+      # The host imports these built entries directly: a mixed-generation dist
+      # would otherwise ship as a silent "plugin failed to load" in every project.
+      - run: npm run verify:dist
       - run: npm run bench --workspace opencode-dev-framework -- --no-build
       # A green suite must never ship an uninstallable tarball: assert the
       # packed files per package.

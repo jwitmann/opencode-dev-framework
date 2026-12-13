@@ -5,6 +5,63 @@ startup, installation, rendering, and adapter-specific failures, use the
 [OpenCode](opencode.md#troubleshooting) or [DSH](dsh.md#troubleshooting)
 manual.
 
+## The framework does nothing at all (plugin not loaded)
+
+No constitution, no gate, no `/df-status` output, no framework log lines: the
+host never loaded the plugin. The host records that as a single line in its own
+log —
+
+```text
+level=WARN message="failed to load plugin" target=… cause="Cause([Die(SyntaxError: …)])"
+```
+
+— and runs without the framework, because a plugin that did not load cannot
+report anything itself. When the plugin is installed from a checkout you build,
+the usual cause is a `dist/` observed mid-rebuild: the host imports the built
+entry while `tsc` is still emitting it, sees a mixed-generation module graph, and
+the import fails.
+
+Diagnose from any directory with the doctor:
+
+```bash
+df doctor              # scan the OpenCode log directory
+df doctor --log <file> # scan one specific log file
+```
+
+It imports the built entry the way the host does and reports what the log says:
+
+- `build: BROKEN — …` — the built entry no longer imports (truncated file,
+  missing export). Fix: `npm run build` in the plugin checkout, then restart the
+  backend.
+- `host log: … last failure <time>: <cause>` — the log's own words. A live
+  example (v1.23.0, OpenCode v2.5.1, 2026-12-13):
+  `Cause([Die(SyntaxError: Export named 'DSH_SKILL_ROOTS' not found in module
+  '…/dist/core/installer.js'.)])` — exactly the mid-rebuild shape above.
+- `freshness: STALE` — sources newer than the build; rebuild before trusting the
+  session. `freshness: UNKNOWN` means `src/` exists but could not be walked
+  (permissions or I/O), never that freshness was verified.
+- `loaded: no runtime snapshot in …` — the build loads, but the plugin has never
+  booted for that directory (see
+  [OpenCode](opencode.md#framework-never-fires-in-this-project-works-in-another)).
+
+Exit codes: `0` loadable, `1` broken build or a failure newer than the last
+successful load, `2` usage error. A failure that predates the last successful
+load is history — a rebuild already recovered it, so it does not fail the check.
+
+`npm run build` itself ends by importing every exported built entry (verified
+2026-12-13 on this repo: a truncated `dist/core/rules.js` fails the build with
+`verify-dist: … cannot load` and exit 1), so a mixed-generation build fails at
+build time instead of turning into a silent runtime absence. CI runs the same
+check after both workspace builds.
+
+The build is also atomic: `tsc` emits into `dist.staging`, the staged entries
+are imported and checked, and only a verified tree is renamed over `dist/`
+(`scripts/build-staging.mjs`). A host watching `dist/` therefore never sees a
+half-written module — the failure mode behind `Unexpected end of file` and
+`Export named … not found` lines in your log while a rebuild was running. A
+staged tree that does not import is discarded and the previous `dist/` stays in
+place, so a broken build cannot leave a package unloadable.
+
 ## Diagnosing a red tree without triggering fixes
 
 Under `standard`/`strict`, a red tree at the completion boundary continues the
@@ -106,6 +163,44 @@ fresh after the final edit. While review is unmet, gate commands are deferred
 (their status is unknown, stated as such): fix the review first, and the gate
 runs the commands on the next evaluation. Command failures remain separate: fix
 red typecheck or tests before finalizing the review.
+
+## Plugin loaded but nothing happens (broken or stale build)
+
+A session can run with no constitution, no guardrails, and no gate while
+nothing inside the session says so. The host imports the plugin's built
+entry (`dist/…`) directly and reloads it when files change, so a build that
+is truncated mid-write, or that interleaves two generations, makes the
+import fail — the host logs one line and continues without the plugin. A
+plugin that failed to load cannot report anything itself: its hooks never
+ran. Diagnose from outside the session:
+
+```bash
+df doctor
+```
+
+It imports the built entry the way the host does, compares `dist/` against
+`src/` (a checkout-only check), prints the target project's runtime
+snapshot, and scans the host log for load/failure lines naming the package.
+Exit 1 means the build is broken or the last load failed. The same evidence
+by hand:
+
+```bash
+grep 'failed to load plugin' ~/.local/share/opencode/log/opencode.log \
+  | grep -i opencode-dev-framework
+```
+
+The cause is almost always the build: `SyntaxError: Export named … not
+found`, `Unexpected end of file`, or `Cannot load …` in the `cause=` field.
+Rebuild (or reinstall the package), then restart the session — a host that
+booted without the plugin stays inert until its next boot.
+
+While developing a checkout, the host watches `dist/**` and re-imports on
+every file event, so a reload that lands mid-`tsc` sees a mixed generation.
+`npm run build` therefore ends by importing every built entry
+(`verify-dist`): that class of breakage fails the build instead of turning
+into a silent runtime failure. The log scan is shaped for the OpenCode log;
+on DSH and Pi it yields an empty history, while the build and freshness
+checks still apply.
 
 ## Logs and diagnostics
 

@@ -38,6 +38,14 @@ reviewed like code, including the `reason` on each entry. Same operation
 from the harness: `/df-baseline` prints, `/df-baseline --write` and
 `/df-baseline --prune` act.
 
+`df doctor [dir]` answers "is the installed build actually loadable?" from
+outside the session: it imports the built entry the way the host does,
+compares `dist/` against `src/` (a checkout-only check), reports the target
+project's runtime snapshot, and scans the host log for plugin-load failures
+naming this package. It exits 1 when the build cannot import or the last
+load failed, and 0 otherwise. `--log <file>` overrides the scanned log.
+See [Troubleshooting](troubleshooting.md) for the failure it diagnoses.
+
 ## Project setup and drift
 
 `df-init` performs per-project setup: scaffold the bundled agents, skills, and

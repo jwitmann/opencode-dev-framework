@@ -25,7 +25,8 @@
       "packages/*/tests/**/*.ts",
       "packages/*/bench/**/*.mjs",
       "packages/*/vitest.config.ts",
-      "packages/*/tui.tsx"
+      "packages/*/tui.tsx",
+      "scripts/**/*.mjs"
     ]
   }
 }

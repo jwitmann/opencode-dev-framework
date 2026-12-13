@@ -50,6 +50,26 @@ export interface LogPathInput {
 }
 
 /**
+ * User data base directory: `%LOCALAPPDATA%` on Windows, else the XDG data
+ * home (an absolute `XDG_DATA_HOME`, otherwise `~/.local/share` — empty or
+ * relative XDG values count as unset per the XDG basedir spec). `null` when
+ * no base is known; callers decide their fallback. Shared so framework
+ * state and host-log lookups follow one user-data policy.
+ */
+export function resolveDataHome(input: LogPathInput = {}): string | null {
+  const platform = input.platform ?? process.platform;
+  const env = input.env ?? process.env;
+  if (platform === "win32") {
+    const localAppData = env.LOCALAPPDATA;
+    return localAppData !== undefined && localAppData !== "" ? localAppData : null;
+  }
+  const home = input.home !== undefined ? input.home : safeHomedir();
+  const xdg = env.XDG_DATA_HOME;
+  if (xdg !== undefined && isAbsolute(xdg)) return xdg;
+  return home !== null ? join(home, ".local", "share") : null;
+}
+
+/**
  * Resolve the user-level default log file. Pure given explicit
  * inputs (production passes the real ones). `null` only when no
  * home directory is known AND tmp is unavailable — vanishingly
@@ -59,11 +79,11 @@ export interface LogPathInput {
  */
 export function resolveDefaultLogFile(input: LogPathInput = {}): string | null {
   const platform = input.platform ?? process.platform;
-  const env = input.env ?? process.env;
   const home = input.home !== undefined ? input.home : safeHomedir();
   if (platform === "win32") {
-    if (env.LOCALAPPDATA) {
-      return join(env.LOCALAPPDATA, LOG_DIR_NAME, LOG_FILE_NAME);
+    const base = resolveDataHome(input);
+    if (base !== null) {
+      return join(base, LOG_DIR_NAME, LOG_FILE_NAME);
     }
     // No LOCALAPPDATA: fall through to tmp, not a Unix-style home path.
     const winTmp = input.tmp ?? safeTmpdir();
@@ -73,12 +93,11 @@ export function resolveDefaultLogFile(input: LogPathInput = {}): string | null {
     return join(home, "Library", "Logs", LOG_FILE_NAME);
   }
   if (home) {
-    // Empty counts as unset and relative as invalid (XDG basedir spec);
-    // either would otherwise land the log relative to CWD — possibly
-    // inside the repo, where it would poison the change tracker.
-    const xdg = env.XDG_DATA_HOME;
-    const base = xdg && isAbsolute(xdg) ? xdg : join(home, ".local", "share");
-    return join(base, LOG_DIR_NAME, LOG_FILE_NAME);
+    // Shared base policy (absolute-only XDG, else ~/.local/share): a log
+    // relative to CWD could land inside the repo, where it would poison
+    // the change tracker.
+    const base = resolveDataHome(input);
+    return base !== null ? join(base, LOG_DIR_NAME, LOG_FILE_NAME) : null;
   }
   const tmp = input.tmp ?? safeTmpdir();
   return tmp ? join(tmp, LOG_DIR_NAME, LOG_FILE_NAME) : null;

@@ -30,7 +30,7 @@
     "cordis.patch.yml"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "node ../../scripts/build-staging.mjs begin && tsc -p tsconfig.json --outDir dist.staging && node ../../scripts/build-staging.mjs commit",
     "prebuild": "npm run build --workspace opencode-dev-framework",
     "pretypecheck": "npm run build --workspace opencode-dev-framework",
     "typecheck": "tsc --noEmit -p tsconfig.json",

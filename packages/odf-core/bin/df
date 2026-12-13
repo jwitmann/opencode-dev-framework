@@ -2,32 +2,52 @@
 // df — opencode-dev-framework CLI installer.
 // Scaffold project-level agents, skills, local rules, and config into a repo.
 
-import { readFile } from "node:fs/promises";
-import { dirname, isAbsolute, join } from "node:path";
+import { readdir, readFile, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import {
-  buildWizardBrief,
-  DSH_SKILL_ROOTS,
-  ensureBaselineGitignore,
-  formatBriefSkipped,
-  formatTrialRun,
-  formatWizardBrief,
-  frameworkHygieneStatus,
-  installTemplates,
-  mirrorSkillsToDsh,
-  resolveTargetDir,
-  setProfileInFile,
-  statusTemplates,
-  trialRunDetectedCommands,
-  writeDetectedConfig,
-} from "../dist/core/installer.js";
-import { detectProject } from "../dist/core/detect.js";
-import { existingConfigPath } from "../dist/core/config.js";
-import { runBaselineCommand } from "../dist/core/commands.js";
-import { renderRuntimeStatusLine } from "../dist/core/format-status.js";
-import { readRuntimeStatus } from "../dist/core/runtime-status.js";
-import { installDshProfile } from "../dist/core/install-dsh.js";
-import { runCommand } from "../dist/core/host.js";
+
+/**
+ * dist/ modules load lazily and together: they are the build this CLI
+ * ships, so a static import would abort the whole CLI — including
+ * `df doctor` — before any command ran, leaving a broken build
+ * undiagnosable. `df help` and `df version` never touch them.
+ */
+let coreModules;
+function loadCore() {
+  coreModules ??= Promise.all([
+    import("../dist/core/installer.js"),
+    import("../dist/core/detect.js"),
+    import("../dist/core/config.js"),
+    import("../dist/core/commands.js"),
+    import("../dist/core/format-status.js"),
+    import("../dist/core/runtime-status.js"),
+    import("../dist/core/install-dsh.js"),
+    import("../dist/core/dist-health.js"),
+    import("../dist/core/host.js"),
+  ])
+    .then(([installer, detect, config, commands, formatStatus, runtimeStatus, installDsh, distHealth, host]) => ({
+      installer,
+      detect,
+      config,
+      commands,
+      formatStatus,
+      runtimeStatus,
+      installDsh,
+      distHealth,
+      host,
+    }))
+    .catch((error) => {
+      // Reset the cache: a rejected promise must not poison a later attempt
+      // in the same process (a retry would otherwise fail with a stale error).
+      coreModules = undefined;
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `cannot load the built plugin modules: ${message}\nThe build is stale or broken — run \`npm run build\` in the plugin checkout, then retry.`,
+      );
+    });
+  return coreModules;
+}
 
 async function getVersion() {
   const packagePath = join(dirname(fileURLToPath(import.meta.url)), "..", "package.json");
@@ -43,6 +63,10 @@ Usage:
   df profile <name> [dir]  Set profile to off, advisory, standard, or strict
   df status [dir]      Show template drift, framework hygiene, and whether the
                        server plugin has loaded for this directory (runtime snapshot)
+  df doctor [dir]      Check that the built plugin can load (dist import, dist vs
+                       src freshness) and scan the host log for plugin-load
+                       failures; exits 1 when the build is broken or the last
+                       load failed. --log <file> overrides the scanned log
   df baseline [dir]    Print proposed failure-baseline entries as JSON
   df baseline --write [dir]  Merge proposed entries into the baseline file
   df baseline --prune [dir]  Remove stale entries from the baseline file
@@ -91,12 +115,22 @@ function formatList(label, files) {
 }
 
 function flagValue(args, flag) {
+  const inline = args.find((arg) => arg.startsWith(`${flag}=`));
+  if (inline !== undefined) {
+    const value = inline.slice(flag.length + 1);
+    return value.length > 0 && !value.startsWith("--") ? value : undefined;
+  }
   const index = args.indexOf(flag);
   if (index === -1 || index + 1 >= args.length) {
     return undefined;
   }
   const value = args[index + 1];
   return value.startsWith("--") ? undefined : value;
+}
+
+/** True when the flag is present at all (so a missing value can be reported). */
+function flagPresent(args, flag) {
+  return args.includes(flag) || args.some((arg) => arg.startsWith(`${flag}=`));
 }
 
 async function runInstallDsh(args) {
@@ -124,7 +158,8 @@ the npm package spec; --dist points at a local build instead.`);
       ? false
       : "auto";
   try {
-    const result = await installDshProfile({
+    const { installDsh } = await loadCore();
+    const result = await installDsh.installDshProfile({
       profile,
       dshHome: flagValue(args, "--dsh-home"),
       dshBin: flagValue(args, "--dsh-bin") ?? "dsh",
@@ -148,6 +183,210 @@ the npm package spec; --dist points at a local build instead.`);
     console.error(`df install-dsh failed: ${error instanceof Error ? error.message : error}`);
     process.exitCode = 1;
   }
+}
+
+/**
+ * Check that the build this CLI ships can load, and whether the host's log
+ * shows it failing. A plugin that failed to load cannot report anything
+ * itself (its hooks never ran), so this runs outside the plugin: it imports
+ * the built entry the way the host does, compares the build against `src/`,
+ * reports the target project's runtime snapshot, and scans the host log for
+ * load-failure lines naming this package.
+ */
+async function runDoctor(args) {
+  if (args.includes("--help") || args.includes("-h")) {
+    console.log(`df doctor [dir] [--log <file>]
+
+Check that the built plugin can load and scan the host log for load
+failures. Exits 1 when the build is broken or the last load failed.
+--log overrides the scanned log (default: the OpenCode log directory,
+$XDG_DATA_HOME/opencode/log).`);
+    return;
+  }
+  // `--log <file>` takes a value: skip it so the value is never misread
+  // as the `[dir]` positional (which would point the snapshot lookup at
+  // a log file).
+  const positional = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const token = args[index];
+    if (token === "--log") {
+      index += 1;
+      continue;
+    }
+    if (token.startsWith("--")) continue;
+    positional.push(token);
+  }
+  const logFlag = flagValue(args, "--log");
+  if (flagPresent(args, "--log") && logFlag === undefined) {
+    console.error("df doctor: --log needs a file path (--log <file> or --log=<file>)");
+    process.exitCode = 2;
+    return;
+  }
+  const packageDir = dirname(dirname(fileURLToPath(import.meta.url)));
+  const companionDirs = [
+    join(dirname(packageDir), "odf-attribution"),
+    join(dirname(packageDir), "opencode-dev-framework-attribution"),
+  ];
+  const companionDir = (await firstExistingDir(companionDirs)) ?? companionDirs[0];
+  const problems = [];
+  let distHealth;
+  let logScan;
+  let resolveTargetDir;
+  try {
+    distHealth = await import("../dist/core/dist-health.js");
+    // The log grammar is the OpenCode adapter's: core stays host-agnostic.
+    logScan = await import("../dist/adapters/opencode/log-scan.js");
+    ({ resolveTargetDir } = await import("../dist/core/installer.js"));
+  } catch (error) {
+    console.log(`df doctor — ${packageDir}`);
+    console.log(`  build:      BROKEN — ${error instanceof Error ? error.message : error}`);
+    console.log("              fix: npm run build (in the plugin checkout)");
+    console.log("verdict: build is broken — the host loads no plugin until it is rebuilt");
+    process.exitCode = 1;
+    return;
+  }
+  const targetDir = resolveTargetDir(positional[0]);
+  console.log(`df doctor — ${packageDir}`);
+  const imports = await distHealth.checkDistImports(packageDir);
+  if (imports.ok) {
+    console.log(`  build:      imports cleanly (${imports.entry})`);
+  } else {
+    console.log(`  build:      BROKEN — ${imports.error}`);
+    console.log("              fix: npm run build");
+    problems.push("build");
+  }
+
+  if (await pathExists(join(companionDir, "package.json"))) {
+    const companion = await distHealth.checkDistImports(companionDir);
+    if (companion.ok) {
+      console.log(`  companion:  imports cleanly (${companion.entry})`);
+    } else {
+      console.log(`  companion:  BROKEN — ${companion.error}`);
+      problems.push("companion");
+    }
+  }
+
+  const freshness = await distHealth.checkDistFreshness(packageDir);
+  if (!freshness.applicable) {
+    console.log("  freshness:  n/a (installed package, no src/ tree)");
+  } else if (freshness.unreadable) {
+    console.log("  freshness:  UNKNOWN — src/ exists but could not be walked (permissions or I/O)");
+  } else if (freshness.stale) {
+    console.log(`  freshness:  STALE — source newer than build (${freshness.newestSource?.file})`);
+    console.log("              rebuild before trusting this session");
+  } else {
+    console.log("  freshness:  build is newer than src");
+  }
+
+  let readRuntimeStatus = null;
+  try {
+    ({ readRuntimeStatus } = await import("../dist/core/runtime-status.js"));
+  } catch {
+    // A broken runtime-status module is already reported by the build
+    // check above; the snapshot line just states it is unavailable.
+  }
+  const snapshot = readRuntimeStatus === null ? null : await readRuntimeStatus(targetDir);
+  if (readRuntimeStatus === null) {
+    console.log("  loaded:     unavailable (dist/core/runtime-status.js did not import)");
+  } else if (snapshot === null) {
+    console.log(`  loaded:     no runtime snapshot in ${targetDir} (plugin has not booted here)`);
+  } else {
+    const age = Math.round((Date.now() - Date.parse(snapshot.updatedAt)) / 60_000);
+    console.log(
+      `  loaded:     snapshot ${age}m old — v${snapshot.frameworkVersion}, idle via ${snapshot.idleHookVia}, continuation ${snapshot.continuation}`,
+    );
+  }
+
+  const history = await logScan.scanPluginLoadHistory(
+    await hostLogCandidates(logFlag),
+    packageDir,
+  );
+  if (history.scanned.length === 0) {
+    console.log(
+      logFlag !== undefined
+        ? `  host log:   not found (${logFlag})`
+        : "  host log:   no log found (pass --log <file> to point at one)",
+    );
+  } else {
+    console.log(
+      `  host log:   ${history.loads} load(s), ${history.failures} failure(s) across ${history.scanned.length} file(s)`,
+    );
+    if (history.loads === 0 && history.failures === 0 && history.otherPlugins > 0) {
+      // Do not let an unmatched grammar read as "the plugin loaded fine".
+      console.log(
+        `              ${history.otherPlugins} plugin line(s) name other plugins — none matched this package's name or path`,
+      );
+    }
+    if (history.lastFailure !== undefined) {
+      console.log(`              last failure ${history.lastFailure.at}: ${truncateLine(history.lastFailure.cause ?? "no cause")}`);
+    }
+    if (history.lastLoad !== undefined) {
+      console.log(`              last load    ${history.lastLoad.at}`);
+    }
+  }
+
+  // A failure newer than the last successful load means the plugin is
+  // currently absent; an older one means a rebuild already recovered it.
+  const failureAhead =
+    history.lastFailure !== undefined &&
+    (history.lastLoad === undefined || Date.parse(history.lastFailure.at) > Date.parse(history.lastLoad.at));
+  if (problems.length > 0) {
+    console.log("verdict: build is broken — the host loads no plugin until it is rebuilt");
+    process.exitCode = 1;
+  } else if (failureAhead) {
+    console.log("verdict: last plugin load FAILED — rebuild, then restart the session");
+    process.exitCode = 1;
+  } else {
+    console.log("verdict: plugin build is loadable");
+  }
+}
+
+async function pathExists(path) {
+  try {
+    await stat(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** First candidate directory that holds a package manifest, else undefined. */
+async function firstExistingDir(candidates) {
+  for (const candidate of candidates) {
+    if (await pathExists(join(candidate, "package.json"))) return candidate;
+  }
+  return undefined;
+}
+
+function truncateLine(text, limit = 160) {
+  const oneLine = text.split("\n")[0];
+  return oneLine.length > limit ? `${oneLine.slice(0, limit)}…` : oneLine;
+}
+
+/** Host log files to scan: --log wins, else the OpenCode log directory. */
+async function hostLogCandidates(logFlag) {
+  if (logFlag !== undefined) {
+    return [isAbsolute(logFlag) ? logFlag : resolve(logFlag)];
+  }
+  const dataHome = process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share");
+  const logDir = join(dataHome, "opencode", "log");
+  let names;
+  try {
+    names = await readdir(logDir);
+  } catch {
+    return [];
+  }
+  const files = [];
+  for (const name of names.filter((entry) => entry.endsWith(".log"))) {
+    const path = join(logDir, name);
+    try {
+      files.push({ path, mtimeMs: (await stat(path)).mtimeMs });
+    } catch {
+      // Vanished between readdir and stat: skip.
+    }
+  }
+  const newest = files.sort((left, right) => right.mtimeMs - left.mtimeMs).slice(0, 3);
+  return newest.map((file) => file.path);
 }
 
 /**
@@ -268,7 +507,8 @@ async function main() {
 
   if (command === "profile") {
     const profile = positional[0];
-    const profileDir = resolveTargetDir(positional[1]);
+    const { config, installer } = await loadCore();
+    const profileDir = installer.resolveTargetDir(positional[1]);
     const valid = ["off", "advisory", "standard", "strict"];
     if (!profile || !valid.includes(profile)) {
       console.error(`Invalid profile: ${profile ?? "(missing)"}`);
@@ -279,14 +519,19 @@ async function main() {
     // New file only when no config exists under any supported name; an
     // established deployment is edited in place, never shadowed.
     const fresh = join(profileDir, ".dev-framework.yml");
-    const configPath = existingConfigPath(profileDir) ?? fresh;
-    await setProfileInFile(configPath, profile);
+    const configPath = config.existingConfigPath(profileDir) ?? fresh;
+    await installer.setProfileInFile(configPath, profile);
     console.log(`Profile set to "${profile}" in ${configPath}`);
     return;
   }
 
   if (command === "install-dsh") {
     await runInstallDsh(args.slice(1));
+    return;
+  }
+
+  if (command === "doctor") {
+    await runDoctor(args.slice(1));
     return;
   }
 
@@ -298,13 +543,14 @@ async function main() {
       process.exitCode = 1;
       return;
     }
-    const baselineDir = resolveTargetDir(positional[0]);
+    const { commands, host, installer } = await loadCore();
+    const baselineDir = installer.resolveTargetDir(positional[0]);
     let action = "print";
     if (write) action = "write";
     else if (prune) action = "prune";
-    const result = await runBaselineCommand({
+    const result = await commands.runBaselineCommand({
       directory: baselineDir,
-      run: runCommand,
+      run: host.runCommand,
       action,
     });
     if (result.isError) {
@@ -332,7 +578,8 @@ async function main() {
     }
   }
 
-  const targetDir = resolveTargetDir(positional[0]);
+  const core = await loadCore();
+  const targetDir = core.installer.resolveTargetDir(positional[0]);
 
   // Detection-driven init commands share one dispatch (review
   // batch E): command -> companion run*Init entry. The manual
@@ -353,7 +600,7 @@ async function main() {
       process.exitCode = 1;
       return;
     }
-    const outcome = await init[detectionRun](targetDir, runCommand, {
+    const outcome = await init[detectionRun](targetDir, core.host.runCommand, {
       refresh: flags.has("--refresh"),
     });
     printInitOutcome(outcome);
@@ -375,9 +622,11 @@ async function main() {
     const rest = args.slice(1);
     const guessedPositional = rest.find((token) => !token.startsWith("--"));
     let init = await loadCompanionInit(
-      guessedPositional !== undefined ? resolveTargetDir(guessedPositional) : resolveTargetDir(undefined),
+      guessedPositional !== undefined
+        ? core.installer.resolveTargetDir(guessedPositional)
+        : core.installer.resolveTargetDir(undefined),
     );
-    init ??= await loadCompanionInit(resolveTargetDir(undefined));
+    init ??= await loadCompanionInit(core.installer.resolveTargetDir(undefined));
     if (init === undefined) {
       console.error(
         "df init-manual requires the opencode-dev-framework-attribution companion plugin; install it and re-run.",
@@ -411,7 +660,7 @@ async function main() {
       process.exitCode = 1;
       return;
     }
-    const manualTargetDir = resolveTargetDir(positionals[0]);
+    const manualTargetDir = core.installer.resolveTargetDir(positionals[0]);
     let parsed;
     try {
       parsed = init.parseManualInitArgTokens(flagTokens);
@@ -420,7 +669,7 @@ async function main() {
       process.exitCode = 1;
       return;
     }
-    const outcome = await init.runManualInit(manualTargetDir, runCommand, {
+    const outcome = await init.runManualInit(manualTargetDir, core.host.runCommand, {
       refresh: parsed.refresh,
       manual: parsed.manual,
     });
@@ -435,7 +684,7 @@ async function main() {
   }
 
   if (command === "status") {
-    const status = await statusTemplates(targetDir);
+    const status = await core.installer.statusTemplates(targetDir);
     console.log(`Template status for ${targetDir}:`);
     for (const line of [
       ...formatList("Missing", status.missing),
@@ -444,22 +693,22 @@ async function main() {
     ]) {
       console.log(line);
     }
-    const hygiene = await frameworkHygieneStatus(targetDir);
+    const hygiene = await core.installer.frameworkHygieneStatus(targetDir);
     if (!hygiene.gitignore) {
       console.log("Framework dir: .dev-framework/.gitignore missing — run `df init` to heal");
     }
-    for (const line of renderRuntimeStatusLine(await readRuntimeStatus(targetDir))) {
+    for (const line of core.formatStatus.renderRuntimeStatusLine(await core.runtimeStatus.readRuntimeStatus(targetDir))) {
       console.log(line);
     }
     return;
   }
 
-  const result = await installTemplates(targetDir, {
+  const result = await core.installer.installTemplates(targetDir, {
     overwriteExisting: flags.has("--overwrite-existing"),
     skipExisting: flags.has("--skip-existing"),
   });
 
-  const configResult = await writeDetectedConfig(targetDir, {
+  const configResult = await core.installer.writeDetectedConfig(targetDir, {
     overwriteExisting: flags.has("--overwrite-existing"),
     skipExisting: flags.has("--skip-existing"),
   });
@@ -473,12 +722,12 @@ async function main() {
     console.log(line);
   }
   console.log(`\nConfig: ${configResult.action}`);
-  const baselineGitignore = await ensureBaselineGitignore(targetDir);
+  const baselineGitignore = await core.installer.ensureBaselineGitignore(targetDir);
   if (baselineGitignore === "created") {
     console.log("Created .dev-framework/.gitignore (baseline allowlist)");
   }
   if (flags.has("--dsh")) {
-    const mirror = await mirrorSkillsToDsh(targetDir, DSH_SKILL_ROOTS[0], {
+    const mirror = await core.installer.mirrorSkillsToDsh(targetDir, core.installer.DSH_SKILL_ROOTS[0], {
       overwriteExisting: flags.has("--overwrite-existing"),
       skipExisting: flags.has("--skip-existing"),
     });
@@ -493,18 +742,18 @@ async function main() {
   }
   if (flags.has("--wizard")) {
     try {
-      const brief = await buildWizardBrief(targetDir, runCommand);
-      for (const line of ["", ...formatWizardBrief(brief)]) {
+      const brief = await core.installer.buildWizardBrief(targetDir, core.host.runCommand);
+      for (const line of ["", ...core.installer.formatWizardBrief(brief)]) {
         console.log(line);
       }
     } catch (error) {
-      console.log(`\n${formatBriefSkipped(error)}`);
+      console.log(`\n${core.installer.formatBriefSkipped(error)}`);
     }
   } else if (configResult.action === "created" || configResult.action === "overwritten") {
     try {
-      const { commands } = detectProject(targetDir);
-      const trial = await trialRunDetectedCommands(targetDir, commands, runCommand);
-      for (const line of ["", ...formatTrialRun(trial)]) {
+      const { commands } = core.detect.detectProject(targetDir);
+      const trial = await core.installer.trialRunDetectedCommands(targetDir, commands, core.host.runCommand);
+      for (const line of ["", ...core.installer.formatTrialRun(trial)]) {
         console.log(line);
       }
     } catch (error) {

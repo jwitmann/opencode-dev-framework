@@ -25,11 +25,24 @@ Node-only APIs, standard ESM imports. Unit tests use a stubbed
 
 ## Local loop
 
-Build from the checkout with `npm run build` after source changes. Adapter
-mounting, reload, cache/service restart, and local profile wiring are documented
-in the [OpenCode](../user/opencode.md#mount) and [DSH](../user/dsh.md#mount)
-manuals. Use the relevant adapter's troubleshooting section when a rebuilt
-checkout does not change runtime behavior.
+Build from the checkout with `npm run build` after source changes. The build is
+atomic by construction: `tsc` emits into `dist.staging`, every exported entry is
+imported and checked there, and only then is the tree renamed over `dist/`
+(`scripts/build-staging.mjs`). A live host watches `dist/`, so emitting in place
+would expose it to a half-written module graph — the "failed to load plugin"
+WARN, or a TUI error about a missing export. A failed emit or a staged tree that
+does not import leaves the current `dist/` exactly as it was, so a broken build
+never becomes a broken runtime.
+
+`npm run verify:dist` (the last step of the root build) re-checks the swapped
+tree: every exported JS entry must import, the root export must be a V2 plugin
+definition, and `tui.tsx`'s named imports must exist in the built modules they
+name. CI runs the same check after both workspace builds.
+
+Adapter mounting, reload, cache/service restart, and local profile wiring are
+documented in the [OpenCode](../user/opencode.md#mount) and
+[DSH](../user/dsh.md#mount) manuals. Use the relevant adapter's troubleshooting
+section when a rebuilt checkout does not change runtime behavior.
 
 ## Golden tests and benchmarks
 

@@ -7,7 +7,8 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "npm run build --workspace opencode-dev-framework && npm run build --workspace opencode-dev-framework-attribution",
+    "build": "npm run build --workspace opencode-dev-framework && npm run build --workspace opencode-dev-framework-attribution && npm run verify:dist",
+    "verify:dist": "node scripts/verify-dist.mjs",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "lint": "biome lint .",

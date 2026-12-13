@@ -267,32 +267,43 @@ npm run build
 Plugin code runs in the shared `opencode serve` backend, not in your terminal or
 TUI process. Restarting the client alone reuses the old server, so a rebuilt
 `dist/` sits unread. After every plugin upgrade or rebuild, restart the serve
-backend so new and continued sessions pick up the new code.
+backend so new and continued sessions pick up the new code. (Building is safe
+while a host is running — the build swaps in a verified tree and never exposes a
+half-written module — but the running process keeps the code it booted with.)
 
 ### Framework never fires in this project (works in another)
 
 Sessions in this project show no constitution, no gate, and no framework log
-lines — while the same setup works in a different project. The usual cause is
-the shared `opencode serve` backend: it loads plugins for the directory it was
-started from, and sessions attached to it from other directories never load
-this project's plugin at all (there is no error anywhere, because no framework
-code runs). A TUI left running from project A is the most common way this
-backend comes to exist; a headless `opencode run` in project B then silently
-runs without the framework, and rebuilding or restarting the client changes
-nothing.
-
-Diagnose from the project directory:
+lines — while the same setup works in a different project. Two causes look
+identical from inside a session, and `df doctor` separates them:
 
 ```bash
-df status            # "Runtime: no snapshot recorded for this directory" confirms
-                     # the plugin has never loaded here through the running backend
-opencode api get "/api/plugin?location[directory]=/path/to/project"
+df doctor            # build import check + the host log's own load history
+df status            # "Runtime: no snapshot recorded for this directory" = never booted here
 ```
 
-Fix by giving this project its own backend: start OpenCode from this project
-directory (its backend then loads this project's plugins), or restart the
-shared backend from here. For headless runs, `--standalone` spawns a private
-server for the current directory and is the reliable form:
+- **The build did not load.** The backend imports the plugin's built entry on
+  boot and on file changes; if that import fails, it logs one
+  `failed to load plugin` line and runs without the framework. `df doctor` prints
+  that line's cause and exits 1 (details:
+  [troubleshooting](troubleshooting.md#the-framework-does-nothing-at-all-plugin-not-loaded)).
+- **This directory has not booted the plugin.** A backend serves each
+  directory's location separately and boots its plugins the first time a session
+  attaches from there; until then there is no runtime snapshot and nothing is
+  logged about this project.
+
+The location model is per directory, not per backend start: attaching from
+another directory boots that directory's own plugins against the shared service.
+Verified 2026-12-13 (v1.23.0, OpenCode v2.5.1) on three attach paths — explicit
+`--server`, the default background service, and evict-then-reattach after
+`DELETE /api/debug/location` — each booted the non-startup directory and loaded
+the plugin there. What does not survive is a plugin *process* restart: a backend
+serves the code loaded at boot, so a rebuild is picked up only by a fresh boot
+(or the hot-reload of an already-booted location), not by restarting the client
+(see [Rebuilt but behavior unchanged](#rebuilt-but-behavior-unchanged)).
+
+For headless runs, `--standalone` spawns a private server for the current
+directory and is the most predictable form:
 
 ```bash
 opencode run --standalone --model <model> --agent build "<task>"
