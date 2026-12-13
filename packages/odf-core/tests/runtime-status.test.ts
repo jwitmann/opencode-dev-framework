@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { renderRuntimeStatus } from "../src/core/format-status";
+import { renderRuntimeStatus, renderRuntimeStatusLine } from "../src/core/format-status";
 import {
   claimSnapshotGeneration,
   invalidateFrameworkVersionCache,
@@ -367,5 +367,35 @@ describe("renderRuntimeStatus", () => {
         templates: { state: "empty", current: 0, total: 10, refresh: 0, add: 10 },
       }),
     ).toContain("Templates: not installed — run /df-init");
+  });
+});
+
+describe("renderRuntimeStatusLine", () => {
+  const base: RuntimeStatus = {
+    frameworkVersion: "1.23.0",
+    idleHookVia: "experimental.idle",
+    continuation: "armed",
+    updatedAt: "2026-12-13T10:32:32.000Z",
+  };
+
+  it("renders version, snapshot time, and hook on one line", () => {
+    expect(renderRuntimeStatusLine(base)).toEqual([
+      "Runtime: framework v1.23.0 (snapshot as of 2026-12-13T10:32:32.000Z; idle hook: experimental.idle)",
+    ]);
+  });
+
+  it("renders the no-hook case as fallback-only", () => {
+    expect(renderRuntimeStatusLine({ ...base, idleHookVia: "none" })[0]).toContain(
+      "idle hook: none (event-subscribe fallback only)",
+    );
+  });
+
+  it("renders absent as not-loaded with the shared-backend hint, never a verdict", () => {
+    const lines = renderRuntimeStatusLine(null);
+    const text = lines.join("\n");
+    expect(lines[0]).toContain("no snapshot recorded for this directory");
+    expect(text).toContain("shared opencode");
+    expect(text).toContain("backend started from another project");
+    expect(text).toContain("--standalone");
   });
 });

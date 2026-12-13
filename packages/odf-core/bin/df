@@ -24,6 +24,8 @@ import {
 import { detectProject } from "../dist/core/detect.js";
 import { existingConfigPath } from "../dist/core/config.js";
 import { runBaselineCommand } from "../dist/core/commands.js";
+import { renderRuntimeStatusLine } from "../dist/core/format-status.js";
+import { readRuntimeStatus } from "../dist/core/runtime-status.js";
 import { installDshProfile } from "../dist/core/install-dsh.js";
 import { runCommand } from "../dist/core/host.js";
 
@@ -39,7 +41,8 @@ function printHelp() {
 Usage:
   df init [dir]        Scaffold templates into a project (default: cwd)
   df profile <name> [dir]  Set profile to off, advisory, standard, or strict
-  df status [dir]      Show which template files are missing/present/different
+  df status [dir]      Show template drift, framework hygiene, and whether the
+                       server plugin has loaded for this directory (runtime snapshot)
   df baseline [dir]    Print proposed failure-baseline entries as JSON
   df baseline --write [dir]  Merge proposed entries into the baseline file
   df baseline --prune [dir]  Remove stale entries from the baseline file
@@ -444,6 +447,9 @@ async function main() {
     const hygiene = await frameworkHygieneStatus(targetDir);
     if (!hygiene.gitignore) {
       console.log("Framework dir: .dev-framework/.gitignore missing — run `df init` to heal");
+    }
+    for (const line of renderRuntimeStatusLine(await readRuntimeStatus(targetDir))) {
+      console.log(line);
     }
     return;
   }

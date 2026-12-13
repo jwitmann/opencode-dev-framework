@@ -269,6 +269,35 @@ TUI process. Restarting the client alone reuses the old server, so a rebuilt
 `dist/` sits unread. After every plugin upgrade or rebuild, restart the serve
 backend so new and continued sessions pick up the new code.
 
+### Framework never fires in this project (works in another)
+
+Sessions in this project show no constitution, no gate, and no framework log
+lines — while the same setup works in a different project. The usual cause is
+the shared `opencode serve` backend: it loads plugins for the directory it was
+started from, and sessions attached to it from other directories never load
+this project's plugin at all (there is no error anywhere, because no framework
+code runs). A TUI left running from project A is the most common way this
+backend comes to exist; a headless `opencode run` in project B then silently
+runs without the framework, and rebuilding or restarting the client changes
+nothing.
+
+Diagnose from the project directory:
+
+```bash
+df status            # "Runtime: no snapshot recorded for this directory" confirms
+                     # the plugin has never loaded here through the running backend
+opencode api get "/api/plugin?location[directory]=/path/to/project"
+```
+
+Fix by giving this project its own backend: start OpenCode from this project
+directory (its backend then loads this project's plugins), or restart the
+shared backend from here. For headless runs, `--standalone` spawns a private
+server for the current directory and is the reliable form:
+
+```bash
+opencode run --standalone --model <model> --agent build "<task>"
+```
+
 ### Version matrix
 
 Requires OpenCode `v2.x` (`@opencode/plugin` `^2`) — tested on `v2.0.26`,

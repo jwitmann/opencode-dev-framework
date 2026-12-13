@@ -295,6 +295,34 @@ export function renderStatus(
  * reported yet) renders as such — never as a negative claim about the
  * hook. A snapshot without template state (older server) says unknown.
  */
+/**
+ * One-block runtime summary for the `df status` CLI (outside any
+ * session, so it can diagnose the case the in-session renderers
+ * cannot: the plugin never loaded for this directory at all). The
+ * plugin stamps the snapshot at every setup(), so an absent snapshot
+ * means no running backend has loaded the plugin here — most often
+ * because a shared backend started from another project is serving
+ * this one. Stated as a possibility to check, never as a verdict:
+ * a project that simply has not run a session yet looks identical.
+ */
+export function renderRuntimeStatusLine(snapshot: RuntimeStatus | null): string[] {
+  if (snapshot === null) {
+    return [
+      "Runtime: no snapshot recorded for this directory — the server plugin has not loaded here yet.",
+      "  If sessions ran in this project with no framework activity, a shared opencode",
+      "  backend started from another project is the likely cause: start OpenCode from",
+      "  this project instead (headless runs: add --standalone).",
+    ];
+  }
+  const hook =
+    snapshot.idleHookVia === "none"
+      ? "idle hook: none (event-subscribe fallback only)"
+      : `idle hook: ${snapshot.idleHookVia}`;
+  return [
+    `Runtime: framework v${snapshot.frameworkVersion} (snapshot as of ${snapshot.updatedAt}; ${hook})`,
+  ];
+}
+
 export function renderRuntimeStatus(snapshot: RuntimeStatus | null): string {
   const lines: string[] = ["dev-framework runtime", ""];
   if (snapshot === null) {
