@@ -114,6 +114,8 @@ describe("assessReviewContent", () => {
     ]) {
       expect(message).toContain("reuse that report");
       expect(message).toContain("only re-run what your fixes invalidate");
+      expect(message).toContain("call `dev_framework_verify`");
+      expect(message).toContain("instead of predicting the next idle evaluation");
     }
     // Constitution-agnostic: no citation of bundled rule text that a
     // superseded constitution may not contain.

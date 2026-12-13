@@ -103,6 +103,9 @@ function reviewCadenceReminder(): string {
     `Docs-only changes (no product code) get markdown lint instead of specialists — ` +
     `run lint:md on the changed files and record scope plus result in the review. ` +
     `That is the entire docs cadence.\n\n` +
+    `Before your next summary, call \`dev_framework_verify\` — it runs this same ` +
+    `contract in-turn (gate commands plus review state), so you observe the verdict ` +
+    `instead of predicting the next idle evaluation.\n\n` +
     `Do not re-run a specialist whose scope has not changed since its last report — ` +
     `reuse that report and only re-run what your fixes invalidate.\n\n` +
     `Investigation-only reviewers: do not ask them to edit product code.`
