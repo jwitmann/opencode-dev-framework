@@ -137,15 +137,30 @@ always passed as an explicit `--model` flag — never the backend default.
 4. Verify the loop evidence: `gate-counters` log lines show the
    block → block → block → pass sequence, and `.dev-framework/review.md`
    in the worktree names the session's changes and postdates its edits.
+   An agent that gates itself with `dev_framework_verify` instead of
+   attempting to stop never idles red, so `gate-counters` records the
+   final `pass` alone. The verdicts such a run did hit are still
+   evidence the gate engine works (FAIL on the missing review, FAIL on
+   the red test, PASS on the fixed tree), but the idle continuation and
+   any milestone it skipped are not re-proven — say so in the artifact,
+   and treat it as sufficient only when the release does not touch
+   continuation wiring.
 5. Clean up with the printed `git worktree remove --force` command. The
    tag is the record: a pushed tag means the loop passed — there is no
    receipts file to maintain.
 
-Last live-checked: `v1.23.0` / `odf-attribution-v0.4.0` candidate tree
-(2026-12-13 — `opencode-go/muse-ember-1.1-free` substituted for the
-quota-blocked pinned model, `--standalone` required; blocked → blocked
-→ pass in `gate-counters`). The next live check is due when loop code
-changes or after three skipped releases, whichever comes first.
+Last live-checked: `v1.25.0` / `odf-attribution-v0.6.0` candidate tree
+(2026-12-14 — pinned `kimi-code-plan-global/kimi-for-coding`, no
+substitution; the agent gated itself with `dev_framework_verify`, so the
+milestones were review-FAIL → test-FAIL → PASS and `gate-counters`
+recorded the final `pass` only (`13:42:59` local log entry,
+`outcome: pass`, `review: present`). Continuation wiring unchanged by
+that release — `git log v1.24.0..HEAD -- packages/odf-core/src/adapters/opencode/ packages/odf-core/src/core/run-hooks.ts`
+is empty. The previous full block sequence was proven at `v1.23.0`
+(2026-12-13, `opencode-go/muse-ember-1.1-free` substituted for the
+quota-blocked pinned model, `--standalone` required). The next live
+check is due when loop code changes or after three skipped releases,
+whichever comes first.
 
 A run that does not complete the loop fails the release: fix the product
 first, then re-run the check. A red condition the agent cannot satisfy
