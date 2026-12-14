@@ -6,6 +6,29 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [v1.25.0] - 2026-12-14
+
+### Features
+
+- opt-in sanitized finding translators (plan 50) ([`954528a`](https://github.com/jwitmann/opencode-dev-framework/commit/954528ad5a308e0a4d65c31689e3a715960d228e))
+- report a killed gate step honestly and name its captured output ([`5312f89`](https://github.com/jwitmann/opencode-dev-framework/commit/5312f89530d8473eecace8d1f89fc162823b63de))
+
+### Fixes
+
+- bucket scoped conventional commits by their type ([`651c455`](https://github.com/jwitmann/opencode-dev-framework/commit/651c4552ec72b1e6eadea4bb5b3731e624159d61))
+- refuse lossy changelog backfill instead of dropping untagged sections ([`30faaaf`](https://github.com/jwitmann/opencode-dev-framework/commit/30faaaf0578cd93431ab7d16b9fe38120a023201))
+
+### Documentation
+
+- document the sanitized formats everywhere they appear ([`dfabc8b`](https://github.com/jwitmann/opencode-dev-framework/commit/dfabc8bd17b762ed2216720c733c7ef3f66972e0))
+- state that sanitization is opt-in, never implicit ([`41d95ca`](https://github.com/jwitmann/opencode-dev-framework/commit/41d95cadda5b03c3867a54625b245d4ae38db2e0))
+- a tag is a release record, never minted to satisfy tooling ([`2ba77ce`](https://github.com/jwitmann/opencode-dev-framework/commit/2ba77ce7445a81c6048258ebef04c4025d11347e))
+- drop the untagged v1.5.1 section and regenerate from tags ([`6b5a3a4`](https://github.com/jwitmann/opencode-dev-framework/commit/6b5a3a4719f10a709763ad331035baf7f829307d))
+
+### Other
+
+- one shared evidence policy for sanitized translators ([`c887764`](https://github.com/jwitmann/opencode-dev-framework/commit/c88776425f30acf76005227e3d7494a4047ad6b9))
+
 ## [v1.24.0] - 2026-12-13
 
 ### Features
