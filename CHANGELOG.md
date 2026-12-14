@@ -14,10 +14,13 @@ release notes, so this file and the release page never diverge.
 - review blocks instruct dev_framework_verify before next summary ([`873f65e`](https://github.com/jwitmann/opencode-dev-framework/commit/873f65e80c724d8d94ef16262a7e36111eef7fd4))
 - guide-to-rules skill — AGENTS.md code claims to proven Semgrep rules, wired on DSH/Pi/OpenCode ([`21c2761`](https://github.com/jwitmann/opencode-dev-framework/commit/21c2761f63ec30205612d4652aacebc33d8c9fa4))
 - diagnose and prevent plugin build failures ([`a3ed41e`](https://github.com/jwitmann/opencode-dev-framework/commit/a3ed41e9ebb32e6e5f9a3865a50f0d7bb99ec422))
+- give attribution its own generated changelog ([`870aa96`](https://github.com/jwitmann/opencode-dev-framework/commit/870aa96363fbe9e5517282ac9912e052b2e0f39d))
 
 ### Fixes
 
 - harden atomic build against review findings ([`0f31963`](https://github.com/jwitmann/opencode-dev-framework/commit/0f3196376817b67385f72f920c25d9a257d11f0d))
+- emit TUI declarations after the staging commit ([`908dd0b`](https://github.com/jwitmann/opencode-dev-framework/commit/908dd0b7413cba678fb803d267f741f80a0c0ed7))
+- build companion in publish-core job so verify:dist passes ([`a576b2d`](https://github.com/jwitmann/opencode-dev-framework/commit/a576b2d517ea5f547df51e6eaefa97b11ac8f493))
 
 ### Documentation
 
@@ -282,17 +285,20 @@ release notes, so this file and the release page never diverge.
 
 ## [v1.16.0] - 2026-12-02
 
+### Features
+
+- collapse long framework injections, mark elidable source kinds ([`c7a2a81`](https://github.com/jwitmann/opencode-dev-framework/commit/c7a2a816e2a6df7ef32c703ec137bccc8993a032))
+- inject constitution via hidden system-prompt section ([`2d738e2`](https://github.com/jwitmann/opencode-dev-framework/commit/2d738e2ce08f9c09ce4c7847aa04a617eecd6e12))
+- declare systemPrompt seam so the hidden constitution section registers ([`1c495ef`](https://github.com/jwitmann/opencode-dev-framework/commit/1c495ef253bcdbf5537fe4524e0444bad90bae24))
+
+### Fixes
+
+- keep constitution on non-elidable source kind, collapse is render-only ([`5f9b177`](https://github.com/jwitmann/opencode-dev-framework/commit/5f9b177ef2d05a85d25c6d767f00096bb4e8b5d6))
+- drop details collapse, plain visible injections; kinds are labels only ([`32a5046`](https://github.com/jwitmann/opencode-dev-framework/commit/32a50464bd7178535ba80e50f026f0506467e8ff))
+
 ### Documentation
 
 - DSH constitution now hidden systemPrompt section, pre-step fallback ([`b71417f`](https://github.com/jwitmann/opencode-dev-framework/commit/b71417fbf66429fa54373c4ebe2a4565b64a7931))
-
-### Other
-
-- collapse long framework injections, mark elidable source kinds ([`c7a2a81`](https://github.com/jwitmann/opencode-dev-framework/commit/c7a2a816e2a6df7ef32c703ec137bccc8993a032))
-- keep constitution on non-elidable source kind, collapse is render-only ([`5f9b177`](https://github.com/jwitmann/opencode-dev-framework/commit/5f9b177ef2d05a85d25c6d767f00096bb4e8b5d6))
-- drop details collapse, plain visible injections; kinds are labels only ([`32a5046`](https://github.com/jwitmann/opencode-dev-framework/commit/32a50464bd7178535ba80e50f026f0506467e8ff))
-- inject constitution via hidden system-prompt section ([`2d738e2`](https://github.com/jwitmann/opencode-dev-framework/commit/2d738e2ce08f9c09ce4c7847aa04a617eecd6e12))
-- declare systemPrompt seam so the hidden constitution section registers ([`1c495ef`](https://github.com/jwitmann/opencode-dev-framework/commit/1c495ef253bcdbf5537fe4524e0444bad90bae24))
 
 ## [v1.15.2] - 2026-12-02
 
@@ -388,6 +394,7 @@ release notes, so this file and the release page never diverge.
 
 ### Features
 
+- prefill review skeleton on review-block feedback ([`fa378ca`](https://github.com/jwitmann/opencode-dev-framework/commit/fa378ca9d63487bed98ec9a86e7aa92d3658e944))
 - review-first deferral skips gate commands when review is unmet (Plan 31 Proposal B) ([`d8e5a07`](https://github.com/jwitmann/opencode-dev-framework/commit/d8e5a07b3e15ec6f48be79715ef0322395561a26))
 - content-hash pass-cache key and gate-counters observability (Plan 31 items 1+3+4) ([`3d70a91`](https://github.com/jwitmann/opencode-dev-framework/commit/3d70a91bc57d35a6d3b2bc07b52b1f1c96d6ab7f))
 
@@ -401,24 +408,26 @@ release notes, so this file and the release page never diverge.
 - dual opencode+tui registration obsolete, causes duplicate plugin ID ([`52e5815`](https://github.com/jwitmann/opencode-dev-framework/commit/52e5815e7680cb05a07d25967d0a91fa841a7045))
 - user-manual currency for review-first deferral, prefill, and gate-counters ([`c38c83d`](https://github.com/jwitmann/opencode-dev-framework/commit/c38c83de89748333dd7211de3c3b96969f5db91b))
 
-### Other
-
-- prefill review skeleton on review-block feedback ([`fa378ca`](https://github.com/jwitmann/opencode-dev-framework/commit/fa378ca9d63487bed98ec9a86e7aa92d3658e944))
-
 ## [v1.14.1] - 2026-12-01
+
+### Features
+
+- wire jscpd clone gate and eliminate 150+ token duplications ([`c64f605`](https://github.com/jwitmann/opencode-dev-framework/commit/c64f60558501cd4f9a15bd07177c037fbf4b4893))
+
+### Fixes
+
+- keep adapter output off the TUI terminal in UI mode ([`7950081`](https://github.com/jwitmann/opencode-dev-framework/commit/7950081539647d43f7bc53fb2c70d397cf125025))
 
 ### Documentation
 
 - verify efficiently, one gate run per batch ([`8d40884`](https://github.com/jwitmann/opencode-dev-framework/commit/8d408843b6a4cd707deac6c38522405e8110b523))
 - review artifact skeleton in delegation rule ([`bb91eef`](https://github.com/jwitmann/opencode-dev-framework/commit/bb91eef6c84bd7e0b5c32c0af610ae2c9ef0a1a1))
 - plan 31 session efficiency proposals ([`daac64e`](https://github.com/jwitmann/opencode-dev-framework/commit/daac64ef658f788f2dc62d95d3d21b4200ffed8c))
+- UI-mode diagnostics go to host notification, not stderr ([`37f0775`](https://github.com/jwitmann/opencode-dev-framework/commit/37f0775b6c339910d248b3f54f0d90263005154d))
 
 ### Other
 
-- wire jscpd clone gate and eliminate 150+ token duplications ([`c64f605`](https://github.com/jwitmann/opencode-dev-framework/commit/c64f60558501cd4f9a15bd07177c037fbf4b4893))
 - refuse release on dirty tree ([`fa8e1ce`](https://github.com/jwitmann/opencode-dev-framework/commit/fa8e1ce94aba6103dfe466c991af029ab6ca9d27))
-- keep adapter output off the TUI terminal in UI mode ([`7950081`](https://github.com/jwitmann/opencode-dev-framework/commit/7950081539647d43f7bc53fb2c70d397cf125025))
-- UI-mode diagnostics go to host notification, not stderr ([`37f0775`](https://github.com/jwitmann/opencode-dev-framework/commit/37f0775b6c339910d248b3f54f0d90263005154d))
 
 ## [v1.14.0] - 2026-11-30
 
@@ -435,6 +444,7 @@ release notes, so this file and the release page never diverge.
 - Pi adapter slice 6 specialist subprocess dispatch ([`04a8b2a`](https://github.com/jwitmann/opencode-dev-framework/commit/04a8b2aeb710a282ad38f4f9b016fd6e457e5a56))
 - Pi adapter slice 6 specialist dispatch + exec transport fix ([`71fe1de`](https://github.com/jwitmann/opencode-dev-framework/commit/71fe1de22026ffaf348d221f9983506f3353bfc7))
 - settle-time pre-flight backstop closes shell-write bypass ([`2d48702`](https://github.com/jwitmann/opencode-dev-framework/commit/2d48702c73d35e7a7ddeb53e63d94b734af6e185))
+- conditional /df-goal via timmyjl12/pi-goal with checks-only delegation ([`3de0696`](https://github.com/jwitmann/opencode-dev-framework/commit/3de0696fc178c08887c26aa5162fbdaf8f2135f4))
 
 ### Fixes
 
@@ -445,6 +455,7 @@ release notes, so this file and the release page never diverge.
 
 - record v1.13.2 npm publication ([`93e5f14`](https://github.com/jwitmann/opencode-dev-framework/commit/93e5f145ae426af9a0f6111c2d942c23222cf571))
 - record host expansion survey ([`2cade01`](https://github.com/jwitmann/opencode-dev-framework/commit/2cade01ac369fc28e9877d556ccd4312a8fcffa7))
+- separate install from quickstart ([`1763ccb`](https://github.com/jwitmann/opencode-dev-framework/commit/1763ccb21a7847e91e07b477e70b1de98f7cd99b))
 - separate shared and adapter guides ([`2566afb`](https://github.com/jwitmann/opencode-dev-framework/commit/2566afb0a1495947e9a37b53a71230bd0b5dd973))
 - clarify contributor and adapter guidance ([`0afc18c`](https://github.com/jwitmann/opencode-dev-framework/commit/0afc18c986b7bb24ab7d7cdf21b6a37008db6234))
 - add upgrade and removal lifecycle ([`44d7c32`](https://github.com/jwitmann/opencode-dev-framework/commit/44d7c3259965711287b08ceeb92b1fe2db7f233e))
@@ -461,19 +472,17 @@ release notes, so this file and the release page never diverge.
 - record dev_framework_verify PASS in Plan 29 receipt ([`e765f40`](https://github.com/jwitmann/opencode-dev-framework/commit/e765f40b287d4d8d5f5f3c240d640f88a4cc4067))
 - plan optional Pi goal integration ([`e6ce00c`](https://github.com/jwitmann/opencode-dev-framework/commit/e6ce00c0180a4feb0e9a4ae27590907842675fda))
 - absence-claim rule and review battery ledger ([`c6ea7c7`](https://github.com/jwitmann/opencode-dev-framework/commit/c6ea7c7a50e8c26cbc5bca8f5e884e3766b05c4e))
+- record Pi goal vetting — timmy GO via checks-only, live matrix, isolation rule ([`98e29b1`](https://github.com/jwitmann/opencode-dev-framework/commit/98e29b1b3cc0cfec9f6228e25cc09c2c6b06309a))
 - close 46.4 with Pi provider install guide ([`6daf3d0`](https://github.com/jwitmann/opencode-dev-framework/commit/6daf3d00e61abc58b71a7b2d01872936ce5d1f30))
+- close 46.4 — Pi goal integration complete ([`7e7a298`](https://github.com/jwitmann/opencode-dev-framework/commit/7e7a298d511463143c386b635271d083d3ece599))
+- close Slice 2b deferred gaps — edit-invalidates proven live, rest triaged ([`39691f8`](https://github.com/jwitmann/opencode-dev-framework/commit/39691f87417797a23c94537feead857e681b8d64))
+- mark Phase 46 complete — fix stale proposed/deferred status lines ([`37f07c8`](https://github.com/jwitmann/opencode-dev-framework/commit/37f07c8b7567f4fced46658a5f7495f95b29d91e))
 - mark Pi df-goal shipped — fix stale deferred/not-registered lines ([`0c161c5`](https://github.com/jwitmann/opencode-dev-framework/commit/0c161c57e081c6844e90c7f27a1e0bca2a10dcc2))
 
 ### Other
 
-- separate install from quickstart ([`1763ccb`](https://github.com/jwitmann/opencode-dev-framework/commit/1763ccb21a7847e91e07b477e70b1de98f7cd99b))
-- record Pi goal vetting — timmy GO via checks-only, live matrix, isolation rule ([`98e29b1`](https://github.com/jwitmann/opencode-dev-framework/commit/98e29b1b3cc0cfec9f6228e25cc09c2c6b06309a))
 - biome format harness files (pre-existing check failure) ([`8c1e22a`](https://github.com/jwitmann/opencode-dev-framework/commit/8c1e22a9fa1067f71b9994a7c350879b97f70877))
-- conditional /df-goal via timmyjl12/pi-goal with checks-only delegation ([`3de0696`](https://github.com/jwitmann/opencode-dev-framework/commit/3de0696fc178c08887c26aa5162fbdaf8f2135f4))
-- close 46.4 — Pi goal integration complete ([`7e7a298`](https://github.com/jwitmann/opencode-dev-framework/commit/7e7a298d511463143c386b635271d083d3ece599))
 - frame supervisor as intentionally unused, checks-only intended mode ([`7fde537`](https://github.com/jwitmann/opencode-dev-framework/commit/7fde537a2ecb4632f3617a4ba957c15b865066d0))
-- close Slice 2b deferred gaps — edit-invalidates proven live, rest triaged ([`39691f8`](https://github.com/jwitmann/opencode-dev-framework/commit/39691f87417797a23c94537feead857e681b8d64))
-- mark Phase 46 complete — fix stale proposed/deferred status lines ([`37f07c8`](https://github.com/jwitmann/opencode-dev-framework/commit/37f07c8b7567f4fced46658a5f7495f95b29d91e))
 
 ## [v1.13.2] - 2026-11-27
 
@@ -636,6 +645,8 @@ release notes, so this file and the release page never diverge.
 - child-deny on gate tools + df init --dsh skill mirror (hardening) ([`8711a46`](https://github.com/jwitmann/opencode-dev-framework/commit/8711a469fbb0bacbd5630495dfc5e59e74383857))
 - df install-dsh one-command DSH profile wiring (npm-first, preset auto-detect) ([`d8060a7`](https://github.com/jwitmann/opencode-dev-framework/commit/d8060a74f704e1f0f4fa4bd5163a08216535861d))
 - dsh.bundle auto-layer + install-dsh bundle-aware preset upgrade ([`7fb765b`](https://github.com/jwitmann/opencode-dev-framework/commit/7fb765ba4b66b545ee50c8388c172084592917fe))
+- enforce temporal review freshness, narrow placeholder check ([`01600b6`](https://github.com/jwitmann/opencode-dev-framework/commit/01600b6f32b862fc44580ca03a9fbec63b1e1111))
+- add continuity probe with session log tail ([`dfe7eb7`](https://github.com/jwitmann/opencode-dev-framework/commit/dfe7eb7543416da8bcb99637494f76c446de3646))
 
 ### Fixes
 
@@ -646,6 +657,7 @@ release notes, so this file and the release page never diverge.
 - preserve service receiver on tool registration + review ([`5828ca3`](https://github.com/jwitmann/opencode-dev-framework/commit/5828ca343f196817d1543a0820ff1cf5a079bdb4))
 - preserve agent receiver on followup handoff + review ([`ea3cf59`](https://github.com/jwitmann/opencode-dev-framework/commit/ea3cf5951b891ac24202510fb0ab8eb91c11967f))
 - stamp host session-event ids on DSH messages (resume-shaping) ([`4728bdd`](https://github.com/jwitmann/opencode-dev-framework/commit/4728bdda3dee471ede7e3e56f369325124f7af37))
+- pin bounded pre-terminal completion blocking ([`3f9d175`](https://github.com/jwitmann/opencode-dev-framework/commit/3f9d175df518265013d4b83e36372c8c638373f7))
 
 ### Documentation
 
@@ -694,9 +706,6 @@ release notes, so this file and the release page never diverge.
 - framework home and config are local-only, never tracked ([`920182c`](https://github.com/jwitmann/opencode-dev-framework/commit/920182c259ba4f6dc57b343260ff8ccfc589b37e))
 - stop tracking legacy self-host config (local-only from here) ([`912f35a`](https://github.com/jwitmann/opencode-dev-framework/commit/912f35a01abcf9be132e40a07688a75c6d724999))
 - DSH adapter line — neutral home, message ids, specialist dispatch (live-proven both harnesses) ([`de5b026`](https://github.com/jwitmann/opencode-dev-framework/commit/de5b026734dbe3c656f88876e2e02c317e990a8f))
-- pin bounded pre-terminal completion blocking ([`3f9d175`](https://github.com/jwitmann/opencode-dev-framework/commit/3f9d175df518265013d4b83e36372c8c638373f7))
-- enforce temporal review freshness, narrow placeholder check ([`01600b6`](https://github.com/jwitmann/opencode-dev-framework/commit/01600b6f32b862fc44580ca03a9fbec63b1e1111))
-- add continuity probe with session log tail ([`dfe7eb7`](https://github.com/jwitmann/opencode-dev-framework/commit/dfe7eb7543416da8bcb99637494f76c446de3646))
 
 ## [v1.9.5] - 2026-11-16
 
@@ -798,6 +807,10 @@ release notes, so this file and the release page never diverge.
 
 - /df-init server command for one-step per-project setup ([`83f98dd`](https://github.com/jwitmann/opencode-dev-framework/commit/83f98dd47caf55561bddd1a57d6cbfa381c443c5))
 
+### Fixes
+
+- stamp configMtime on df-init reload to avoid redundant reload ([`97042e5`](https://github.com/jwitmann/opencode-dev-framework/commit/97042e55e3415b33a3baa6d3562aa6083f7311f2))
+
 ### Documentation
 
 - skill brief section covers all setup entry points ([`2cb7639`](https://github.com/jwitmann/opencode-dev-framework/commit/2cb7639aeed81765bd7d9fe698d528aa6067cb72))
@@ -806,6 +819,7 @@ release notes, so this file and the release page never diverge.
 
 ### Features
 
+- generated changelog, published twice (CHANGELOG + GitHub releases) ([`ba4637b`](https://github.com/jwitmann/opencode-dev-framework/commit/ba4637bdf900da3b108d0ee0cbe87202445d97fd))
 - session duty roster injected beside constitution at session start ([`22d5bef`](https://github.com/jwitmann/opencode-dev-framework/commit/22d5bef064e9005a812b649f125c5653e39df217))
 - config-weakening detection surfaces mid-session duty reduction at the gate ([`e007c38`](https://github.com/jwitmann/opencode-dev-framework/commit/e007c3899423c394d12722f051a27fdfed69598c))
 - review substance floor blocks checkbox peer-reviews at the gate ([`1bea171`](https://github.com/jwitmann/opencode-dev-framework/commit/1bea171cda125bf1d98d8df1de00adbe766fa0fb))
@@ -813,11 +827,14 @@ release notes, so this file and the release page never diverge.
 
 ### Fixes
 
+- drop duplicated dialog title from runtime status body ([`cb600bb`](https://github.com/jwitmann/opencode-dev-framework/commit/cb600bbc803af55b8c3a39a69b0b4e40ea2874fa))
+- strip duplicated headings at all TUI dialog call sites ([`a744437`](https://github.com/jwitmann/opencode-dev-framework/commit/a7444372292e890fa592897d6e9fde1026576ee4))
 - changelog backfill writes newest-first ([`805b639`](https://github.com/jwitmann/opencode-dev-framework/commit/805b6395b90a02142be753d4e57194ad033f2038))
 - address peer-review findings on default log file ([`7306764`](https://github.com/jwitmann/opencode-dev-framework/commit/73067641c631f079fdecd602f8002235fcf77ccb))
 
 ### Documentation
 
+- restart brief reflects plan-complete state and ghost semantics ([`38608f8`](https://github.com/jwitmann/opencode-dev-framework/commit/38608f8420a2f096bb3ad40295500c1127633e5f))
 - upstream watchlist (stopping, settled-continuity, background, ralph) ([`2042847`](https://github.com/jwitmann/opencode-dev-framework/commit/2042847f89ea27def0f43914e93d028da8def0c6))
 - limitations point at V2 stopping issue #60461; ralph verdict closed ([`6ad0161`](https://github.com/jwitmann/opencode-dev-framework/commit/6ad0161347460509bf6536b3e56b381eab695963))
 - upstream watchlist adds interrupt-cancel synthetic scope opt-in ([`0c82b9e`](https://github.com/jwitmann/opencode-dev-framework/commit/0c82b9e3fefb8cba8387eac352807e042dd3c407))
@@ -830,21 +847,6 @@ release notes, so this file and the release page never diverge.
 ### Other
 
 - self-host standard profile with peer-review enforcement ([`1720c4d`](https://github.com/jwitmann/opencode-dev-framework/commit/1720c4d577414b899eaa5b92f8037ffd5d277a89))
-
-## [v1.5.1] - 2026-11-03
-
-### Features
-
-- generated changelog, published twice (CHANGELOG + GitHub releases) ([`ba4637b`](https://github.com/jwitmann/opencode-dev-framework/commit/ba4637bdf900da3b108d0ee0cbe87202445d97fd))
-
-### Fixes
-
-- drop duplicated dialog title from runtime status body ([`cb600bb`](https://github.com/jwitmann/opencode-dev-framework/commit/cb600bbc803af55b8c3a39a69b0b4e40ea2874fa))
-- strip duplicated headings at all TUI dialog call sites ([`a744437`](https://github.com/jwitmann/opencode-dev-framework/commit/a7444372292e890fa592897d6e9fde1026576ee4))
-
-### Documentation
-
-- restart brief reflects plan-complete state and ghost semantics ([`38608f8`](https://github.com/jwitmann/opencode-dev-framework/commit/38608f8420a2f096bb3ad40295500c1127633e5f))
 
 ## [v1.5.0] - 2026-11-03
 
