@@ -219,12 +219,17 @@ changed files matching no armed scope block fail-closed by name.
 
 ## Formats
 
+**Nothing is redacted implicitly.** Every default key carries the
+producer's message, snippet and rule URL verbatim into gate output.
+The `*-sanitized` siblings are an explicit per-entry choice, never a
+mode the plugin switches to on its own.
+
 | Producer flag | `format` | Carries |
 | --- | --- | --- |
 | `semgrep scan --sarif` | `sarif` | `region` span, columns, `snippet` text (reference interchange); rule `helpUri` → `ruleUrl` |
-| `semgrep scan --sarif` | `sarif-sanitized` | Same span/columns as `sarif`; no snippet, no rule URL, synthesized pointer message (plan 50) |
+| `semgrep scan --sarif` | `sarif-sanitized` *(opt-in)* | Same span/columns as `sarif`; no snippet, no rule URL, synthesized pointer message |
 | `semgrep scan --json` | `semgrep-json` | `start`/`end` line and `col`, `extra.lines` snippet; first `extra.metadata.references` entry → `ruleUrl` |
-| `semgrep scan --json` | `semgrep-json-sanitized` | Same span/columns as `semgrep-json`; no `extra.lines` snippet, no rule URL, pointer message (plan 50) |
+| `semgrep scan --json` | `semgrep-json-sanitized` *(opt-in)* | Same span/columns as `semgrep-json`; no `extra.lines` snippet, no rule URL, pointer message |
 | `eslint --format json` | `eslint-json` | `line`/`column`/`endLine`/`endColumn` |
 | `tsc --pretty false --noEmit` | `tsc` | `path(line,col)`, `TS` code, message (no snippet) |
 
@@ -248,7 +253,8 @@ path:startLine[:startColumn][-endLine[:endColumn]] — message[ — "snippet"][ 
 - Lines and columns start at 1; the end is **inclusive**. A
   line-only finding has no columns (`legacy.py:40-48`).
 - The suffix appears only when span data is present — a span-less
-  finding renders exactly as before.
+  finding renders exactly as before. A `*-sanitized` entry never
+  renders a snippet or URL: its message is the pointer only.
 - Columns, snippets, and rule URLs are render-only: blame and
   notice-dedup are line-granular, and a multi-line region cites
   its start line's commit.
