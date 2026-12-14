@@ -50,6 +50,11 @@ section_for() {
       Release\ v*|Release\ odf-attribution-v*) continue ;;
     esac
     local type="${subject%%:*}"
+    # Conventional-commit scopes and breaking-change markers are not part
+    # of the bucket key: `feat(attribution)!: ...` buckets as `feat`.
+    # (Without this, every scoped commit landed in "Other".)
+    type="${type%%(*}"
+    type="${type%!}"
     local rest="${subject#*: }"
     [ "$rest" = "$subject" ] && rest="$subject"
     local entry="- ${rest} ([\`${hash:0:7}\`](${REPO_URL}/commit/${hash}))"
