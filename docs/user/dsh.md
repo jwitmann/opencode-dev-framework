@@ -164,7 +164,8 @@ following covers DSH registration, host services, and rendering only.
   the work, wrote a fresh review, `dev_framework_verify` returned
   `DEV_FRAMEWORK_VERDICT: PASS`, and only then completed the goal.
 - **`df-verify`**: runs the full completion gate on demand and
-  reports PASS/FAIL (side-effect-free: never retries or blocks stopping).
+  reports PASS/FAIL (never retries, never blocks stopping; a failure names
+  its captured output the same way a gate block does).
 - **`df-profile <off|advisory|standard|strict>`**: switches profile;
   invalid names are rejected.
 - **`df-init` / `df-update` / `df-init-semgrep` / `df-init-tsc` / `df-init-eslint` / `df-init-manual`**: deterministic scaffold/apply/wire in

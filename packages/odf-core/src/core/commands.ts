@@ -48,10 +48,13 @@ export interface VerifyResult {
 /**
  * Run manual verification for a project: the same full completion contract
  * as the idle gate (gate commands plus review state), without any retry
- * policy. Side-effect-free by construction: this function receives only a
+ * policy. No session-state side effects: this function receives only a
  * read-only changed-file snapshot and has no handle on the tracker, the
  * block store, or session input. Git discovery is included so a verify with
- * an empty tracker still sees worktree changes.
+ * an empty tracker still sees worktree changes. A failed run may write each
+ * step's bounded output tail under `.dev-framework/gate-output/<run>/` (best
+ * effort, filesystem only, never an input to the verdict) so the summary
+ * names where the failure text is.
  *
  * When `config` is omitted the project config is loaded from disk.
  * `changedFiles` is normally the server's live tracker snapshot (empty for

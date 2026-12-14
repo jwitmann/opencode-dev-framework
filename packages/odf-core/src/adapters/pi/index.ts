@@ -864,6 +864,11 @@ export default function (pi: PiApi): void {
           stderr: result.stderr,
           exitCode: result.code,
           timedOut: result.killed,
+          // No `signal` here, unlike DSH: the host reports `128 + signum`
+          // in `code` and nothing more, and `128 + n` is indistinguishable
+          // from a genuine exit 143. Naming a signal would be a guess; an
+          // unnamed `failed (exit 143)` is the honest report on this path.
+          // The core-runner fallback above does report the real signal.
         };
       } catch (error) {
         // A throwing host transport reads as 127 (command-not-found),

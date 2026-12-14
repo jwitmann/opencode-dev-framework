@@ -62,6 +62,25 @@ half-written module — the failure mode behind `Unexpected end of file` and
 staged tree that does not import is discarded and the previous `dist/` stays in
 place, so a broken build cannot leave a package unloadable.
 
+## Where a failed step's output goes
+
+A failure line names the captured tail:
+
+```text
+test: failed (exit 1) — output: .dev-framework/gate-output/8f3c1a90/test-4d2b7e01.log
+typecheck: failed (killed by SIGTERM — no completed run)
+```
+
+Read that file instead of re-running the suite. `killed by …` means the process
+died by signal (a reaper, a restart, an OOM kill) and never produced a verdict of
+its own; `timed out` means `gate.timeout` elapsed. Both are still failures — only
+the wording differs, so retry the check rather than hunting a test failure that
+did not happen. Attribution steps have no captured tail by design (their stdout is
+finding evidence, governed by the format's sanitized variant). Each failing
+evaluation writes its own run directory, pruned after an hour on the next failing
+evaluation, so a path you see names exactly the run that produced it — even if
+another session or a `/df-verify` ran at the same time.
+
 ## Diagnosing a red tree without triggering fixes
 
 Under `standard`/`strict`, a red tree at the completion boundary continues the

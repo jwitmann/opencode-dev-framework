@@ -515,6 +515,9 @@ function runOverSubprocess(ctx: DshContext, directory: string) {
         stderr,
         exitCode: outcome.exitCode ?? 1,
         timedOut,
+        // The host reports the killing signal, so DSH says "killed by
+        // SIGTERM" instead of claiming a failing run that never finished.
+        ...(outcome.signal !== null ? { signal: outcome.signal } : {}),
         cancelled: outerAborted ? true : undefined,
       };
     } catch (error) {

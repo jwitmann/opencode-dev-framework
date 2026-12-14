@@ -45,6 +45,26 @@ describe("runCommand cancellation (plan 33 WP-13)", () => {
     expect(result.cancelled).toBeUndefined();
   });
 
+  it("a child killed by signal reports the signal, not a bare exit code", async () => {
+    // Self-signalled, so no external killer is needed: `code` arrives as
+    // null and exits as 1, which used to read as "the suite failed".
+    const result = await runCommand([
+      process.execPath,
+      "-e",
+      "process.kill(process.pid, 'SIGTERM');",
+    ]);
+    expect(result.signal).toBe("SIGTERM");
+    expect(result.exitCode).toBe(1);
+    expect(result.timedOut).toBe(false);
+    expect(result.cancelled).toBeUndefined();
+  });
+
+  it("a normal exit carries no signal", async () => {
+    const result = await runCommand([process.execPath, "-e", "process.exit(2);"]);
+    expect(result.signal).toBeUndefined();
+    expect(result.exitCode).toBe(2);
+  });
+
   it("an aborted command never resolves as an empty success", async () => {
     const controller = new AbortController();
     controller.abort();

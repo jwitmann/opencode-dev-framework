@@ -83,6 +83,7 @@ interface EvalRun {
   producerExitCode?: number;
   producerTimedOut?: boolean;
   producerCancelled?: boolean;
+  producerSignal?: string;
   blame?: Map<string, string>;
 }
 
@@ -107,6 +108,7 @@ function stubRun(opts: EvalRun): { run: RunCommand; calls: string[][] } {
         exitCode: opts.producerExitCode ?? 0,
         timedOut: opts.producerTimedOut ?? false,
         cancelled: opts.producerCancelled ?? false,
+        ...(opts.producerSignal === undefined ? {} : { signal: opts.producerSignal }),
       };
     }
     return noResult;
@@ -278,6 +280,21 @@ describe("companion evaluator (moved analysis bulk)", () => {
     });
     await expect(evaluator.evaluate(evaluateInput(dir, run))).rejects.toBeInstanceOf(
       AttributionError,
+    );
+  });
+
+  it("fails closed when the producer was killed by a signal", async () => {
+    // A killed producer reports `code ?? 1` — the same code a producer uses
+    // for "findings present" — so its partial stdout must never be attributed:
+    // under-reporting clears a session finding that is really still there.
+    const { run } = stubRun({
+      producerStdout: sarifDoc([sarifFinding("app.py", 5)]),
+      producerExitCode: 1,
+      producerSignal: "SIGKILL",
+      blame: new Map([["app.py", porcelain([{ line: 5, time: OLD_TIME, commit: OLD_COMMIT }])]]),
+    });
+    await expect(evaluator.evaluate(evaluateInput(dir, run))).rejects.toThrowError(
+      "Producer was killed by SIGKILL — refusing to attribute partial output",
     );
   });
 

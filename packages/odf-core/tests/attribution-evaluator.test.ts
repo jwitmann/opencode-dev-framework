@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -149,9 +149,9 @@ describe("harness evaluator path", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  function drive(sessionID: string, timeout?: number) {
+  function drive(sessionID: string, timeout?: number, checkStdout = "") {
     const { calls, run } = stubRun((command) => {
-      if (command[0] === "odf-test-eval-check") return { exitCode: 1, stdout: "" };
+      if (command[0] === "odf-test-eval-check") return { exitCode: 1, stdout: checkStdout };
       if (command[0] === "git") return { stderr: "not a git repository", exitCode: 128 };
       return {};
     });
@@ -264,6 +264,22 @@ describe("harness evaluator path", () => {
     const verdict = await evaluateCompletion(deps);
     expect(verdict.decision).toBe("blocked");
     expect(verdict.summary).not.toContain("Session-attributed findings (blocking)");
+  });
+
+  it("never copies scanner evidence into a capture file", async () => {
+    // A failing attribution step is scanner output: the sanitized formats
+    // govern its carriage, so the diagnostic capture must stay out of it.
+    // The step must have output for this to prove anything — a silent step
+    // writes no file whether or not the exclusion exists.
+    behavior = {
+      kind: "analysis",
+      analysis: stubAnalysis([], [], []),
+    };
+    const { deps } = drive("seam-eval-no-capture", undefined, "NO-EVAL findings at src/a.ts:1");
+    const verdict = await evaluateCompletion(deps);
+    expect(verdict.decision).toBe("blocked");
+    expect(verdict.summary).toContain("attribution");
+    await expect(readdir(join(dir, ".dev-framework", "gate-output"))).rejects.toThrow();
   });
 
   it("lets unknown evaluator errors throw", async () => {

@@ -181,7 +181,7 @@ interface Captured {
 }
 
 function stubContext(
-  spawn?: { exitCode?: number; stdout?: string; stderr?: string },
+  spawn?: { exitCode?: number | null; stdout?: string; stderr?: string; signal?: string | null },
   commandNames: string[] | undefined = ["goal"],
   gateSpawn?: (argv: string[]) => Promise<void> | void,
   opts?: { systemPrompt?: boolean },
@@ -213,7 +213,10 @@ function stubContext(
         return {
           done: (async () => {
             await gate;
-            return { exitCode: spawn?.exitCode ?? 0, signal: null };
+            // `null` means "no exit code" (signal death) and must survive:
+            // `null ?? 0` would report a passing run that never finished.
+            const exitCode = spawn?.exitCode === null ? null : (spawn?.exitCode ?? 0);
+            return { exitCode, signal: spawn?.signal ?? null };
           })(),
           collected: {
             stdout: { readFrom: () => ({ text: spawn?.stdout ?? "" }) },
@@ -2515,6 +2518,33 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     };
     expect(decision.kind).toBe("success");
     expect(decision.text).toContain("DEV_FRAMEWORK_VERDICT");
+  });
+
+  it("a child killed by a signal is reported as such, not as a failing run", async () => {
+    // Review duty off: this test is about the step's wording, not the block
+    // that would otherwise dominate the summary.
+    writeConfig(
+      directory,
+      'profile: standard\ngate:\n  require_review: false\ncommands:\n  typecheck: "sleep 999"\n',
+    );
+    // The host reports the killing signal and no exit code; the adapter must
+    // carry both through, so the block says the run never finished instead of
+    // claiming a failure with a synthesized exit code.
+    const { ctx, captured } = stubContext({ exitCode: null, signal: "SIGTERM" });
+    apply(ctx);
+    // The gate skips unchanged trees: a tracked edit makes the command run.
+    writeFileSync(join(directory, "work.ts"), "export const y = 2;\n");
+    await captured.post?.(
+      { name: "write", arguments: { file_path: "work.ts" } },
+      { isError: false },
+      async () => ({ kind: "accept" as const }),
+    );
+    const verify = captured.registered.find((r) => r.name === "df-verify");
+    const decision = (await verify?.handler({ agent: {}, rawInput: "" })) as {
+      kind: string;
+      text: string;
+    };
+    expect(decision.text).toContain("typecheck: failed (killed by SIGTERM — no completed run)");
   });
 
   it("df-verify with an aborted invocation signal reports FAIL without running gate commands", async () => {

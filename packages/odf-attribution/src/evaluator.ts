@@ -49,6 +49,16 @@ const evaluator: AttributionEvaluator = {
         // session finding — that skip is what keeps this fail-closed.
         throw new AttributionError("Producer timed out");
       }
+      if (producerResult.signal !== undefined) {
+        // A killed producer lands on the synthesized exit code (`code ?? 1`),
+        // which is also the producers' "findings present" code — so unlike a
+        // fatal exit it would otherwise be attributed. Whatever it emitted
+        // before dying is a partial feed, and attributing it could clear a
+        // session finding that is really still there.
+        throw new AttributionError(
+          `Producer was killed by ${producerResult.signal} — refusing to attribute partial output`,
+        );
+      }
       if (producerResult.exitCode > 1) {
         // Partial stdout from a fatal run (killed, misconfigured)
         // must never read as a complete all-foreign feed.

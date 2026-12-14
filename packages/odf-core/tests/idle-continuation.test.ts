@@ -246,6 +246,26 @@ describe("idle-first continuation (§12 cutover)", () => {
     };
     runCalls.length = 0;
 
+    // Registration stamps "armed" fire-and-forget (async drift scan, then a
+    // serialized write), so `setup()` resolving does not mean the file is
+    // there. Wait for the premise before asserting on it — same bounded wait
+    // the DSH suite uses for the mount stamp, and for the same reason.
+    const runtimeRel = join(directory, ".dev-framework", "runtime-status.json");
+    const readContinuation = () =>
+      JSON.parse(readFileSync(runtimeRel, "utf8") as string).continuation as string;
+    let armed = "";
+    const deadline = Date.now() + 15_000;
+    while (!armed.includes('"armed"') && Date.now() < deadline) {
+      try {
+        armed = readFileSync(runtimeRel, "utf8");
+      } catch {
+        // Not written yet.
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    // The duty under test starts from a recorded "armed", not a missing file.
+    expect(armed).toContain('"armed"');
+
     // The test command resolves cancelled (exit 0, empty output): the
     // evaluation must not become a pass, a red gate, or a continuation.
     await fire(idleEvent("cancel-s1"));
@@ -255,11 +275,7 @@ describe("idle-first continuation (§12 cutover)", () => {
     expect(await createBlockStore(storage).get("cancel-s1")).toBe(0);
     const ranAfterHook = runCalls.length;
     expect(ranAfterHook).toBeGreaterThan(0);
-    // No runtime stamp claims the boundary: setup stamped "armed" at
-    // registration, and cancellation must never flip it to "idle".
-    const runtimeRel = join(directory, ".dev-framework", "runtime-status.json");
-    const readContinuation = () =>
-      JSON.parse(readFileSync(runtimeRel, "utf8") as string).continuation as string;
+    // Cancellation must never flip the recorded stamp to "idle".
     expect(readContinuation()).toBe("armed");
 
     // Unstamped, the boundary stays open: the subscriber net retries it

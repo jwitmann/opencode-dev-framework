@@ -1515,3 +1515,37 @@ Plan: `docs/plans/50-sanitized-attribution-formats.md`.
   list, plan-45 amendment pointer. Peer battery clean
   (pattern/correctness/style) + grounder GROUNDED with 4 gaps closed;
   full gate green; committed locally, never pushed.
+
+## Phase 59 — Honest failed-step reporting (plan 51, DONE 2026-12-14)
+
+Plan: `docs/plans/51-failed-step-diagnostics.md`.
+
+- [x] 59.1 `CommandResult.signal` captured from `close(code, signal)`;
+  `describeStepOutcome` phrases a signal death as
+  `failed (killed by SIGTERM — no completed run)` instead of claiming a
+  failing run via the synthesized `code ?? 1`. `timed out` / `passed` /
+  `failed (exit N)` unchanged.
+- [x] 59.2 `gate-output.ts`: failed steps write a bounded tail
+  (last 8000 chars, plus a bounded command header) to
+  `.dev-framework/gate-output/<run>/<step>-<hash>.log` with a
+  step/command/verdict header; the returned report carries `outputPath` so
+  the block names it. Attribution steps excluded inside the module (scanner
+  stdout is evidence, governed by the sanitized formats). One run directory
+  per failing evaluation (concurrent evaluations cannot delete each other's
+  file; a path is immutable evidence), pruned by age; the captured report is
+  a copy, never a mutation of the failure memo's steps.
+- [x] 59.3 Anti-escape pin: a SIGTERM/timed-out result is still a failed
+  step and still blocks (test in `gate.test.ts`), a failed write never
+  throws or stamps a path, and a failing attribution step through
+  `evaluateCompletion` writes nothing (`gate-output.test.ts`,
+  `attribution-evaluator.test.ts`).
+- [x] 59.4 Hosts report the signal where they can: DSH populates
+  `CommandResult.signal` from its `done` outcome (pinned in
+  `dsh-adapter.test.ts`); Pi cannot (host reports `128 + signum` only) and
+  says so in a comment rather than guessing.
+- [x] 59.5 Docs: `enforcement.md` step-line grammar, `troubleshooting.md`
+  "Where a failed step's output goes"; no config key added.
+- [x] 59.6 Companion consumer: a producer the host reports as killed by a
+  signal throws `AttributionError` instead of being attributed from partial
+  stdout (it lands on the synthesized exit 1, the "findings present" code);
+  `producer-recipe.md` states the rule.

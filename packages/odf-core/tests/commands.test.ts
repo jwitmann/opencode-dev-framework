@@ -156,9 +156,16 @@ describe("verifyGate helper", () => {
     });
     const { verdict, summary } = await verifyGate(run, dir, config, ["src/a.ts"]);
     expect(verdict).toBe("FAIL");
-    expect(summary).toContain(
-      "Findings (1 blocking):\n- [gate] typecheck failed (exit 1)\nRerun: exit 1",
-    );
+    // The block names the captured tail (plan 51) so the failure text is
+    // readable without re-running the check.
+    expect(summary).toContain("Findings (1 blocking):\n- [gate] typecheck failed (exit 1)");
+    const pointer =
+      /output: (\.dev-framework\/gate-output\/[0-9a-f]{8}\/typecheck-[0-9a-f]{8}\.log)/.exec(
+        summary,
+      );
+    expect(pointer?.[1]).toBeDefined();
+    const captured = await readFile(join(dir, pointer?.[1] ?? ""), "utf8");
+    expect(captured).toContain("boom");
   });
 
   it("reports raw FAIL in advisory (no blocking language, no PASS conversion)", async () => {

@@ -112,7 +112,10 @@ original merits):
   string; an unregistered value fails closed regardless of what it is.
 - The producer runs only on the check step's failure. Exits 0 and 1
   both carry findings; a fatal exit (above 1 — killed, misconfigured)
-  fails closed rather than attributing partial output. Only
+  fails closed rather than attributing partial output, and so does a
+  producer the host reports as killed by a signal (`CommandResult.signal`
+  — it lands on the synthesized exit code 1, the "findings present" code,
+  so only the signal distinguishes it). Only
   spawn/timeout/unparseable output or zero findings block, on the
   gate's original merits: nothing attributable. The init trial is the
   exception — valid-but-empty output passes it and wires the block

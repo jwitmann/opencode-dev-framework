@@ -30,6 +30,38 @@ the [OpenCode contracts](opencode.md#contracts),
 [DSH contracts](dsh.md#contracts), and [Pi contracts](pi.md#contracts), not in
 this shared contract.
 
+### Reading a failed gate step
+
+Each step line states the outcome, and a failure names where its output went:
+
+```text
+test: failed (exit 1) — output: .dev-framework/gate-output/8f3c1a90/test-4d2b7e01.log
+typecheck: failed (killed by SIGTERM — no completed run)
+lint:src/a.ts: skipped (deleted)
+attribution: skipped — out-of-scope (no changed files in scope)
+```
+
+Two distinctions exist because conflating them misled: a step whose process died
+by a signal has no exit code of its own, so it says so instead of claiming a
+failing run, and a timed-out step says `timed out`. **Both still fail the gate** —
+the wording is descriptive, never a verdict input. A signal name is reported only
+where the host gives one: OpenCode's command runner and DSH do, while Pi's
+host-exec path surfaces just `128 + signum`, so a killed step there reads
+`failed (exit 143)` rather than a guessed signal.
+
+Every failed step is captured — commands, acceptance checks, per-file lint —
+except attribution steps: a scanner's stdout is finding evidence, which the
+format's sanitized variant governs, so it is never copied into a framework
+file.
+
+Each failing evaluation writes its own run directory (the `8f3c1a90` above),
+pruned after an hour on the next failing evaluation. A run-scoped path is
+immutable evidence for the evaluation that named it: two concurrent
+evaluations — two sessions in one project, or a `/df-verify` beside an idle
+gate — can never delete or overwrite each other's file. Output capture is best
+effort and never affects a verdict: on a read-only tree the step still fails
+and no path is named.
+
 ## Harness differences
 
 Same core, same config, same profiles — different wiring where the hosts
@@ -130,7 +162,8 @@ and stand-down summaries — so the extraction reads the same everywhere.
 Row tags name the blocking layer:
 
 - `- [gate] <step> <outcome>` — a failed gate step (`failed (exit N)`,
-  `timed out`, `no result`). Per-file lint steps render as `lint:<file>`,
+  `failed (killed by SIGTERM — no completed run)`, `timed out`,
+  `no result`). Per-file lint steps render as `lint:<file>`,
   so the blame is file-scoped without opening the log.
 - `- [review] artifact <state>` — the unmet review duty, plus uncovered
   files when the artifact exists but misses changes.

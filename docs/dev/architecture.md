@@ -52,6 +52,7 @@ see [plan 42](../plans/42-two-package-split.md).
 | `lint.ts` | Per-edit lint/format orchestration + concurrency limiter |
 | `edit-drain.ts` | Per-generation/file trailing lint drain with newest-live owner selection |
 | `gate.ts` | Completion gate steps (typecheck / tests / lint / acceptance) |
+| `gate-output.ts` | Bounded failed-step output tails: one run directory per failing evaluation, agent-facing path, best-effort (never a verdict input) |
 | `harness.ts` | Pre/post-flight verdicts, changed-file union, pass cache, cancellation-safe policy commits |
 | `run-hooks.ts` | Shared per-edit and completion flows driven by each adapter |
 | `runtime-status.ts` | Ordered best-effort runtime snapshots with claim-aware stale-write protection and cleanup |

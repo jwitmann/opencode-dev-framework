@@ -150,6 +150,13 @@ export interface GateStep {
    * accounting reads `skipped`/`result` only.
    */
   note?: string;
+  /**
+   * Project-relative path of the captured output tail (plan 51), set
+   * only for failed non-attribution steps whose output was written.
+   * The block names it so an agent reads the real failure instead of
+   * re-running to rediscover it.
+   */
+  outputPath?: string;
   result?: CommandResult;
 }
 
@@ -575,12 +582,18 @@ export function describeStepOutcome(step: GateStep): string {
   if (result === undefined) {
     return "no result";
   }
+  // A signal death has no exit code of its own (`code ?? 1` synthesizes one):
+  // saying "failed (exit 1)" would claim a failing run that never completed.
+  // Still a failure — the verdict never reads this phrase.
   const phrase = result.timedOut
     ? "timed out"
     : result.exitCode === 0
       ? "passed"
-      : `failed (exit ${result.exitCode})`;
-  return step.note === undefined ? phrase : `${phrase} — ${step.note}`;
+      : result.signal !== undefined
+        ? `failed (killed by ${result.signal} — no completed run)`
+        : `failed (exit ${result.exitCode})`;
+  const withNote = step.note === undefined ? phrase : `${phrase} — ${step.note}`;
+  return step.outputPath === undefined ? withNote : `${withNote} — output: ${step.outputPath}`;
 }
 
 /**

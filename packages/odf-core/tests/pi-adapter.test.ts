@@ -2863,6 +2863,29 @@ describe("pi adapter slice 5: tools and human commands", () => {
     expect(harness.spawned.map((argv) => argv[0])).toContain("fail-stub");
   });
 
+  it("reports a host-killed step by its code, never a guessed signal name", async () => {
+    // Pi's host exec surfaces `128 + signum` in the exit code and no signal,
+    // and `128 + n` is indistinguishable from a real exit code — so the step
+    // reads `failed (exit 143)` instead of naming a signal it cannot know.
+    const dir = isolatedDir(
+      [
+        "profile: standard",
+        "gate:",
+        "  require_review: false",
+        "commands:",
+        '  test: "kill-stub"',
+      ].join("\n"),
+    );
+    const harness = await mountSlice5(dir, "s-1", { "kill-stub": { code: 143 } });
+    trackFile("a.ts", dir);
+    const result = (await harness.tool("dev_framework_verify")) as {
+      content: Array<{ text?: string }>;
+    };
+    const text = result.content[0]?.text ?? "";
+    expect(text).toContain("failed (exit 143)");
+    expect(text).not.toContain("killed by");
+  });
+
   it("manual verify with an aborted host signal reports FAIL without running gate commands", async () => {
     const dir = isolatedDir(["profile: standard", "commands:", '  test: "fail-stub"'].join("\n"));
     const harness = await mountSlice5(dir, "s-1", { "fail-stub": { code: 1 } });

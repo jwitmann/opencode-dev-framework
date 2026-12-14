@@ -60,6 +60,7 @@ import {
   runGate,
   summarizeGate,
 } from "./gate.js";
+import { captureFailedStepOutputs } from "./gate-output.js";
 import type { RunCommand } from "./host.js";
 import { isAbortedSignal } from "./host.js";
 import { type LintLimiter, MAX_CONCURRENT_LINTS, mapBounded } from "./lint.js";
@@ -1375,12 +1376,14 @@ export function appendFindingsBlock(summary: string, findings: string): string {
 }
 
 /**
- * Inspect the current completion state without mutating anything except the
- * two opted-in session write-throughs (`passCache` store/clear,
- * `failureMemo` record/reuse-count): no tracker clearing, no block-count
- * changes, no logging, no input admitted. Both the idle policy
- * (`evaluateCompletion`) and manual verification (`verifyGate`) read from
- * here so they evaluate the same full contract.
+ * Inspect the current completion state without mutating session state except
+ * the two opted-in write-throughs (`passCache` store/clear, `failureMemo`
+ * record/reuse-count): no tracker clearing, no block-count changes, no
+ * logging, no input admitted. A failed evaluation also writes its steps'
+ * bounded output tails under `.dev-framework/gate-output/<run>/` — best
+ * effort, filesystem only, and never an input to the verdict. Both the idle
+ * policy (`evaluateCompletion`) and manual verification (`verifyGate`) read
+ * from here so they evaluate the same full contract.
  */
 export async function inspectCompletion(deps: InspectionDeps): Promise<CompletionInspection> {
   const { run, config, directory, trackerFiles } = deps;
@@ -1761,11 +1764,18 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
         attributionRows: undefined,
       };
   const gateFailed = effectiveReport.ran && !effectiveReport.ok;
+  // Capture the failure text the block would otherwise only name by exit
+  // code (scope, exclusion, and pruning are owned by gate-output.ts). Each
+  // failing evaluation writes its own run directory, so a passing one needs
+  // no cleanup: nothing is shared to go stale.
+  const reported = gateFailed
+    ? await captureFailedStepOutputs(directory, effectiveReport)
+    : effectiveReport;
   const ok = stable && !gateFailed && !reviewMissing && !preflightOpen && !weakened;
   const baseSummary = !stable
     ? staleSummary
     : gateFailed
-      ? summarizeGate(effectiveReport)
+      ? summarizeGate(reported)
       : preflightOpen
         ? preflightOpenMessage(currentFiles, config.preflight)
         : reviewMissing
@@ -1774,7 +1784,7 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
             ? `completion gate passed\n${summarizeGate(effectiveReport)}`
             : `completion gate passed (${effectiveReport.reason ?? "nothing to run"})`;
   const findings = renderFindings({
-    report: effectiveReport,
+    report: reported,
     reviewState,
     reviewMissing,
     uncovered: reviewAssessment.uncovered,
@@ -1812,7 +1822,7 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
           : "miss";
   return {
     changedFiles: currentFiles,
-    report: effectiveReport,
+    report: reported,
     reviewRequired,
     reviewState,
     reviewMissing,

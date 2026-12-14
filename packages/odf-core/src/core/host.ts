@@ -15,6 +15,19 @@ export interface CommandResult {
   /** True when the process was killed because it exceeded the timeout. */
   timedOut: boolean;
   /**
+   * The signal that killed the child, when it died by signal rather than by
+   * exiting. `exitCode` is then the synthesized `1` (`code ?? 1`), so this is
+   * the only way to tell "the test suite failed" from "the test suite never
+   * finished" — reporting the former for the latter is a false claim.
+   *
+   * Set only where the host reports it (core `runCommand`, DSH). Pi's host
+   * exec exposes `128 + signum` in the exit code and no signal name; naming
+   * one would be a guess, so that path reports the code and says nothing
+   * more. Pi *does* populate this through the core runner it falls back to
+   * when the host has no `exec`.
+   */
+  signal?: string;
+  /**
    * True when the command was aborted via `signal` (plan 33 WP-13).
    * Cancellation is distinct from failure and success: callers must check
    * this flag before `exitCode`/`timedOut`. An aborted command never
@@ -117,7 +130,13 @@ export const runCommand: RunCommand = (command, options = {}) =>
     child.on("error", (error) => {
       finish({ stdout, stderr: stderr + String(error), exitCode: 127, timedOut });
     });
-    child.on("close", (code) => {
-      finish({ stdout, stderr, exitCode: code ?? 1, timedOut });
+    child.on("close", (code, signal) => {
+      finish({
+        stdout,
+        stderr,
+        exitCode: code ?? 1,
+        timedOut,
+        ...(signal !== null ? { signal } : {}),
+      });
     });
   });

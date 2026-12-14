@@ -1,5 +1,5 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -907,6 +907,32 @@ describe("evaluateCompletion", () => {
     const verdict = await evaluateCompletion(deps);
     expect(verdict.decision).toBe("blocked");
     if (verdict.decision === "blocked") expect(verdict.reason).toBe("gate");
+  });
+
+  it("names the captured failure text so diagnosis needs no re-run", async () => {
+    await writeArtifact(REVIEW_ARTIFACT_REL);
+    const { deps } = makeDeps(
+      { profile: "standard", commands: { typecheck: "true", test: "npm test" } },
+      {
+        trackerFiles: ["src/a.ts"],
+        resultFor: (command) =>
+          command.join(" ").includes("npm test")
+            ? { stdout: "FAIL src/a.test.ts\nexpected 1 to be 2", exitCode: 1 }
+            : {},
+      },
+    );
+    const verdict = await evaluateCompletion(deps);
+    expect(verdict.decision).toBe("blocked");
+    if (verdict.decision !== "blocked") return;
+    // One run directory per failing evaluation, hashed step file name.
+    const pointer =
+      /output: (\.dev-framework\/gate-output\/[0-9a-f]{8}\/test-[0-9a-f]{8}\.log)/.exec(
+        verdict.summary,
+      );
+    expect(pointer?.[1]).toBeDefined();
+    const written = await readFile(join(dir, pointer?.[1] ?? ""), "utf8");
+    expect(written).toContain("expected 1 to be 2");
+    expect(written).toContain("# command: npm test");
   });
 
   describe("settle-time pre-flight backstop", () => {

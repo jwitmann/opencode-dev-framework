@@ -784,4 +784,44 @@ describe("describeStepOutcome", () => {
       }),
     ).toBe("failed (exit 2)");
   });
+
+  it("never claims a failing run when the child died by signal", () => {
+    // `exitCode` is synthesized from `code ?? 1` on this path, so printing
+    // it would assert a failing run that never completed.
+    expect(
+      describeStepOutcome({
+        name: "test",
+        skipped: false,
+        result: { stdout: "", stderr: "", exitCode: 1, timedOut: false, signal: "SIGTERM" },
+      }),
+    ).toBe("failed (killed by SIGTERM — no completed run)");
+  });
+
+  it("names the captured output path after the note", () => {
+    expect(
+      describeStepOutcome({
+        name: "test",
+        skipped: false,
+        note: "see the tail",
+        outputPath: ".dev-framework/gate-output/test.log",
+        result: { stdout: "", stderr: "", exitCode: 1, timedOut: false },
+      }),
+    ).toBe("failed (exit 1) — see the tail — output: .dev-framework/gate-output/test.log");
+  });
+});
+
+describe("signal deaths still fail the gate", () => {
+  // The distinct phrase is descriptive only: a killed child must remain a
+  // failed step, or killing the check would become a way to pass the gate.
+  it("a SIGTERM result is a failed step, never a pass or a skip", async () => {
+    const { run } = stubRun((command) =>
+      command.join(" ").includes("npm test")
+        ? { exitCode: 1, signal: "SIGTERM", stdout: "half-finished output" }
+        : {},
+    );
+    const report = await runGate(run, resolve({ commands: GATE_COMMANDS }), ["src/a.ts"]);
+    expect(report.ok).toBe(false);
+    expect(report.failedSteps.map((step) => step.name)).toEqual(["test"]);
+    expect(summarizeGate(report)).toContain("test: failed (killed by SIGTERM — no completed run)");
+  });
 });
