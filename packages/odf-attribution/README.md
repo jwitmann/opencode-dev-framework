@@ -18,7 +18,7 @@ foreign ones become a notice and never block. Install it when a
 baseline scanner (Semgrep, ESLint, any SARIF producer) should stop
 punishing the agent for the team's old findings.
 
-Requires `opencode-dev-framework` (`^1.21.0`), installed automatically.
+Requires `opencode-dev-framework` (`^1.24.0`), installed automatically.
 The core registry ships empty — without this companion (or another
 translator), every `format` value fails closed.
 

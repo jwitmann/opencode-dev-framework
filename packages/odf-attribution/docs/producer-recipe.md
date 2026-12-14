@@ -26,6 +26,16 @@ closed set of `format` values this package registers:
 | tsc | `tsc --noEmit --pretty false` | same command | `tsc` |
 | Any SARIF 2.1.0 emitter | its own failing step | emits `runs[].results[]` | `sarif` |
 
+Two opt-in siblings carry the same span/columns but no evidence
+(plan 50): `sarif-sanitized` (from `--sarif`) and
+`semgrep-json-sanitized` (from `--json`). They drop the snippet, the
+rule URL, and the producer message, synthesizing a pointer message
+(`[redacted: see <path>:<line> (<ruleId>)]`) so the agent opens the
+line locally instead of reading matched text out of the gate block.
+Mapping and strictness are identical to their default counterparts;
+choose one per entry — the default keys keep today's verbatim
+behavior.
+
 Prefer `sarif`: only it carries suppressions and span snippets
 (see the matching rule below). The Semgrep path is worked first
 because it is the primary security fit; ESLint and tsc follow
@@ -155,11 +165,15 @@ Snippet availability differs by producer format (live-observed with
 semgrep 1.189.0, 2026-12-11): `--sarif` embeds the matched region
 text with no login, while `--json` redacts `extra.lines` as
 `requires login` on logged-out runs and the translator passes that
-through verbatim. Prefer `sarif` when snippet content matters.
+through verbatim. Prefer `sarif` when snippet content matters. When it
+must NOT ride into gate blocks or transcripts, pick the sanitized
+sibling of the same producer (`sarif-sanitized` /
+`semgrep-json-sanitized`) — rows then render a pointer message and no
+snippet, at the same span fidelity.
 
 Any producer speaking file/line/columns can ride the same ports.
-ESLint's JSON formatter is the third registered interchange
-format (`format: eslint-json`):
+ESLint's JSON formatter is another registered interchange format
+(`format: eslint-json`):
 
 ```yaml
 # .dev-framework.yml
@@ -179,7 +193,7 @@ through the real translator, block write, handoff. Flat
 `eslint --format json .` while the check fails on any finding
 (`--max-warnings 0`).
 
-Type errors ride the same ports. `tsc --pretty false` is the fourth
+Type errors ride the same ports. `tsc --pretty false` is likewise a
 registered interchange format (`format: tsc`) — one finding per
 `path(line,col)` diagnostic, `ruleId` is the `TS` code, no snippets
 (the compiler reports locations, not regions). Mechanized by

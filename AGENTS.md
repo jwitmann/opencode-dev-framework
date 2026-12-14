@@ -192,7 +192,7 @@ opencode-dev-framework/          # npm-workspaces monorepo (plan 42)
 │   │   ├── index.ts            # Hookless plugin entry (registers translators)
 │   │   ├── register.ts         # Translator + evaluator + init-flow registration
 │   │   ├── evaluator.ts        # Gate-time attribution evaluator (producer → blame → split)
-│   │   ├── scanners/           # sarif / semgrep-json / eslint-json / tsc translators (+ formats.ts keys)
+│   │   ├── scanners/           # sarif / semgrep-json / eslint-json / tsc translators (+ formats.ts keys, incl. sanitized variants)
 │   │   ├── adapters/           # Host registration adapters (dsh, pi)
 │   │   └── init/               # Producer init flows (semgrep/tsc/eslint/manual) + shared skeleton
 │   ├── tests/                  # Translator + seam + build-artifact smoke tests
