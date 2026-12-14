@@ -6,6 +6,20 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [odf-attribution-v0.6.0] - 2026-12-14
+
+### Features
+
+- report a killed gate step honestly and name its captured output ([`5312f89`](https://github.com/jwitmann/opencode-dev-framework/commit/5312f89530d8473eecace8d1f89fc162823b63de))
+
+### Documentation
+
+- state that sanitization is opt-in, never implicit ([`41d95ca`](https://github.com/jwitmann/opencode-dev-framework/commit/41d95cadda5b03c3867a54625b245d4ae38db2e0))
+
+### Other
+
+- one shared evidence policy for sanitized translators ([`c887764`](https://github.com/jwitmann/opencode-dev-framework/commit/c88776425f30acf76005227e3d7494a4047ad6b9))
+
 ## [odf-attribution-v0.5.0] - 2026-12-14
 
 ### Features
