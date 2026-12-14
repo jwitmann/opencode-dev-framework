@@ -98,7 +98,40 @@ normalize() {
 }
 
 if [ "$BACKFILL" = 1 ]; then
+  # A typo'd or too-narrow regex yields no tags at all; saying so beats
+  # reporting every section as un-tagged.
+  regex_rc=0
+  printf '\n' | grep -qE "$TAG_REGEX" || regex_rc=$?
+  if [ "$regex_rc" -eq 2 ]; then
+    echo "Invalid --tag-regex '${TAG_REGEX}'." >&2
+    exit 1
+  fi
   mapfile -t tags < <(git tag --sort=-v:refname | grep -E "$TAG_REGEX" || true)
+  if [ "${#tags[@]}" -eq 0 ]; then
+    echo "No tags matched '${TAG_REGEX}' — refusing to rewrite $CHANGELOG_FILE from an empty tag list." >&2
+    exit 1
+  fi
+  # Backfill rewrites the file from the tag list alone, so any section
+  # without a matching tag (v1.5.1 was released without a tag; a hand-added
+  # `Unreleased` heading also qualifies) is silently deleted. Refuse rather
+  # than lose release notes; dropping a section has to be a deliberate edit.
+  mapfile -t labels < <(grep -oE '^## \[[^]]+\]' "$CHANGELOG_FILE" 2>/dev/null |
+    sed -E 's/^## \[(.*)\]$/\1/' || true)
+  missing=()
+  for label in "${labels[@]}"; do
+    found=0
+    for tag in "${tags[@]}"; do
+      if [ "$tag" = "$label" ]; then found=1; break; fi
+    done
+    if [ "$found" = 0 ]; then missing+=("$label"); fi
+  done
+  if [ "${#missing[@]}" -gt 0 ]; then
+    echo "Refusing to backfill $CHANGELOG_FILE: these sections would be dropped (no matching tag):" >&2
+    printf '  %s\n' "${missing[@]}" >&2
+    echo "Tag the release commit (or delete the section deliberately), then re-run." >&2
+    echo "Tags considered: '${TAG_REGEX}' (override with --tag-regex)." >&2
+    exit 1
+  fi
   {
     write_header
     for idx in "${!tags[@]}"; do

@@ -40,13 +40,24 @@ core's is copied in by `prepack`). On tag push, CI extracts the version's
 section from the tag namespace's file and attaches it as the GitHub
 release body (falling back to auto-generated notes if the section is
 missing), so the file and the release page never diverge. To regenerate
-history (idempotent):
+history (idempotent, tag-driven — a section whose tag is absent is
+refused rather than silently deleted):
 
 ```bash
 ./scripts/changelog.sh --backfill
 ./scripts/changelog.sh --backfill --file packages/odf-attribution/CHANGELOG.md \
   --path packages/odf-attribution --tag-regex '^odf-attribution-v'
 ```
+
+Backfill rebuilds the file from `git tag` alone, so it refuses to run
+when a section has no matching tag — `v1.5.1` was released without one,
+and a silent rebuild would have deleted its notes — and an
+`## [Unreleased]` section counts as one, since these generated files
+carry none. It also refuses an empty tag list (a too-narrow
+`--tag-regex`, a shallow clone) and an invalid regex, naming which.
+Tag the release commit or delete the section deliberately, then re-run.
+Always pass the same `--path` / `--tag-regex` the release flow used:
+without them a section is rebuilt from the wrong commit set.
 
 ## Choosing the bump
 
