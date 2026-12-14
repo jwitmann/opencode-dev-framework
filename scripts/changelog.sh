@@ -128,7 +128,7 @@ if [ "$BACKFILL" = 1 ]; then
   if [ "${#missing[@]}" -gt 0 ]; then
     echo "Refusing to backfill $CHANGELOG_FILE: these sections would be dropped (no matching tag):" >&2
     printf '  %s\n' "${missing[@]}" >&2
-    echo "Tag the release commit (or delete the section deliberately), then re-run." >&2
+    echo "A tag is a release record, never minted to satisfy this script: the release owner restores it or the section goes deliberately." >&2
     echo "Tags considered: '${TAG_REGEX}' (override with --tag-regex)." >&2
     exit 1
   fi

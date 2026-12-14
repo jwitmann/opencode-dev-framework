@@ -55,9 +55,14 @@ and a silent rebuild would have deleted its notes — and an
 `## [Unreleased]` section counts as one, since these generated files
 carry none. It also refuses an empty tag list (a too-narrow
 `--tag-regex`, a shallow clone) and an invalid regex, naming which.
-Tag the release commit or delete the section deliberately, then re-run.
-Always pass the same `--path` / `--tag-regex` the release flow used:
-without them a section is rebuilt from the wrong commit set.
+
+A tag is a release record: a version is tagged because it was released,
+never the other way round, and never to satisfy this script. So the
+refusal is the honest outcome when the file claims a release the tags
+do not record — the release owner restores the missing record or the
+section is dropped as a deliberate edit. Then re-run with the same
+`--path` / `--tag-regex` the release flow used: without them a section
+is rebuilt from the wrong commit set.
 
 ## Choosing the bump
 
