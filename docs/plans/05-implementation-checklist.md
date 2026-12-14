@@ -1498,6 +1498,15 @@ Plan: `docs/plans/50-sanitized-attribution-formats.md`.
   (OpenCode root + DSH), evaluator control proving the default Semgrep
   path still carries message text. Red-check: 7 new tests fail without
   the change.
+- [x] 58.4 Review follow-up (2026-12-14): the two per-module pointer
+  strings became one definition (`scanners/evidence.ts`:
+  `EvidenceMode` + `pointerMessage`/`evidenceMessage`), so the two
+  producers cannot drift; the bare `sanitize` boolean became a named
+  mode (a third mode joins the union, never a second boolean); the SARIF
+  help-URL map is only built in `full` mode; translator-author duty (and
+  the Trufflehog shape: payload is wholly evidence, sanitized sibling is
+  the default there) documented in the recipe; identity-fields-trusted
+  boundary stated in README and the sanitization spec.
 - [x] 58.4 Real-producer smoke (semgrep 1.189.0): default `sarif` leaks
   the canary (motivation observed, not assumed); both sanitized variants
   carry zero snippets and pointer messages only.

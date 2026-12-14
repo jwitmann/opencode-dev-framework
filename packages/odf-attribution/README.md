@@ -242,6 +242,13 @@ synthesizing a pointer message instead. That bounds rendered surfaces
 (findings rows, notices, transcripts) only — raw producer stdout
 still transits the host process in memory during evaluation.
 
+What sanitization withholds is producer *evidence*, never producer
+*identity*: `path`, lines, columns, and `ruleId` ride verbatim in both
+variants, because the `[redacted: see …]` pointer is only useful if the
+agent can open it. A producer that folds secrets into its identifiers
+or paths is outside that promise — sanitized rows are built from the
+fields the producer declares as identity.
+
 ## Row grammar
 
 One finding per line, greppable by the `path:startLine` prefix:

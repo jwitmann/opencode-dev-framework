@@ -171,6 +171,19 @@ sibling of the same producer (`sarif-sanitized` /
 `semgrep-json-sanitized`) — rows then render a pointer message and no
 snippet, at the same span fidelity.
 
+Writing a translator for a new producer? If its format can carry
+producer evidence — matched text, interpolated messages, rule
+documentation — register the `*-sanitized` sibling next to the default
+key. Share the parse core, switch every evidence read on an
+`EvidenceMode` (`full` / `none`) rather than a bare boolean, and take
+the message from `scanners/evidence.ts` so the pointer row is
+identical across producers. Sanitization withholds producer *evidence*,
+never identity: `path`, lines, columns, and `ruleId` ride verbatim in
+both variants, because the pointer has to stay actionable. A format
+whose whole payload is the evidence (Trufflehog's `Raw`/`RawV2`) needs
+the same pair — there the sanitized sibling is the sane default, not
+the exception.
+
 Any producer speaking file/line/columns can ride the same ports.
 ESLint's JSON formatter is another registered interchange format
 (`format: eslint-json`):

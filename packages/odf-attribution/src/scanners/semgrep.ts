@@ -15,6 +15,7 @@ import {
   registerFindingTranslator,
 } from "opencode-dev-framework/dist/core/attribution.js";
 
+import { type EvidenceMode, evidenceMessage } from "./evidence.js";
 /** Producer `format` values this module handles. */
 import { SEMGREP_JSON_FORMAT, SEMGREP_JSON_SANITIZED_FORMAT } from "./formats.js";
 
@@ -26,7 +27,7 @@ export { SEMGREP_JSON_FORMAT, SEMGREP_JSON_SANITIZED_FORMAT };
  * — guessing at scanner output is the treadmill).
  */
 export function parseSemgrepJson(stdout: string): Finding[] {
-  return parseSemgrepJsonMode(stdout, false);
+  return parseSemgrepJsonMode(stdout, "full");
 }
 
 /**
@@ -37,10 +38,10 @@ export function parseSemgrepJson(stdout: string): Finding[] {
  * instead), and no rule URL is carried.
  */
 export function parseSemgrepJsonSanitized(stdout: string): Finding[] {
-  return parseSemgrepJsonMode(stdout, true);
+  return parseSemgrepJsonMode(stdout, "none");
 }
 
-function parseSemgrepJsonMode(stdout: string, sanitize: boolean): Finding[] {
+function parseSemgrepJsonMode(stdout: string, mode: EvidenceMode): Finding[] {
   let parsed: unknown;
   try {
     parsed = JSON.parse(stdout) as unknown;
@@ -64,7 +65,7 @@ function parseSemgrepJsonMode(stdout: string, sanitize: boolean): Finding[] {
     const endColumn = end?.col;
     const message = extra?.message;
     // Sanitized mode never reads the evidence-bearing fields at all.
-    const lines = sanitize ? undefined : extra?.lines;
+    const lines = mode === "none" ? undefined : extra?.lines;
     if (
       typeof checkId !== "string" ||
       typeof path !== "string" ||
@@ -80,7 +81,7 @@ function parseSemgrepJsonMode(stdout: string, sanitize: boolean): Finding[] {
     // references entry (semgrep registry rules list source URLs
     // there). Absent, empty, or blank → no link, never an error.
     // Sanitized mode carries no producer-controlled URL at all.
-    const references = sanitize ? undefined : asRecord(extra?.metadata)?.references;
+    const references = mode === "none" ? undefined : asRecord(extra?.metadata)?.references;
     const ruleUrl = Array.isArray(references)
       ? references
           .map((reference) => (typeof reference === "string" ? reference.trim() : ""))
@@ -96,7 +97,11 @@ function parseSemgrepJsonMode(stdout: string, sanitize: boolean): Finding[] {
       ruleId: checkId,
       // Sanitized mode synthesizes a pointer from identity fields only;
       // the agent opens path:line locally for the matched text.
-      message: sanitize ? `[redacted: see ${normalizedPath}:${startLine} (${checkId})]` : message,
+      message: evidenceMessage(mode, message, {
+        path: normalizedPath,
+        line: startLine,
+        ruleId: checkId,
+      }),
     });
   }
   // Translators return what they parse (possibly empty) — the core

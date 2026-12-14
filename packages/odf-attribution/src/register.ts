@@ -1,6 +1,7 @@
 /**
  * Companion registration entry (plan 48 slice 2): every side-effect
- * registration the companion owns — the four finding translators, the
+ * registration the companion owns — the four translator modules (six
+ * format keys; plan 50's sanitized siblings share the parse cores), the
  * four producer init flows, and the gate-time evaluator (slice 3) —
  * in one host-free module. No host SDK import: registration needs
  * nothing from the host, so the OpenCode entry, the DSH entry, and the

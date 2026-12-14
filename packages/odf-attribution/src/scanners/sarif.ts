@@ -17,6 +17,7 @@ import {
   registerFindingTranslator,
 } from "opencode-dev-framework/dist/core/attribution.js";
 
+import { type EvidenceMode, evidenceMessage } from "./evidence.js";
 /** Producer `format` values this module handles (companion registration contract). */
 import { SARIF_FORMAT, SARIF_SANITIZED_FORMAT } from "./formats.js";
 
@@ -27,7 +28,7 @@ export { SARIF_FORMAT, SARIF_SANITIZED_FORMAT };
  * policy: per-finding attribution needs one region; extra locations
  * stay in the scanner output the block quotes). */
 export function parseSarif(stdout: string): Finding[] {
-  return parseSarifMode(stdout, false);
+  return parseSarifMode(stdout, "full");
 }
 
 /**
@@ -38,10 +39,10 @@ export function parseSarif(stdout: string): Finding[] {
  * URL), and the result message is replaced with a synthesized pointer.
  */
 export function parseSarifSanitized(stdout: string): Finding[] {
-  return parseSarifMode(stdout, true);
+  return parseSarifMode(stdout, "none");
 }
 
-function parseSarifMode(stdout: string, sanitize: boolean): Finding[] {
+function parseSarifMode(stdout: string, mode: EvidenceMode): Finding[] {
   let parsed: unknown;
   try {
     parsed = JSON.parse(stdout) as unknown;
@@ -57,18 +58,10 @@ function parseSarifMode(stdout: string, sanitize: boolean): Finding[] {
     // keyed by descriptor id): a descriptor from another run must
     // never leak onto this run's findings. Sanitized mode builds no
     // help map at all — no descriptor text is read.
-    const helpByRuleId = new Map<string, string>();
-    const rules = sanitize ? undefined : asRecord(asRecord(asRecord(run)?.tool)?.driver)?.rules;
-    if (Array.isArray(rules)) {
-      for (const rule of rules) {
-        const descriptor = asRecord(rule);
-        const id = descriptor?.id;
-        const helpUri = descriptor?.helpUri;
-        if (typeof id === "string" && typeof helpUri === "string" && helpUri.trim() !== "") {
-          helpByRuleId.set(id, helpUri.trim());
-        }
-      }
-    }
+    const helpByRuleId =
+      mode === "none"
+        ? undefined
+        : helpUriByRuleId(asRecord(asRecord(asRecord(run)?.tool)?.driver)?.rules);
     const results = asRecord(run)?.results;
     if (!Array.isArray(results)) continue;
     for (const item of results) {
@@ -93,7 +86,7 @@ function parseSarifMode(stdout: string, sanitize: boolean): Finding[] {
       const startColumn = region?.startColumn;
       const endColumn = region?.endColumn;
       // Sanitized mode never reads the evidence-bearing snippet.
-      const snippetText = sanitize ? undefined : asRecord(region?.snippet)?.text;
+      const snippetText = mode === "none" ? undefined : asRecord(region?.snippet)?.text;
       const ruleId = entry?.ruleId;
       const message = asRecord(entry?.message)?.text;
       if (
@@ -107,7 +100,7 @@ function parseSarifMode(stdout: string, sanitize: boolean): Finding[] {
       }
       assertLineRange(startLine, endLine);
       const normalizedPath = normalizeFindingPath(uri);
-      const ruleUrl = sanitize ? undefined : helpByRuleId.get(ruleId);
+      const ruleUrl = helpByRuleId?.get(ruleId);
       findings.push({
         path: normalizedPath,
         startLine,
@@ -120,7 +113,11 @@ function parseSarifMode(stdout: string, sanitize: boolean): Finding[] {
         ruleId,
         // Sanitized mode synthesizes a pointer from identity fields only;
         // the agent opens path:line locally for the matched text.
-        message: sanitize ? `[redacted: see ${normalizedPath}:${startLine} (${ruleId})]` : message,
+        message: evidenceMessage(mode, message, {
+          path: normalizedPath,
+          line: startLine,
+          ruleId,
+        }),
       });
     }
   }
@@ -128,6 +125,21 @@ function parseSarifMode(stdout: string, sanitize: boolean): Finding[] {
   // owns the empty error (EmptyFindingsError) so liveness-proving
   // callers can pass a clean tree while the gate still blocks.
   return findings;
+}
+
+/** `run.tool.driver.rules` → `id → helpUri`, skipping blank or absent URLs. */
+function helpUriByRuleId(rules: unknown): Map<string, string> {
+  const byRuleId = new Map<string, string>();
+  if (!Array.isArray(rules)) return byRuleId;
+  for (const rule of rules) {
+    const descriptor = asRecord(rule);
+    const id = descriptor?.id;
+    const helpUri = descriptor?.helpUri;
+    if (typeof id === "string" && typeof helpUri === "string" && helpUri.trim() !== "") {
+      byRuleId.set(id, helpUri.trim());
+    }
+  }
+  return byRuleId;
 }
 
 registerFindingTranslator(SARIF_FORMAT, parseSarif);
