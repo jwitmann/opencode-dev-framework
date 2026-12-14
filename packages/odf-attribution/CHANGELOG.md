@@ -6,6 +6,22 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [odf-attribution-v0.5.0] - 2026-12-14
+
+### Features
+
+- diagnose and prevent plugin build failures ([`a3ed41e`](https://github.com/jwitmann/opencode-dev-framework/commit/a3ed41e9ebb32e6e5f9a3865a50f0d7bb99ec422))
+- give attribution its own generated changelog ([`870aa96`](https://github.com/jwitmann/opencode-dev-framework/commit/870aa96363fbe9e5517282ac9912e052b2e0f39d))
+- opt-in sanitized finding translators (plan 50) ([`954528a`](https://github.com/jwitmann/opencode-dev-framework/commit/954528ad5a308e0a4d65c31689e3a715960d228e))
+
+### Fixes
+
+- harden atomic build against review findings ([`0f31963`](https://github.com/jwitmann/opencode-dev-framework/commit/0f3196376817b67385f72f920c25d9a257d11f0d))
+
+### Documentation
+
+- document the sanitized formats everywhere they appear ([`dfabc8b`](https://github.com/jwitmann/opencode-dev-framework/commit/dfabc8bd17b762ed2216720c733c7ef3f66972e0))
+
 ## [odf-attribution-v0.4.0] - 2026-12-13
 
 ### Features
