@@ -58,3 +58,13 @@ is against the project philosophy.)
 
 No redaction, no secret handling of any kind, no core changes, no new
 packages, no rename, no overlap with the tsc work (proceeds independently).
+
+## Amendment (plan 50, 2026-12-14)
+
+User sign-off granted for plan 50's opt-in sanitized variants
+(`semgrep-json-sanitized`, `sarif-sanitized`): for entries that elect
+them, snippet/message evidence is dropped and the message is a
+synthesized pointer. The §3 faithful-mapping lock is unchanged for
+the default formats, and this plan stays PARKED for Trufflehog — no
+Trufflehog translator was built under plan 50 v1, so §2's vetting
+precondition still governs any future faithful `trufflehog` format.

@@ -222,13 +222,20 @@ changed files matching no armed scope block fail-closed by name.
 | Producer flag | `format` | Carries |
 | --- | --- | --- |
 | `semgrep scan --sarif` | `sarif` | `region` span, columns, `snippet` text (reference interchange); rule `helpUri` → `ruleUrl` |
+| `semgrep scan --sarif` | `sarif-sanitized` | Same span/columns as `sarif`; no snippet, no rule URL, synthesized pointer message (plan 50) |
 | `semgrep scan --json` | `semgrep-json` | `start`/`end` line and `col`, `extra.lines` snippet; first `extra.metadata.references` entry → `ruleUrl` |
+| `semgrep scan --json` | `semgrep-json-sanitized` | Same span/columns as `semgrep-json`; no `extra.lines` snippet, no rule URL, pointer message (plan 50) |
 | `eslint --format json` | `eslint-json` | `line`/`column`/`endLine`/`endColumn` |
 | `tsc --pretty false --noEmit` | `tsc` | `path(line,col)`, `TS` code, message (no snippet) |
 
 The producer flag must match the translator. `format` is this
 package's registration contract — the closed set of values above.
 Core accepts an open string; an unregistered value fails closed.
+The `*-sanitized` variants (plan 50) are opt-in per entry: they map
+identically but drop snippet/message evidence and rule URLs,
+synthesizing a pointer message instead. That bounds rendered surfaces
+(findings rows, notices, transcripts) only — raw producer stdout
+still transits the host process in memory during evaluation.
 
 ## Row grammar
 

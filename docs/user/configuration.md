@@ -90,6 +90,9 @@ gate:
   #   check: "semgrep scan --error --baseline-commit <release-tag> --config auto"
   #   producer: "semgrep scan --sarif --quiet --baseline-commit <release-tag> --config auto"
   #   format: sarif
+  #   # Sanitized variants (plan 50, opt-in): semgrep-json-sanitized /
+  #   # sarif-sanitized drop snippet/message evidence and rule URLs,
+  #   # rendering a synthesized pointer message instead.
 
   # Optional: finding rows before the overflow line on a blocked summary
   # (default 10). The full text is always above the block, so the budget

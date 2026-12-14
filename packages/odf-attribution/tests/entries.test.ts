@@ -62,6 +62,11 @@ describe("companion DSH entry", () => {
     expect(findings).toHaveLength(1);
     expect(findings[0]?.ruleId).toBe("no-eval");
     expect(translateProducerOutput(REAL_SARIF, "sarif")).toHaveLength(1);
+    // Plan 50 sanitized variants register alongside the defaults.
+    expect(translateProducerOutput(SEMGREP_JSON, "semgrep-json-sanitized")[0]?.message).toBe(
+      "[redacted: see app.py:5 (no-eval)]",
+    );
+    expect(translateProducerOutput(REAL_SARIF, "sarif-sanitized")[0]?.snippet).toBeUndefined();
     expect(translateProducerOutput(ESLINT_JSON, "eslint-json")).toHaveLength(1);
     const tscFindings = translateProducerOutput(TSC_ERRORS, "tsc");
     expect(tscFindings).toHaveLength(1);
@@ -80,6 +85,11 @@ describe("companion Pi entry", () => {
     expect(findings).toHaveLength(1);
     expect(findings[0]?.ruleId).toBe("no-eval");
     expect(translateProducerOutput(REAL_SARIF, "sarif")).toHaveLength(1);
+    // Plan 50 sanitized variants register alongside the defaults.
+    expect(translateProducerOutput(SEMGREP_JSON, "semgrep-json-sanitized")[0]?.message).toBe(
+      "[redacted: see app.py:5 (no-eval)]",
+    );
+    expect(translateProducerOutput(REAL_SARIF, "sarif-sanitized")[0]?.snippet).toBeUndefined();
     expect(translateProducerOutput(ESLINT_JSON, "eslint-json")).toHaveLength(1);
     const tscFindings = translateProducerOutput(TSC_ERRORS, "tsc");
     expect(tscFindings).toHaveLength(1);

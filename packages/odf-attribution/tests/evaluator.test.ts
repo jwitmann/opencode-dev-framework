@@ -22,6 +22,7 @@ import type { LogFn } from "opencode-dev-framework/dist/core/logger.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import "../src/evaluator.js";
 import "../src/scanners/sarif.js";
+import "../src/scanners/semgrep.js";
 
 /**
  * Plan 48 slice 3: the moved evaluator proves parity against the
@@ -206,6 +207,67 @@ describe("companion evaluator (moved analysis bulk)", () => {
     });
     const analysis = await evaluator.evaluate(evaluateInput(dir, run));
     expect(analysis.foreign).toHaveLength(1);
+  });
+
+  it("sanitized formats keep canary evidence out of the analysis (plan 50)", async () => {
+    const SECRET = "CANARYSECRET7f3a9-do-not-render";
+    const CODE = "CANARYCODE4b21-do-not-render";
+    const blame = new Map([
+      ["app.py", porcelain([{ line: 5, time: OLD_TIME, commit: OLD_COMMIT }])],
+    ]);
+    const sarifRaw = JSON.parse(sarifDoc([sarifFinding("app.py", 5)])) as {
+      runs: [{ results: [Record<string, unknown>] }];
+    };
+    const result = sarifRaw.runs[0].results[0];
+    result.message = { text: `eval keyed by ${SECRET}` };
+    const region = (
+      result.locations as [{ physicalLocation: { region: Record<string, unknown> } }]
+    )[0].physicalLocation.region;
+    region.snippet = { text: CODE };
+
+    // Sanitized SARIF: canaries in snippet/message never reach the analysis.
+    const sanitizedRun = stubRun({ producerStdout: JSON.stringify(sarifRaw), blame });
+    const sanitized = await evaluator.evaluate({
+      ...evaluateInput(dir, sanitizedRun.run),
+      format: "sarif-sanitized",
+    });
+    expect(sanitized.foreign).toHaveLength(1);
+    expect(JSON.stringify(sanitized)).not.toContain(SECRET);
+    expect(JSON.stringify(sanitized)).not.toContain(CODE);
+
+    // Control: the default sarif format still carries the evidence.
+    const controlRun = stubRun({ producerStdout: JSON.stringify(sarifRaw), blame });
+    const control = await evaluator.evaluate(evaluateInput(dir, controlRun.run));
+    expect(JSON.stringify(control)).toContain(SECRET);
+
+    // Sanitized semgrep-json through the same evaluator seam.
+    const semgrepStdout = JSON.stringify({
+      results: [
+        {
+          check_id: "no-eval",
+          path: "app.py",
+          start: { line: 5 },
+          end: { line: 5 },
+          extra: { message: `keyed by ${SECRET}`, lines: CODE },
+        },
+      ],
+    });
+    const semgrepRun = stubRun({ producerStdout: semgrepStdout, blame });
+    const semgrepAnalysis = await evaluator.evaluate({
+      ...evaluateInput(dir, semgrepRun.run),
+      format: "semgrep-json-sanitized",
+    });
+    expect(semgrepAnalysis.foreign).toHaveLength(1);
+    expect(JSON.stringify(semgrepAnalysis)).not.toContain(SECRET);
+    expect(JSON.stringify(semgrepAnalysis)).not.toContain(CODE);
+
+    // Control: default semgrep-json still carries the evidence.
+    const semgrepControlRun = stubRun({ producerStdout: semgrepStdout, blame });
+    const semgrepControl = await evaluator.evaluate({
+      ...evaluateInput(dir, semgrepControlRun.run),
+      format: "semgrep-json",
+    });
+    expect(JSON.stringify(semgrepControl)).toContain(SECRET);
   });
 
   it("fails closed on fatal producer exit codes above 1 (review #11)", async () => {

@@ -41,7 +41,9 @@ import type { RunCommand } from "opencode-dev-framework/dist/core/host.js";
 import {
   ESLINT_JSON_FORMAT,
   SARIF_FORMAT,
+  SARIF_SANITIZED_FORMAT,
   SEMGREP_JSON_FORMAT,
+  SEMGREP_JSON_SANITIZED_FORMAT,
   TSC_FORMAT,
 } from "../scanners/formats.js";
 import {
@@ -181,7 +183,7 @@ export async function runManualInit(
     declared: true,
     translatorMissingLines: (format) => [
       `df-init-manual: no translator is registered for format \`${format}\` — ` +
-        `formats come from the installed companion (${[SARIF_FORMAT, SEMGREP_JSON_FORMAT, ESLINT_JSON_FORMAT, TSC_FORMAT].join(", ")}); ` +
+        `formats come from the installed companion (${[SARIF_FORMAT, SARIF_SANITIZED_FORMAT, SEMGREP_JSON_FORMAT, SEMGREP_JSON_SANITIZED_FORMAT, ESLINT_JSON_FORMAT, TSC_FORMAT].join(", ")}); ` +
         "check the spelling and re-run. Nothing written.",
     ],
     precheck: async () => {

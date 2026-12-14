@@ -3,12 +3,23 @@ import { join } from "node:path";
 import {
   EmptyFindingsError,
   type Finding,
+  formatForeignFinding,
   translateProducerOutput,
 } from "opencode-dev-framework/dist/core/attribution.js";
 import { describe, expect, it } from "vitest";
 import { ESLINT_JSON_FORMAT, parseEslintJson } from "../src/scanners/eslint";
-import { parseSarif, SARIF_FORMAT } from "../src/scanners/sarif";
-import { parseSemgrepJson, SEMGREP_JSON_FORMAT } from "../src/scanners/semgrep";
+import {
+  parseSarif,
+  parseSarifSanitized,
+  SARIF_FORMAT,
+  SARIF_SANITIZED_FORMAT,
+} from "../src/scanners/sarif";
+import {
+  parseSemgrepJson,
+  parseSemgrepJsonSanitized,
+  SEMGREP_JSON_FORMAT,
+  SEMGREP_JSON_SANITIZED_FORMAT,
+} from "../src/scanners/semgrep";
 import { parseTsc, TSC_FORMAT } from "../src/scanners/tsc";
 
 /**
@@ -29,6 +40,10 @@ const REAL_TSC = readFileSync(join(__dirname, "fixtures", "tsc-errors.txt"), "ut
 function parsedRealSarif(): { runs: [{ results: [Record<string, unknown>] }] } {
   return JSON.parse(REAL_SARIF) as { runs: [{ results: [Record<string, unknown>] }] };
 }
+
+/** Plan 50 canaries: must never appear in sanitized findings or rendered rows. */
+const SECRET_CANARY = "CANARYSECRET7f3a9-do-not-render";
+const CODE_CANARY = "CANARYCODE4b21-do-not-render";
 
 const SEMGREP_JSON = JSON.stringify({
   results: [
@@ -180,6 +195,106 @@ describe("sarif translator (real captured output)", () => {
     expect(findings[0].path).toBe("app.py");
   });
 
+  it("sanitized variant drops snippet, message evidence, and rule URL (plan 50)", () => {
+    const doc = parsedRealSarif();
+    const result = doc.runs[0].results[0];
+    result.message = { text: `eval keyed by ${SECRET_CANARY}` };
+    result.fixes = [
+      { artifactChanges: [{ replacements: [{ insertedContent: { text: CODE_CANARY } }] }] },
+    ];
+    const region = (
+      result.locations as [{ physicalLocation: { region: Record<string, unknown> } }]
+    )[0].physicalLocation.region;
+    region.snippet = { text: `return ${CODE_CANARY}` };
+    (doc.runs[0] as unknown as Record<string, unknown>).tool = {
+      driver: { rules: [{ id: "no-eval", helpUri: `https://example.invalid/${SECRET_CANARY}` }] },
+    };
+    const stdout = JSON.stringify(doc);
+    // Control: the default mapping carries the canaries (proves the
+    // searches below would catch a leak, and default behavior is pinned).
+    const control = parseSarif(stdout);
+    expect(JSON.stringify(control)).toContain(SECRET_CANARY);
+    expect(formatForeignFinding(control[0], undefined)).toContain(CODE_CANARY);
+
+    const findings = parseSarifSanitized(stdout);
+    expect(findings).toEqual([
+      {
+        path: "app.py",
+        startLine: 5,
+        endLine: 5,
+        startColumn: 12,
+        endColumn: 19,
+        ruleId: "no-eval",
+        message: "[redacted: see app.py:5 (no-eval)]",
+      },
+    ]);
+    const serialized = JSON.stringify(findings);
+    expect(serialized).not.toContain(SECRET_CANARY);
+    expect(serialized).not.toContain(CODE_CANARY);
+    const row = formatForeignFinding(findings[0], undefined);
+    expect(row).not.toContain(SECRET_CANARY);
+    expect(row).not.toContain(CODE_CANARY);
+    expect(SARIF_SANITIZED_FORMAT).toBe("sarif-sanitized");
+    expect(translateProducerOutput(stdout, "sarif-sanitized")).toEqual(findings);
+    expect(() => translateProducerOutput(stdout, "sarif-sanitised")).toThrowError(
+      "Unknown findings format: sarif-sanitised",
+    );
+  });
+
+  it("sanitized sarif keeps strictness and suppression behavior identical", () => {
+    expect(() => parseSarifSanitized("not json")).toThrowError("Producer stdout is not JSON");
+    const missingMessage = parsedRealSarif();
+    delete missingMessage.runs[0].results[0].message;
+    expect(() => parseSarifSanitized(JSON.stringify(missingMessage))).toThrowError(
+      "SARIF result missing ruleId, location, region, or message",
+    );
+    const missingRuleId = parsedRealSarif();
+    delete missingRuleId.runs[0].results[0].ruleId;
+    expect(() => parseSarifSanitized(JSON.stringify(missingRuleId))).toThrowError(
+      "SARIF result missing ruleId, location, region, or message",
+    );
+    const missingUri = parsedRealSarif();
+    delete (
+      missingUri.runs[0].results[0].locations as [
+        { physicalLocation: { artifactLocation: Record<string, unknown> } },
+      ]
+    )[0].physicalLocation.artifactLocation.uri;
+    expect(() => parseSarifSanitized(JSON.stringify(missingUri))).toThrowError(
+      "SARIF result missing ruleId, location, region, or message",
+    );
+    const badSpan = parsedRealSarif();
+    (
+      badSpan.runs[0].results[0].locations as [
+        { physicalLocation: { region: { startLine: number } } },
+      ]
+    )[0].physicalLocation.region.startLine = 0;
+    expect(() => parseSarifSanitized(JSON.stringify(badSpan))).toThrowError("Invalid finding span");
+    const inverted = parsedRealSarif();
+    (
+      inverted.runs[0].results[0].locations as [
+        { physicalLocation: { region: { endLine: number } } },
+      ]
+    )[0].physicalLocation.region.endLine = 2;
+    expect(() => parseSarifSanitized(JSON.stringify(inverted))).toThrowError(
+      "Invalid finding span",
+    );
+    const halfColumns = parsedRealSarif();
+    delete (
+      halfColumns.runs[0].results[0].locations as [
+        { physicalLocation: { region: Record<string, unknown> } },
+      ]
+    )[0].physicalLocation.region.endColumn;
+    expect(() => parseSarifSanitized(JSON.stringify(halfColumns))).toThrowError(
+      "malformed column span",
+    );
+    const suppressed = parsedRealSarif();
+    suppressed.runs[0].results[0].suppressions = [{ kind: "inSource" }];
+    expect(parseSarifSanitized(JSON.stringify(suppressed))).toEqual([]);
+    expect(() =>
+      translateProducerOutput(JSON.stringify(suppressed), "sarif-sanitized"),
+    ).toThrowError(EmptyFindingsError);
+  });
+
   it("resolves through the real registry", () => {
     expect(translateProducerOutput(REAL_SARIF, "sarif")).toHaveLength(1);
   });
@@ -312,6 +427,111 @@ describe("semgrep-json translator", () => {
       ],
     });
     expect(() => parseSemgrepJson(bad)).toThrowError("Invalid finding column 1.5");
+  });
+
+  it("sanitized variant drops lines, message evidence, and rule URL (plan 50)", () => {
+    const stdout = JSON.stringify({
+      results: [
+        {
+          check_id: "no-eval",
+          path: "app.py",
+          start: { line: 5, col: 12 },
+          end: { line: 5, col: 19 },
+          extra: {
+            message: `eval keyed by ${SECRET_CANARY} is banned`,
+            lines: `    return ${CODE_CANARY}  `,
+            fix: CODE_CANARY,
+            metavars: { $X: { abstract_content: SECRET_CANARY } },
+            metadata: { references: [`https://example.invalid/${SECRET_CANARY}`] },
+          },
+        },
+      ],
+    });
+    // Control: the default mapping carries the canaries (proves the
+    // searches below would catch a leak, and default behavior is pinned).
+    const control = parseSemgrepJson(stdout);
+    expect(JSON.stringify(control)).toContain(SECRET_CANARY);
+    expect(formatForeignFinding(control[0], undefined)).toContain(CODE_CANARY);
+
+    const findings = parseSemgrepJsonSanitized(stdout);
+    expect(findings).toEqual([
+      {
+        path: "app.py",
+        startLine: 5,
+        endLine: 5,
+        startColumn: 12,
+        endColumn: 19,
+        ruleId: "no-eval",
+        message: "[redacted: see app.py:5 (no-eval)]",
+      },
+    ]);
+    const serialized = JSON.stringify(findings);
+    expect(serialized).not.toContain(SECRET_CANARY);
+    expect(serialized).not.toContain(CODE_CANARY);
+    const row = formatForeignFinding(findings[0], undefined);
+    expect(row).not.toContain(SECRET_CANARY);
+    expect(row).not.toContain(CODE_CANARY);
+    expect(SEMGREP_JSON_SANITIZED_FORMAT).toBe("semgrep-json-sanitized");
+    expect(translateProducerOutput(stdout, "semgrep-json-sanitized")).toEqual(findings);
+    expect(() => translateProducerOutput(stdout, "semgrep-json-sanitised")).toThrowError(
+      "Unknown findings format: semgrep-json-sanitised",
+    );
+  });
+
+  it("sanitized semgrep keeps strictness identical (missing message still throws)", () => {
+    expect(() => parseSemgrepJsonSanitized("not json")).toThrowError("Producer stdout is not JSON");
+    const base = {
+      check_id: "no-eval",
+      path: "app.py",
+      start: { line: 5 },
+      end: { line: 5 },
+      extra: { message: "eval() is banned here" },
+    };
+    for (const omit of ["check_id", "path", "start"] as const) {
+      const broken: Record<string, unknown> = { ...base };
+      delete broken[omit];
+      expect(() => parseSemgrepJsonSanitized(JSON.stringify({ results: [broken] }))).toThrowError(
+        "semgrep result missing check_id, path, span, or message",
+      );
+    }
+    const missingMessage = JSON.stringify({
+      results: [
+        {
+          check_id: "no-eval",
+          path: "app.py",
+          start: { line: 5 },
+          end: { line: 5 },
+          extra: {},
+        },
+      ],
+    });
+    expect(() => parseSemgrepJsonSanitized(missingMessage)).toThrowError(
+      "semgrep result missing check_id, path, span, or message",
+    );
+    const inverted = JSON.stringify({
+      results: [
+        {
+          check_id: "no-eval",
+          path: "app.py",
+          start: { line: 5 },
+          end: { line: 2 },
+          extra: { message: "eval() is banned here" },
+        },
+      ],
+    });
+    expect(() => parseSemgrepJsonSanitized(inverted)).toThrowError("Invalid finding span");
+    const half = JSON.stringify({
+      results: [
+        {
+          check_id: "no-eval",
+          path: "app.py",
+          start: { line: 5 },
+          end: { line: 5, col: 19 },
+          extra: { message: "eval() is banned here" },
+        },
+      ],
+    });
+    expect(() => parseSemgrepJsonSanitized(half)).toThrowError("malformed column span");
   });
 
   it("registers under its format name", () => {

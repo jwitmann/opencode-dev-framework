@@ -1475,3 +1475,34 @@ Plan: `docs/plans/49-multi-project-attribution-implementation.md`
   bounded fold/checks, unknown-throw full snapshot restore,
   fatal producer-exit fail-closed, `**`-exact overlap algebra,
   adapter/bin-df dedup, docs corrections — plan 49 §8.
+
+## Phase 58 — Sanitized attribution formats (plan 50, DONE 2026-12-14)
+
+Plan: `docs/plans/50-sanitized-attribution-formats.md`.
+
+- [x] 58.1 Translator-side allowlist variants, opt-in and inert by
+  default: `sarif-sanitized` and `semgrep-json-sanitized` share the
+  existing parse cores (one flag, no duplicated parser), keep the same
+  strictness (missing message still throws, suppressions still skip),
+  preserve `path`/lines/columns/`ruleId` byte-for-byte, and drop the
+  evidence fields — no `region.snippet`, no rule-help map/URL, no
+  `extra.lines`, pointer message synthesized from identity fields
+  (`[redacted: see <path>:<line> (<ruleId>)]`). Default keys unchanged.
+- [x] 58.2 No wrappers, no core changes (user decision 2026-12-14): the
+  allowlist lives in the companion translators; the residual risk (raw
+  producer stdout still transits host process memory) is documented
+  rather than claimed away. Trufflehog stays parked under plan 45.
+- [x] 58.3 Tests: canary cases on both producers (secret never reaches
+  findings or rendered rows), strictness-parity table for both, SARIF
+  half-column/inverted-span in sanitized mode, both host entries
+  (OpenCode root + DSH), evaluator control proving the default Semgrep
+  path still carries message text. Red-check: 7 new tests fail without
+  the change.
+- [x] 58.4 Real-producer smoke (semgrep 1.189.0): default `sarif` leaks
+  the canary (motivation observed, not assumed); both sanitized variants
+  carry zero snippets and pointer messages only.
+- [x] 58.5 Docs: companion README format rows,
+  `docs/user/configuration.md` opt-in note, `df-init-manual` help format
+  list, plan-45 amendment pointer. Peer battery clean
+  (pattern/correctness/style) + grounder GROUNDED with 4 gaps closed;
+  full gate green; committed locally, never pushed.

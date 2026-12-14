@@ -58,12 +58,14 @@ describe("companion register entry (plan 48 slice 2)", () => {
     }
   });
 
-  it("registers all four finding translators on import", async () => {
+  it("registers all finding translators on import (defaults + plan 50 sanitized)", async () => {
     await import("../src/register");
     expect(translateProducerOutput(SEMGREP_JSON, "semgrep-json")).toHaveLength(1);
     expect(translateProducerOutput(ESLINT_JSON, "eslint-json")).toHaveLength(1);
     expect(translateProducerOutput(TSC_ERRORS, "tsc")).toHaveLength(1);
     expect(translateProducerOutput(REAL_SARIF, "sarif")).toHaveLength(1);
+    expect(translateProducerOutput(SEMGREP_JSON, "semgrep-json-sanitized")).toHaveLength(1);
+    expect(translateProducerOutput(REAL_SARIF, "sarif-sanitized")).toHaveLength(1);
   });
 
   it("stays host-free (no @opencode/plugin import in the registration module)", () => {

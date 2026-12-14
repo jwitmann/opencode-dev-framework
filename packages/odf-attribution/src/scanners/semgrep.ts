@@ -15,10 +15,10 @@ import {
   registerFindingTranslator,
 } from "opencode-dev-framework/dist/core/attribution.js";
 
-/** Producer `format` value this module handles. */
-import { SEMGREP_JSON_FORMAT } from "./formats.js";
+/** Producer `format` values this module handles. */
+import { SEMGREP_JSON_FORMAT, SEMGREP_JSON_SANITIZED_FORMAT } from "./formats.js";
 
-export { SEMGREP_JSON_FORMAT };
+export { SEMGREP_JSON_FORMAT, SEMGREP_JSON_SANITIZED_FORMAT };
 
 /**
  * Translate `semgrep --json` output to core findings. Strict: any
@@ -26,6 +26,21 @@ export { SEMGREP_JSON_FORMAT };
  * — guessing at scanner output is the treadmill).
  */
 export function parseSemgrepJson(stdout: string): Finding[] {
+  return parseSemgrepJsonMode(stdout, false);
+}
+
+/**
+ * Sanitized variant (plan 50, opt-in): identical mapping and strictness
+ * — a missing message still throws — but producer evidence is dropped:
+ * `extra.lines` is never read (no snippet), `extra.message` is never
+ * copied (it interpolates matched literals; a pointer is synthesized
+ * instead), and no rule URL is carried.
+ */
+export function parseSemgrepJsonSanitized(stdout: string): Finding[] {
+  return parseSemgrepJsonMode(stdout, true);
+}
+
+function parseSemgrepJsonMode(stdout: string, sanitize: boolean): Finding[] {
   let parsed: unknown;
   try {
     parsed = JSON.parse(stdout) as unknown;
@@ -48,7 +63,8 @@ export function parseSemgrepJson(stdout: string): Finding[] {
     const startColumn = start?.col;
     const endColumn = end?.col;
     const message = extra?.message;
-    const lines = extra?.lines;
+    // Sanitized mode never reads the evidence-bearing fields at all.
+    const lines = sanitize ? undefined : extra?.lines;
     if (
       typeof checkId !== "string" ||
       typeof path !== "string" ||
@@ -59,24 +75,28 @@ export function parseSemgrepJson(stdout: string): Finding[] {
       throw new AttributionError("semgrep result missing check_id, path, span, or message");
     }
     assertLineRange(startLine, endLine);
+    const normalizedPath = normalizeFindingPath(path);
     // Rule documentation: the first non-blank `extra.metadata`
     // references entry (semgrep registry rules list source URLs
     // there). Absent, empty, or blank → no link, never an error.
-    const references = asRecord(extra?.metadata)?.references;
+    // Sanitized mode carries no producer-controlled URL at all.
+    const references = sanitize ? undefined : asRecord(extra?.metadata)?.references;
     const ruleUrl = Array.isArray(references)
       ? references
           .map((reference) => (typeof reference === "string" ? reference.trim() : ""))
           .find((reference) => reference !== "")
       : undefined;
     findings.push({
-      path: normalizeFindingPath(path),
+      path: normalizedPath,
       startLine,
       endLine,
       ...normalizeColumns(startColumn, endColumn, startLine, endLine),
       ...(typeof lines === "string" && lines.trim() !== "" ? { snippet: lines.trim() } : {}),
       ...(ruleUrl !== undefined ? { ruleUrl } : {}),
       ruleId: checkId,
-      message,
+      // Sanitized mode synthesizes a pointer from identity fields only;
+      // the agent opens path:line locally for the matched text.
+      message: sanitize ? `[redacted: see ${normalizedPath}:${startLine} (${checkId})]` : message,
     });
   }
   // Translators return what they parse (possibly empty) — the core
@@ -86,3 +106,4 @@ export function parseSemgrepJson(stdout: string): Finding[] {
 }
 
 registerFindingTranslator(SEMGREP_JSON_FORMAT, parseSemgrepJson);
+registerFindingTranslator(SEMGREP_JSON_SANITIZED_FORMAT, parseSemgrepJsonSanitized);
