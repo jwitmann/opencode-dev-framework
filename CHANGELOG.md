@@ -6,6 +6,12 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [v1.25.2] - 2026-12-15
+
+### Fixes
+
+- drain in-flight snapshot writes at teardown (CI ENOTEMPTY race) ([`a2b8e54`](https://github.com/jwitmann/opencode-dev-framework/commit/a2b8e547f330b2109d694f926086bd973fc997df))
+
 ## [v1.25.1] - 2026-12-15
 
 ### Fixes
