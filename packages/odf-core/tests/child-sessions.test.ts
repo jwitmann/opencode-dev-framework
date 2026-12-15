@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +12,8 @@ import {
   resolveIsChildSession,
   resolveSessionDepth,
 } from "../src/core/registry";
+import { stampRuntimeStatus } from "../src/core/run-hooks";
+import { drainRuntimeStatusWrites, snapshotPath } from "../src/core/runtime-status";
 
 const redirectParseCounts = vi.hoisted(() => ({ count: 0 }));
 
@@ -557,6 +559,25 @@ describe("child sessions never touch the parent review artifact", () => {
     } finally {
       if (typeof h.dispose === "function") await h.dispose();
     }
+  });
+
+  it("dispose drains the armed runtime snapshot write (teardown/rmSync race)", async () => {
+    const h = await setupWith({ ses_top: null });
+    if (typeof h.dispose === "function") await h.dispose();
+    // Without the teardown drain this is racy: the fire-and-forget
+    // "armed" stamp may still be scanning when the caller removes the
+    // project directory, and a landing write mid-removal surfaces as
+    // ENOTEMPTY on recursive remove.
+    expect(existsSync(snapshotPath(directory))).toBe(true);
+  });
+
+  it("drain covers the stamp scan window, not just the write", async () => {
+    // A drain issued before the scan finishes must still block until the
+    // resulting write lands: tracking starts at claim time, so the pending
+    // set is never empty-observable mid-stamp.
+    stampRuntimeStatus(directory, "experimental.idle", "armed");
+    await drainRuntimeStatusWrites(directory);
+    expect(existsSync(snapshotPath(directory))).toBe(true);
   });
 
   it("denies child shell-redirect writes at the permission layer across all resources", async () => {

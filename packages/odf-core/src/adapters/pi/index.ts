@@ -110,7 +110,7 @@ import {
   setActiveState,
   stampRuntimeStatus,
 } from "../../core/run-hooks.js";
-import { readRuntimeStatus } from "../../core/runtime-status.js";
+import { drainRuntimeStatusWrites, readRuntimeStatus } from "../../core/runtime-status.js";
 import {
   canonicalReviewConfig,
   computeSpecialistSignature,
@@ -1151,6 +1151,12 @@ export default function (pi: PiApi): void {
     // exact session owns it; a sibling shutting down must not clear it.
     if (scope !== undefined && scope !== null && getActiveState() === scope.state) {
       setActiveState(null);
+    }
+    // Drain in-flight runtime snapshot writes for the shutting-down
+    // session's directory: stamps are fire-and-forget, and a landing write
+    // racing the caller's directory removal surfaces as ENOTEMPTY.
+    if (scope?.state.directory !== undefined) {
+      await drainRuntimeStatusWrites(scope.state.directory);
     }
     await safeLog(hook, "debug", `session ended (${event.reason})`, {
       sessionID: sessionId,

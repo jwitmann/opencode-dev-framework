@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderRuntimeStatus, renderRuntimeStatusLine } from "../src/core/format-status";
 import {
   claimSnapshotGeneration,
+  drainRuntimeStatusWrites,
   invalidateFrameworkVersionCache,
   type RuntimeStatus,
   readRuntimeStatus,
@@ -304,6 +305,60 @@ describe("runtime status snapshot", () => {
       fileWrites.gate = null;
       rmSync(other, { recursive: true, force: true });
     }
+  });
+
+  it("drainRuntimeStatusWrites waits for in-flight writes, scoped per directory", async () => {
+    const other = mkdtempSync(join(tmpdir(), "df-runtime-drain-"));
+    try {
+      fileWrites.count = 0;
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      // Hold only this directory's snapshot file: the drain below must
+      // stay pending until the release, deterministically (the write holds
+      // the gate — not a timing assumption).
+      fileWrites.gate = async (path) => {
+        if (typeof path === "string" && path.startsWith(dir)) {
+          await held;
+        }
+      };
+      const partial = { idleHookVia: "experimental.idle", continuation: "armed" } as const;
+      const pending = writeRuntimeStatus(dir, partial, claimSnapshotGeneration(dir));
+      // The write has started once its file write is attempted.
+      const started = Date.now();
+      while (fileWrites.count === 0) {
+        if (Date.now() - started > 5000) {
+          throw new Error("gated write never started");
+        }
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      let drained = false;
+      const draining = drainRuntimeStatusWrites(dir).then(() => {
+        drained = true;
+      });
+      for (let i = 0; i < 10 && !drained; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      expect(drained).toBe(false);
+      // Other directories drain independently while this one is held.
+      await writeRuntimeStatus(other, partial, claimSnapshotGeneration(other));
+      expect((await readRuntimeStatus(other))?.continuation).toBe("armed");
+      await drainRuntimeStatusWrites(other);
+      release();
+      await draining;
+      expect(drained).toBe(true);
+      await pending;
+      expect((await readRuntimeStatus(dir))?.continuation).toBe("armed");
+    } finally {
+      fileWrites.gate = null;
+      rmSync(other, { recursive: true, force: true });
+    }
+  });
+
+  it("drainRuntimeStatusWrites resolves immediately when nothing is outstanding", async () => {
+    await drainRuntimeStatusWrites(dir);
+    await drainRuntimeStatusWrites();
   });
 });
 

@@ -145,6 +145,40 @@ async function resolveFrameworkVersionUncached(): Promise<string> {
 }
 
 /**
+ * In-flight snapshot tasks per directory. `stampRuntimeStatus` is
+ * fire-and-forget by design, so teardown paths that remove the project
+ * directory await `drainRuntimeStatusWrites` instead of racing a landing
+ * `mkdir`/`writeFile`: a file created mid-removal surfaces as ENOTEMPTY
+ * on recursive remove (observed as a CI flake in child-sessions.test.ts).
+ */
+const pendingSnapshots = new Map<string, Set<Promise<void>>>();
+
+/**
+ * Join an in-flight snapshot task to the per-directory pending set drained
+ * by `drainRuntimeStatusWrites`. `writeRuntimeStatus` tracks itself; call
+ * this for wider spans (notably the `stampRuntimeStatus` scan-to-write
+ * body) so a drain overlapping the pre-write phase still blocks until the
+ * resulting write lands. Never throws; a rejecting task still drops out of
+ * the set.
+ */
+export function trackSnapshotTask(directory: string, task: Promise<void>): void {
+  let set = pendingSnapshots.get(directory);
+  if (set === undefined) {
+    set = new Set();
+    pendingSnapshots.set(directory, set);
+  }
+  set.add(task);
+  const drop = (): void => {
+    const live = pendingSnapshots.get(directory);
+    live?.delete(task);
+    if (live !== undefined && live.size === 0) {
+      pendingSnapshots.delete(directory);
+    }
+  };
+  void task.then(drop, drop);
+}
+
+/**
  * Write the runtime snapshot, serialized per directory with
  * latest-requested-state-wins semantics (plan 33 WP-09.3). Every
  * in-product caller goes through `stampRuntimeStatus`, which claims a
@@ -153,8 +187,43 @@ async function resolveFrameworkVersionUncached(): Promise<string> {
  * staleness guard and can land older state over a newer claimed
  * snapshot. Only the file write serializes; scans stay concurrent
  * upstream. Never throws.
+ *
+ * The returned promise also joins the per-directory pending set (see
+ * `drainRuntimeStatusWrites`): fire-and-forget callers stay
+ * fire-and-forget, while teardown can wait out landing writes.
  */
-export async function writeRuntimeStatus(
+export function writeRuntimeStatus(
+  directory: string,
+  partial: { idleHookVia: IdleHookVia; continuation: ContinuationState; templates?: TemplateState },
+  generation?: number,
+): Promise<void> {
+  const task = writeRuntimeStatusInner(directory, partial, generation);
+  trackSnapshotTask(directory, task);
+  return task;
+}
+
+/**
+ * Await every in-flight snapshot scan and write — for one directory, or
+ * all of them when no directory is given. Resolves immediately when
+ * nothing is outstanding. Never throws. Teardown-only: hook paths stay
+ * fire-and-forget; only disposal waits, so a project directory is never
+ * removed (or a session never reported torn down) while a snapshot write
+ * is still landing.
+ */
+export async function drainRuntimeStatusWrites(directory?: string): Promise<void> {
+  for (;;) {
+    const pending =
+      directory === undefined
+        ? [...pendingSnapshots.values()].flatMap((set) => [...set])
+        : [...(pendingSnapshots.get(directory) ?? [])];
+    if (pending.length === 0) {
+      return;
+    }
+    await Promise.allSettled(pending);
+  }
+}
+
+async function writeRuntimeStatusInner(
   directory: string,
   partial: { idleHookVia: IdleHookVia; continuation: ContinuationState; templates?: TemplateState },
   generation?: number,

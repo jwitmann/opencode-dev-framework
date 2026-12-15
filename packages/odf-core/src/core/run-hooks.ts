@@ -38,6 +38,7 @@ import {
   claimSnapshotGeneration,
   type IdleHookVia,
   type TemplateState,
+  trackSnapshotTask,
   writeRuntimeStatus,
 } from "./runtime-status.js";
 import {
@@ -484,7 +485,9 @@ export function stampRuntimeStatus(
   exclude?: readonly string[],
 ): void {
   const generation = claimSnapshotGeneration(directory);
-  void (async () => {
+  // Tracked from claim time (not just at the write): a teardown drain
+  // overlapping the scan must block until the resulting write lands.
+  const task = (async () => {
     let templates: TemplateState | undefined;
     try {
       templates = summarizeDrift(await checkTemplateUpdates(directory, skillMirrorRoot, exclude));
@@ -493,6 +496,7 @@ export function stampRuntimeStatus(
     }
     await writeRuntimeStatus(directory, { idleHookVia, continuation, templates }, generation);
   })();
+  trackSnapshotTask(directory, task);
 }
 
 /**

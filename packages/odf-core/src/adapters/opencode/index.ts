@@ -83,6 +83,7 @@ import {
   wasIdleHandledRecently,
 } from "../../core/run-hooks.js";
 import type { IdleHookVia } from "../../core/runtime-status.js";
+import { drainRuntimeStatusWrites } from "../../core/runtime-status.js";
 import {
   clearSessionActivity,
   markSessionCreated,
@@ -1784,6 +1785,10 @@ const plugin = Plugin.define({
           // ignore — stale-hook guard is the safety net
         }
       }
+      // Drain in-flight runtime snapshot writes before returning: the
+      // "armed" stamp at registration is fire-and-forget, and a landing
+      // write racing the caller's directory removal surfaces as ENOTEMPTY.
+      await drainRuntimeStatusWrites(state.directory);
       // Only clear the singleton if it is still ours; a newer setup() may
       // already have replaced it (reload race).
       if (getActiveState() === state) {
