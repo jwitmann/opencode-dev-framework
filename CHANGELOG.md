@@ -6,6 +6,18 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [v1.25.1] - 2026-12-15
+
+### Fixes
+
+- compose pre-step prepend with downstream listeners ([`e04f21e`](https://github.com/jwitmann/opencode-dev-framework/commit/e04f21e91872b20e38a9326f536ddc53fb98c855))
+- compose post-execute decisions with downstream listeners ([`00efa03`](https://github.com/jwitmann/opencode-dev-framework/commit/00efa03bc4cb000a7f515f1c0a6625b9b091ec8e))
+
+### Documentation
+
+- record the v1.25.0 live check and how a self-verified run reads ([`4a787b4`](https://github.com/jwitmann/opencode-dev-framework/commit/4a787b40fdd00b9e87d2b89322bd395afcbf2e08))
+- record DSH 0.3.0-rc.2 live verification ([`530979f`](https://github.com/jwitmann/opencode-dev-framework/commit/530979fa7e9f6f9f64eff1d15a7900aa2505a0e9))
+
 ## [v1.25.0] - 2026-12-14
 
 ### Features
