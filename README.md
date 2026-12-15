@@ -79,7 +79,7 @@ Full OpenCode reference: [`docs/user/opencode.md`](https://github.com/jwitmann/o
 
 **On DSH:**
 
-Requires DSH `0.2.2-rc.3` or newer (live-verified on `0.2.2-rc.5`).
+Requires DSH `0.2.2-rc.3` or newer (live-verified on `0.2.2-rc.5` and `0.3.0-rc.2`).
 
 ```bash
 dsh plugin --profile <name> add opencode-dev-framework

@@ -46,7 +46,7 @@ from help.
 
 **On DSH:**
 
-Requires DSH `0.2.2-rc.3` or newer (companion layer live-verified on `0.2.2-rc.5`, 2026-12-11).
+Requires DSH `0.2.2-rc.3` or newer (companion layer live-verified on `0.2.2-rc.5`, 2026-12-11, and `0.3.0-rc.2`, 2026-12-15).
 
 ```bash
 dsh plugin --profile <name> add opencode-dev-framework-attribution
@@ -115,7 +115,8 @@ passing.
 Verified against: OpenCode `v2.5.1` (both plugins co-load at real
 boot plus end-to-end attribution through the real harness,
 2026-12-11 spike), DSH `0.2.2-rc.5` (bundle layer mounts clean,
-`inject: []` accepted, probe answered, 2026-12-11), Pi `1.9.0`
+`inject: []` accepted, probe answered, 2026-12-11) and `0.3.0-rc.2`
+(2026-12-15), Pi `1.9.0`
 (factory loads clean, probe answered, 2026-12-11 — mounting the
 OpenCode object instead fails with `does not export a valid factory
 function`), and semgrep 1.189.0.
