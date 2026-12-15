@@ -2287,6 +2287,52 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     expect(decision.messages[decision.messages.length - 1]).toEqual(userMessage);
   });
 
+  it("pre-step composes its prepend with downstream listeners via next()", async () => {
+    writeFileSync(join(directory, "TEAM.md"), "# Team Rules\nDo the thing.");
+    writeConfig(directory, 'profile: standard\nrules:\n  - "TEAM.md"\n');
+    const { ctx, captured } = stubContext();
+    apply(ctx);
+    const downstreamMessage = {
+      role: "user",
+      content: [{ type: "text", text: "AGENTS.md instructions" }],
+      source: { kind: "user" },
+    };
+    const next = vi.fn(async () => ({
+      kind: "enter" as const,
+      messages: [userMessage, downstreamMessage],
+    }));
+    const decision = (await captured.preStep?.(
+      { agent: {}, messages: [userMessage], turn: 1 },
+      next,
+    )) as {
+      kind: string;
+      messages: Array<{ content: Array<{ text: string }> }>;
+    };
+    // Downstream listeners must run and their messages must survive the
+    // prepend merge (0.3.0 mounts agent-instructions/tool-skill downstream).
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(decision.kind).toBe("enter");
+    const texts = decision.messages.map((message) => message.content[0].text);
+    expect(texts.some((text) => text.includes("Team Rules"))).toBe(true);
+    expect(texts).toContain("AGENTS.md instructions");
+    expect(decision.messages[decision.messages.length - 1]).toEqual(downstreamMessage);
+  });
+
+  it("pre-step honors a downstream reject without prepending", async () => {
+    writeFileSync(join(directory, "TEAM.md"), "# Team Rules\nDo the thing.");
+    writeConfig(directory, 'profile: standard\nrules:\n  - "TEAM.md"\n');
+    const { ctx, captured } = stubContext();
+    apply(ctx);
+    const rejected = { kind: "reject" as const };
+    const next = vi.fn(async () => rejected);
+    const decision = await captured.preStep?.(
+      { agent: {}, messages: [userMessage], turn: 1 },
+      next,
+    );
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(decision).toBe(rejected);
+  });
+
   it("prepends the constitution as plain text (no markup wrapper)", async () => {
     writeFileSync(join(directory, "TEAM.md"), "# Team Rules\nDo the thing.");
     writeConfig(directory, 'profile: standard\nrules:\n  - "TEAM.md"\n');

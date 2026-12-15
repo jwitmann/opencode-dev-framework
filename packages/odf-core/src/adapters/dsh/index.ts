@@ -1768,17 +1768,27 @@ export function apply(ctx: DshContext): () => void {
     if (getActiveState() !== state) {
       return next();
     }
+    // `agent/pre-step` is a Cordis waterfall: every listener must await
+    // `next()` so downstream listeners still contribute. Returning a
+    // composed decision without calling next would swallow the host's
+    // preset listeners (agent-instructions, tool-skill, …), which DSH
+    // mounts after this root plugin. Call next once on every live path
+    // and merge our prepend into whatever decision comes back.
+    const decision = await next();
+    if (decision.kind === "reject") {
+      return decision;
+    }
     try {
       await reloadConfigIfChanged(state);
       // Fully off means no instruction either — mirroring the OpenCode
       // context hook, which returns before touching the system prompt.
       if (isProfileOff(state)) {
-        return next();
+        return decision;
       }
       // Nothing proposed, nothing to prepend to (mirror of the Codex
       // pre-step guard in the host tree).
       if (messages.length === 0) {
-        return next();
+        return decision;
       }
       const key = sessionOf(agent, turn);
       // Specialist findings (plan 26): a completion notice for a child
@@ -1846,7 +1856,7 @@ export function apply(ctx: DshContext): () => void {
       // once-per-session rule; admitted history keeps its copy, exactly
       // like system text already admitted on the OpenCode side).
       if (injectedSessions.get(key) === state.configMtime) {
-        return next();
+        return decision;
       }
       const prepend: DshUserMessage[] = [];
       if (disposeConstitutionSection !== undefined) {
@@ -1931,7 +1941,7 @@ export function apply(ctx: DshContext): () => void {
         }
       }
       if (prepend.length === 0) {
-        return next();
+        return decision;
       }
       // Fallback-path marker only: the hidden section needs no per-session
       // mark (the registry owns its lifecycle). Mark when pre-step actually
@@ -1947,16 +1957,17 @@ export function apply(ctx: DshContext): () => void {
           "session startup mention prepended (section owns constitution)",
         );
       }
-      return { kind: "enter", messages: [...prepend, ...messages] };
+      return { ...decision, messages: [...prepend, ...decision.messages] };
     } catch (error) {
       // Injection is advisory by nature (the gates still enforce): never
-      // let a load failure break step assembly.
+      // let a load failure break step assembly. Downstream already ran;
+      // preserve its decision.
       await safeLog(
         state,
         "warn",
         `pre-step inject error (fail-open): ${(error as Error)?.message ?? error}`,
       );
-      return next();
+      return decision;
     }
   });
 
