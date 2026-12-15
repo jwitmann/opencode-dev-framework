@@ -1353,6 +1353,99 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     expect(spawned[1].join(" ")).toContain("lint");
   });
 
+  it("post-execute preserves downstream accept content and contexts alongside reports", async () => {
+    writeConfig(
+      directory,
+      'profile: standard\ncommands:\n  lint:\n    ".ts": "echo lint {file}"\n  format:\n    ".ts": "echo format {file}"\non_edit:\n  format: true\n  lint: true\n',
+    );
+    writeFileSync(join(directory, "greet.ts"), "export const x = 1;\n");
+    const { ctx, captured } = stubContext();
+    apply(ctx);
+    const downstreamNote = {
+      role: "user",
+      content: [{ type: "text", text: "downstream note" }],
+      source: { kind: "repeat-tool-reminder" },
+    };
+    const downstreamContent = [{ type: "text", text: "downstream content" }];
+    const next = vi.fn(async () => ({
+      kind: "accept" as const,
+      content: downstreamContent,
+      additionalContexts: [downstreamNote],
+    }));
+    const decision = (await captured.post?.(
+      { name: "write", arguments: { file_path: "greet.ts" } },
+      { isError: false },
+      next,
+    )) as DshPostDecision | undefined;
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(decision?.kind).toBe("accept");
+    const accept = decision as Extract<DshPostDecision, { kind: "accept" }>;
+    expect(accept.content).toEqual(downstreamContent);
+    expect(accept.additionalContexts?.[0]).toEqual(downstreamNote);
+    expect(JSON.stringify(accept.additionalContexts?.[1])).toContain("format passed for greet.ts");
+  });
+
+  it("post-execute lint block preserves downstream additionalContexts", async () => {
+    writeConfig(
+      directory,
+      'profile: standard\ncommands:\n  lint:\n    ".ts": "echo LINT-BROKEN {file}; exit 1"\non_edit:\n  format: false\n  lint: true\n',
+    );
+    writeFileSync(join(directory, "bad.ts"), "export const x: number = 'nope';\n");
+    const { ctx, captured } = stubContext({ exitCode: 1, stdout: "LINT-BROKEN bad.ts" });
+    apply(ctx);
+    const downstreamNote = {
+      role: "user",
+      content: [{ type: "text", text: "downstream note" }],
+      source: { kind: "repeat-tool-reminder" },
+    };
+    const next = vi.fn(async () => ({
+      kind: "accept" as const,
+      additionalContexts: [downstreamNote],
+    }));
+    const decision = (await captured.post?.(
+      { name: "write", arguments: { file_path: "bad.ts" } },
+      { isError: false },
+      next,
+    )) as DshPostDecision | undefined;
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(decision?.kind).toBe("block");
+    const blocked = decision as Extract<DshPostDecision, { kind: "block" }>;
+    expect(blocked.feedback[0].text).toContain("LINT-BROKEN bad.ts");
+    expect(blocked.additionalContexts).toEqual([downstreamNote]);
+  });
+
+  it("post-execute lint block merges a downstream block feedback", async () => {
+    writeConfig(
+      directory,
+      'profile: standard\ncommands:\n  lint:\n    ".ts": "echo LINT-BROKEN {file}; exit 1"\non_edit:\n  format: false\n  lint: true\n',
+    );
+    writeFileSync(join(directory, "bad.ts"), "export const x: number = 'nope';\n");
+    const { ctx, captured } = stubContext({ exitCode: 1, stdout: "LINT-BROKEN bad.ts" });
+    apply(ctx);
+    const downstreamNote = {
+      role: "user",
+      content: [{ type: "text", text: "downstream note" }],
+      source: { kind: "repeat-tool-reminder" },
+    };
+    const next = vi.fn(async () => ({
+      kind: "block" as const,
+      feedback: [{ type: "text" as const, text: "downstream block" }],
+      additionalContexts: [downstreamNote],
+    }));
+    const decision = (await captured.post?.(
+      { name: "write", arguments: { file_path: "bad.ts" } },
+      { isError: false },
+      next,
+    )) as DshPostDecision | undefined;
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(decision?.kind).toBe("block");
+    const blocked = decision as Extract<DshPostDecision, { kind: "block" }>;
+    const text = blocked.feedback.map((block) => block.text).join("\n");
+    expect(text).toContain("downstream block");
+    expect(text).toContain("LINT-BROKEN bad.ts");
+    expect(blocked.additionalContexts).toEqual([downstreamNote]);
+  });
+
   it("computes each post-edit summary once per file (plan 33 WP-14)", async () => {
     writeConfig(
       directory,

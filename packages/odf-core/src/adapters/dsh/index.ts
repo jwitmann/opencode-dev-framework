@@ -236,7 +236,12 @@ export type DshPreDecision =
   | { kind: "ask"; reason?: string };
 
 export type DshPostDecision =
-  | { kind: "accept"; additionalContexts?: DshUserMessage[] }
+  | {
+      kind: "accept";
+      content?: unknown;
+      value?: unknown;
+      additionalContexts?: DshUserMessage[];
+    }
   | {
       kind: "block";
       feedback: Array<{ type: "text"; text: string }>;
@@ -1594,6 +1599,10 @@ export function apply(ctx: DshContext): () => void {
     if (getActiveState() !== state) {
       return next();
     }
+    // `tools/post-execute` is a Cordis waterfall too: call next once on
+    // every live path and compose onto its decision instead of replacing
+    // it (a direct return would skip downstream result/context policies).
+    const decision = await next();
     try {
       // Pure command/path extraction first (plan 33 WP-06.2): results
       // with no mutation paths return before config reload.
@@ -1617,14 +1626,14 @@ export function apply(ctx: DshContext): () => void {
         paths,
       );
       if (paths.length === 0) {
-        return next();
+        return decision;
       }
       await reloadConfigIfChanged(state);
       // Only a fully-off profile skips tracking and lint: `protect_off`
       // stands down guardrails, not the per-edit evidence the gate reads —
       // mirroring the OpenCode `execute.after`.
       if (isProfileOff(state)) {
-        return next();
+        return decision;
       }
       // Track first, like the OpenCode `execute.after`: a failed tool call
       // may still have partially applied its write, and the gate must see it.
@@ -1633,7 +1642,7 @@ export function apply(ctx: DshContext): () => void {
         state.tracker.add(filePath, state.directory);
       }
       if (result.isError) {
-        return next();
+        return decision;
       }
       // Pre-commit capability single-flight (plan 33 WP-07): concurrent
       // post-executes share one probe on the mount state, then lint
@@ -1731,15 +1740,24 @@ export function apply(ctx: DshContext): () => void {
         await safeLog(state, "error", `post-execute lint blocks ${paths.join(", ")}`, {
           faults: faults.length,
         });
+        const feedback: Array<{ type: "text"; text: string }> = [
+          {
+            type: "text",
+            text: `[odf post-execute] your edit introduced lint findings; fix them and retry:\n${faults.join("\n")}`,
+          },
+        ];
+        if (decision.kind === "block") {
+          // Preserve a downstream policy's block (and its contexts) while
+          // surfacing our lint feedback as well.
+          return { ...decision, feedback: [...decision.feedback, ...feedback] };
+        }
         return {
           kind: "block",
-          feedback: [
-            {
-              type: "text",
-              text: `[odf post-execute] your edit introduced lint findings; fix them and retry:\n${faults.join("\n")}`,
-            },
-          ],
+          feedback,
           info: odfInfo("lint-block"),
+          ...(decision.additionalContexts !== undefined && decision.additionalContexts.length > 0
+            ? { additionalContexts: decision.additionalContexts }
+            : {}),
         };
       }
       if (reports.length > 0) {
@@ -1749,8 +1767,11 @@ export function apply(ctx: DshContext): () => void {
         // so no kind value hides or collapses anything. Real findings still
         // fail the call above via `block` feedback.
         return {
-          kind: "accept",
-          additionalContexts: [dshUserMessage(`[odf post-execute]\n${reports.join("\n")}`)],
+          ...decision,
+          additionalContexts: [
+            ...(decision.additionalContexts ?? []),
+            dshUserMessage(`[odf post-execute]\n${reports.join("\n")}`),
+          ],
         };
       }
     } catch (error) {
@@ -1760,7 +1781,7 @@ export function apply(ctx: DshContext): () => void {
         `post-execute error (fail-open): ${(error as Error)?.message ?? error}`,
       );
     }
-    return next();
+    return decision;
   });
 
   ctx.on("agent/pre-step", async ({ agent, messages, turn }, next) => {
