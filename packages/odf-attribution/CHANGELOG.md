@@ -6,6 +6,12 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [odf-attribution-v0.6.1] - 2026-12-15
+
+### Documentation
+
+- record DSH 0.3.0-rc.2 live verification ([`530979f`](https://github.com/jwitmann/opencode-dev-framework/commit/530979fa7e9f6f9f64eff1d15a7900aa2505a0e9))
+
 ## [odf-attribution-v0.6.0] - 2026-12-14
 
 ### Features
