@@ -6,6 +6,24 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [v1.28.0] - 2026-12-16
+
+### Features
+
+- wizard brief carries evidence, not pointers (plan 44 slice 1) ([`4f6af41`](https://github.com/jwitmann/opencode-dev-framework/commit/4f6af411c201fbb548b1fe9f43f1ef1f9e1e0d94))
+- wrapper-first machine rule for init detection (plan 44 move 3) ([`7d8352e`](https://github.com/jwitmann/opencode-dev-framework/commit/7d8352e73abeba0a0f258bf3dd5bc79b51ef124c))
+- ladder tail ports for init detection (dotnet, elixir, scala, swift, dart, deno) ([`5ebb12e`](https://github.com/jwitmann/opencode-dev-framework/commit/5ebb12ea27b22d338fba646fd534a2dd36fa9ad8))
+
+### Documentation
+
+- trufflehog must never be a routine gate (plan 45 amendment) ([`edc01fd`](https://github.com/jwitmann/opencode-dev-framework/commit/edc01fd0b8708b96da2456ad68733fc14da12df2))
+- relocate trufflehog out of ODF scope (pre-release home, plan 45) ([`607da9c`](https://github.com/jwitmann/opencode-dev-framework/commit/607da9c2ac508b329fa58cd17a61c6b3a0f8d491))
+- dismiss plan 45 with reason (trufflehog has no ODF-shaped home) ([`afc1c24`](https://github.com/jwitmann/opencode-dev-framework/commit/afc1c2403d0a8f6ed3af82088d3dd87a88159c41))
+- supersede Phase 52 / plan 43 (shipped as odf-semgrep, renamed) ([`aa27867`](https://github.com/jwitmann/opencode-dev-framework/commit/aa27867545084bbb79b50f99c1e9c1713aa13cbd))
+- supersede plan 36 (Phase 1 in the tree, Phase 2 already superseded) ([`b6794d0`](https://github.com/jwitmann/opencode-dev-framework/commit/b6794d071623e05296a932e98b06c8d8e1737bde))
+- mark plan 47 superseded (fulfilled via plans 48-49) ([`2d7ebfd`](https://github.com/jwitmann/opencode-dev-framework/commit/2d7ebfd4075b352e49477d4af0a24751322164b2))
+- record move 2 as already-shipped, park drift (plan 44) ([`fca3758`](https://github.com/jwitmann/opencode-dev-framework/commit/fca3758f619f9f22ff9375c7be566526537a5172))
+
 ## [v1.27.0] - 2026-12-16
 
 ### Features
