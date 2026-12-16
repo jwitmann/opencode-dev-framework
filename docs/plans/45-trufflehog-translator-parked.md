@@ -68,3 +68,18 @@ synthesized pointer. The §3 faithful-mapping lock is unchanged for
 the default formats, and this plan stays PARKED for Trufflehog — no
 Trufflehog translator was built under plan 50 v1, so §2's vetting
 precondition still governs any future faithful `trufflehog` format.
+
+## Amendment (routine-gate exclusion, 2026-12-16)
+
+Stated by user 2026-12-16: a trufflehog entry must never be a routine
+gate — at most an opt-in extra pass. Three grounds: (1) cadence — the
+gate re-renders findings on every block up to `max_blocks`, and each
+re-render of a verbatim secret (required by the §3 lock) is another
+copy in another transcript; (2) verdict — the agent cannot rotate a
+credential or purge history, so a secret finding is a verdict the loop
+cannot close, i.e. a pager, not a gate; (3) layer — pre-commit
+blockers and push protection already cover the commit/push boundary
+where secrets actually escape. On unpark, the entry is scoped narrowly
+and documented as "the gate reports presence; the response happens
+outside the agent loop, by a human." This amendment constrains the §4
+sketch; it does not unpark it.
