@@ -1649,3 +1649,38 @@ Plan: `docs/plans/53-order-independent-init-registration.md`.
   suite). Live confirmation: after a backend restart re-rolled the
   load order, `/api/command` returns all four `df-init-*` in all
   three locations including tvmRSS — the race signature.
+
+## Phase 62 — Init brief evidence (plan 44 slice 1, DONE 2026-12-16)
+
+User-approved thin slice of plan 44 move #1 (brief carries evidence,
+not pointers); moves #4–5 (batched UI × hosts) stay parked as the
+nightmare half. No plan-44 status change (direction still PROPOSAL).
+
+- [x] 62.1 `detect.ts` carries verbatim string-valued `package.json`
+  scripts (`DetectionResult.scripts`; non-strings dropped, `{}` without
+  package.json). Reuses the already-parsed object — no second read.
+- [x] 62.2 `installer.ts` brief evidence (all report-only, unreadable
+  reads as absent): `collectCiEvidence` (verbatim `run:` lines from
+  `.github/workflows/*`, capped at 10, 120-char truncation; CI systems
+  by presence), `collectMakefileRecipes` (target line + recipe lines,
+  up to 8 targets × 5 lines; same file precedence as
+  `listMakefileTargets`, which keeps its names-only contract),
+  `collectPresence` (lockfiles + lint configs by filename). Wired into
+  `buildWizardBrief` via `Promise.all`, rendered by four small
+  formatters in `formatWizardBrief`.
+- [x] 62.3 Tests: `detect.test.ts` scripts contract; `installer.test.ts`
+  five new content contracts (verbatim scripts, CI extraction, malformed
+  workflow reads as absent-with-system, recipe caps, presence line) plus two
+  boundary contracts (CI 10-step cap + 120-char truncation, 8-target
+  recipe cap);
+  two goldens re-blessed after deliberate review (`brief-live.txt`,
+  `brief-unenforceable.txt`). Red-check: the 6 new content contracts fail
+  without the change (full-file run showed the 4 implementation failures
+  plus the 2 golden diffs; grounder's stash experiment confirmed 8
+  failures — the 6 contracts plus both goldens — with src stashed).
+- [x] 62.4 Caught mid-pass: `step.get("run")` resolves to the value, not
+  the node — `isScalar` check silently skipped every step (empty
+  `ciRuns`, fixed to `typeof run === "string"`); recipe lines kept
+  leading tabs until trimmed. Both pinned by the new tests.
+- [x] 62.5 Review battery below; full ladder green (check, lint:md,
+  lint:dup 0 clones, typecheck, 310 + 1513 tests, build + verify-dist).

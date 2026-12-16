@@ -2,7 +2,7 @@ import { promises as fs } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { isMap, isScalar, isSeq, parseDocument } from "yaml";
+import { isMap, isScalar, isSeq, parseDocument, type YAMLMap } from "yaml";
 import {
   type BaselineEntry,
   type BaselineFile,
@@ -650,6 +650,160 @@ export interface WizardBrief {
   enforceability: { ok: true } | { ok: false; error: string };
   /** Open questions for the agent, capped at 3 — never exhaustive. */
   questions: string[];
+  /** Verbatim string-valued `package.json` scripts (plan 44 slice 1). */
+  scripts: Record<string, string>;
+  /** Verbatim `run:` lines from `.github/workflows/*`, capped at 10. */
+  ciRuns: string[];
+  /** CI systems detected by presence (github-actions, gitlab-ci, …). */
+  ciSystems: string[];
+  /** Recipe lines per detected make target: target line + following
+   * recipe lines, up to 8 targets × 5 lines (plan 44 slice 1). */
+  makeRecipes: { target: string; lines: string[] }[];
+  /** Presence evidence: lockfiles and lint configs by filename. */
+  presence: { lockfiles: string[]; lintConfigs: string[] };
+}
+
+/**
+ * Collect CI + presence + recipe evidence for the brief (plan 44 slice 1:
+ * the brief carries evidence, not pointers, so the agent verifies instead
+ * of hunting). All report-only: unreadable files read as absent, never throw.
+ */
+async function collectCiEvidence(
+  directory: string,
+): Promise<{ runs: string[]; systems: string[] }> {
+  const systems: string[] = [];
+  const workflowsDir = join(directory, ".github", "workflows");
+  let workflowFiles: string[] = [];
+  try {
+    workflowFiles = (await fs.readdir(workflowsDir))
+      .filter((f) => f.endsWith(".yml") || f.endsWith(".yaml"))
+      .sort();
+  } catch {
+    // No workflows dir — presence checks below still run.
+  }
+  if (workflowFiles.length > 0) systems.push("github-actions");
+  const presence: [string, string][] = [
+    [".gitlab-ci.yml", "gitlab-ci"],
+    [".circleci/config.yml", "circleci"],
+    ["Jenkinsfile", "jenkins"],
+    ["azure-pipelines.yml", "azure-pipelines"],
+    [".buildkite/pipeline.yml", "buildkite"],
+    [".travis.yml", "travis"],
+  ];
+  for (const [relative, name] of presence) {
+    if (await fileExists(join(directory, relative))) systems.push(name);
+  }
+  const runs: string[] = [];
+  for (const file of workflowFiles.slice(0, 5)) {
+    if (runs.length >= 10) break;
+    const content = await readFileSafe(join(workflowsDir, file));
+    if (content === null) continue;
+    let doc: ReturnType<typeof parseDocument>;
+    try {
+      doc = parseDocument(content);
+    } catch {
+      continue;
+    }
+    const jobs = doc.get("jobs");
+    if (!isMap(jobs)) continue;
+    for (const step of iterateRunSteps(jobs)) {
+      for (const line of step.split("\n")) {
+        if (runs.length >= 10) break;
+        const trimmed = line.length > 120 ? `${line.slice(0, 120)}…` : line;
+        if (trimmed.trim() !== "") runs.push(trimmed);
+      }
+    }
+  }
+  return { runs, systems };
+}
+
+/** Read Makefile recipe lines per detected target (plan 44 slice 1: names
+ * alone send the agent hunting; recipes let it verify). Target line plus
+ * following recipe lines, up to 8 targets × 5 lines; same file precedence
+ * as `listMakefileTargets`. Unreadable makefile reads as no recipes. */
+async function collectMakefileRecipes(
+  directory: string,
+  targets: string[],
+): Promise<{ target: string; lines: string[] }[]> {
+  let content: string | null = null;
+  for (const name of ["GNUmakefile", "makefile", "Makefile"]) {
+    content = await readFileSafe(join(directory, name));
+    if (content !== null) break;
+  }
+  if (content === null) return [];
+  const wanted = new Set(targets.slice(0, 8));
+  const recipes: { target: string; lines: string[] }[] = [];
+  let current: { target: string; lines: string[] } | null = null;
+  for (const line of content.split("\n")) {
+    const match = /^([^:#=\s][^:=]*?)\s*:(?!=)/.exec(line);
+    if (match !== null) {
+      if (current !== null) recipes.push(current);
+      current = null;
+      const names = match[1].split(/\s+/).filter((t) => wanted.has(t));
+      if (names.length > 0) current = { target: names[0], lines: [line.trimEnd()] };
+      continue;
+    }
+    if (current !== null && (line.startsWith("\t") || line.startsWith(" ")) && line.trim() !== "") {
+      if (current.lines.length <= 5) current.lines.push(line.trim());
+    }
+  }
+  if (current !== null) recipes.push(current);
+  return recipes.slice(0, 8);
+}
+
+/** Presence evidence by filename (plan 44 slice 1): lockfiles and lint configs. */
+async function collectPresence(
+  directory: string,
+): Promise<{ lockfiles: string[]; lintConfigs: string[] }> {
+  const lockfiles = [
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "bun.lockb",
+    "go.sum",
+    "Cargo.lock",
+    "poetry.lock",
+    "Gemfile.lock",
+    "composer.lock",
+  ];
+  const lintConfigs = [
+    "eslint.config.js",
+    "eslint.config.mjs",
+    "eslint.config.cjs",
+    ".eslintrc.json",
+    ".eslintrc.yml",
+    "biome.json",
+    "biome.jsonc",
+    ".prettierrc.json",
+    ".golangci.yml",
+    ".golangci.yaml",
+    "ruff.toml",
+    ".flake8",
+  ];
+  const found = async (names: string[]): Promise<string[]> => {
+    const hits: string[] = [];
+    for (const name of names) {
+      if (await fileExists(join(directory, name))) hits.push(name);
+    }
+    return hits;
+  };
+  const [lockHits, lintHits] = await Promise.all([found(lockfiles), found(lintConfigs)]);
+  return { lockfiles: lockHits, lintConfigs: lintHits };
+}
+
+function* iterateRunSteps(jobs: YAMLMap): Generator<string> {
+  for (const job of jobs.items) {
+    if (!isMap(job.value)) continue;
+    const steps = job.value.get("steps");
+    if (!isSeq(steps)) continue;
+    for (const step of steps.items) {
+      if (!isMap(step)) continue;
+      // Plain get resolves the scalar to its value (cf. `toPatternList`
+      // below); only string scripts count as run steps.
+      const run: unknown = step.get("run");
+      if (typeof run === "string") yield run;
+    }
+  }
 }
 
 /**
@@ -666,10 +820,15 @@ export async function buildWizardBrief(
   run: RunCommand,
   opts: { timeout?: number } = {},
 ): Promise<WizardBrief> {
-  const { language, commands } = detectProject(directory);
+  const { language, commands, scripts } = detectProject(directory);
   const [trial, makeTargets] = await Promise.all([
     trialRunDetectedCommands(directory, commands, run, opts),
     listMakefileTargets(directory),
+  ]);
+  const [ci, makeRecipes, presence] = await Promise.all([
+    collectCiEvidence(directory),
+    collectMakefileRecipes(directory, makeTargets),
+    collectPresence(directory),
   ]);
   const enforceability = checkConfigEnforceable(resolveConfig({ profile: "standard", commands }));
   const questions: string[] = [];
@@ -696,7 +855,49 @@ export async function buildWizardBrief(
     makeTargets,
     enforceability,
     questions: questions.slice(0, 3),
+    scripts,
+    ciRuns: ci.runs,
+    ciSystems: ci.systems,
+    makeRecipes,
+    presence,
   };
+}
+
+/** Render verbatim package.json scripts, capped at 10 with a remainder note. */
+function formatBriefScripts(scripts: Record<string, string>): string[] {
+  const entries = Object.entries(scripts);
+  if (entries.length === 0) return ["package.json scripts: (none — no package.json)"];
+  const lines = ["package.json scripts (verbatim):"];
+  for (const [name, body] of entries.slice(0, 10)) lines.push(`  ${name}: ${body}`);
+  if (entries.length > 10) lines.push(`  (+${entries.length - 10} more — see package.json)`);
+  return lines;
+}
+
+/** Render verbatim CI run steps plus detected CI systems by presence. */
+function formatBriefCi(runs: string[], systems: string[]): string[] {
+  const lines = [
+    runs.length > 0
+      ? "CI run steps (.github/workflows, verbatim):"
+      : "CI run steps: (none — no .github/workflows)",
+    ...runs.map((r) => `  - ${r}`),
+    systems.length > 0
+      ? `CI systems detected: ${systems.join(", ")}`
+      : "CI systems detected: (none)",
+  ];
+  return lines;
+}
+
+/** Render Makefile recipes per target; silent when there are none. */
+function formatBriefRecipes(recipes: { target: string; lines: string[] }[]): string[] {
+  if (recipes.length === 0) return [];
+  return ["Makefile recipes (verbatim):", ...recipes.flatMap((r) => r.lines.map((l) => `  ${l}`))];
+}
+
+/** Render lockfile / lint-config presence evidence in one line. */
+function formatBriefPresence(presence: { lockfiles: string[]; lintConfigs: string[] }): string[] {
+  const lock = presence.lockfiles.length > 0 ? presence.lockfiles.join(", ") : "(none)";
+  const lint = presence.lintConfigs.length > 0 ? presence.lintConfigs.join(", ") : "(none)";
+  return [`Presence: lockfiles: ${lock}; lint configs: ${lint}`];
 }
 
 /** Shared report-only fallback when the brief itself cannot be built. */
@@ -713,9 +914,13 @@ export function formatWizardBrief(brief: WizardBrief): string[] {
     `Detected language: ${brief.language ?? "(unknown)"}`,
     guessed,
     ...formatTrialRun(brief.trial),
+    ...formatBriefScripts(brief.scripts),
+    ...formatBriefCi(brief.ciRuns, brief.ciSystems),
     brief.makeTargets.length > 0
       ? `Makefile targets: ${brief.makeTargets.join(", ")}`
       : "Makefile targets: (none — no Makefile)",
+    ...formatBriefRecipes(brief.makeRecipes),
+    ...formatBriefPresence(brief.presence),
     brief.enforceability.ok
       ? "Enforceability: draft passes the shared bar (blocking profile + real checks)."
       : `Enforceability: FAIL — ${brief.enforceability.error}`,

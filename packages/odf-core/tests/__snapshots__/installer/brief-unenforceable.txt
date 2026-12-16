@@ -2,7 +2,11 @@ Wizard brief (machine-generated hints — fresh trials count as evidence, see th
 Detected language: none
 Guessed commands: test=(none), typecheck=(none)
 Trial-run: no runnable commands detected — verify manually.
+package.json scripts: (none — no package.json)
+CI run steps: (none — no .github/workflows)
+CI systems detected: (none)
 Makefile targets: (none — no Makefile)
+Presence: lockfiles: (none); lint configs: (none)
 Enforceability: FAIL — profile is off
 Open questions (at most 3):
   1. Draft is not enforceable: profile is off

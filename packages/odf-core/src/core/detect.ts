@@ -18,6 +18,10 @@ export interface DetectionResult {
   commands: CommandsConfig;
   /** True when a `.pre-commit-config.yaml` file is present. */
   hasPreCommitConfig: boolean;
+  /** Verbatim string-valued `package.json` scripts (plan 44 slice 1: brief
+   * carries evidence, not pointers). Empty when no package.json exists;
+   * non-string values never survive. */
+  scripts: Record<string, string>;
 }
 
 function fileExists(path: string): boolean {
@@ -65,14 +69,20 @@ export function detectProject(directory: string): DetectionResult {
     language: null,
     commands: {},
     hasPreCommitConfig: fileExists(join(directory, ".pre-commit-config.yaml")),
+    scripts: {},
   };
 
   if (has.packageJson) {
     result.language = "node";
     const pkg = readJsonSafe(join(directory, "package.json"));
-    const scripts = pkg?.scripts ?? {};
+    const scripts: unknown = pkg?.scripts;
+    if (typeof scripts === "object" && scripts !== null && !Array.isArray(scripts)) {
+      for (const [name, body] of Object.entries(scripts)) {
+        if (typeof body === "string") result.scripts[name] = body;
+      }
+    }
 
-    if (typeof (scripts as Record<string, string>).test === "string") {
+    if (typeof result.scripts.test === "string") {
       result.commands.test = "npm test";
     }
     if (has.tsConfig) {

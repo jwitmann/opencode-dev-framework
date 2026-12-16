@@ -28,6 +28,22 @@ describe("detectProject", () => {
     expect(result.commands.typecheck).toBe("npx tsc --noEmit");
   });
 
+  it("carries scripts verbatim and defaults to empty without package.json", () => {
+    expect(detectProject(dir).scripts).toEqual({});
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify({ scripts: { test: "vitest run", nested: { x: 1 } } }),
+    );
+    expect(detectProject(dir).scripts).toEqual({ test: "vitest run" });
+  });
+
+  it("reads non-object scripts as empty, not numeric-key junk", () => {
+    for (const scripts of [`"foo"`, `["npm test"]`, `42`]) {
+      writeFileSync(join(dir, "package.json"), `{"scripts":${scripts}}`);
+      expect(detectProject(dir).scripts).toEqual({});
+    }
+  });
+
   it("detects eslint/prettier when present in devDependencies", () => {
     writeFileSync(
       join(dir, "package.json"),

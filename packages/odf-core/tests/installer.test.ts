@@ -414,6 +414,11 @@ describe("wizard brief (Phase 32)", () => {
       makeTargets: [],
       enforceability: { ok: false, error: "profile is off" },
       questions: ["Draft is not enforceable: profile is off"],
+      scripts: {},
+      ciRuns: [],
+      ciSystems: [],
+      makeRecipes: [],
+      presence: { lockfiles: [], lintConfigs: [] },
     });
     expect(lines.some((l) => l.includes("Enforceability: FAIL"))).toBe(true);
     expect(lines.some((l) => l.includes("1. Draft is not enforceable"))).toBe(true);
@@ -475,6 +480,11 @@ describe("wizard brief (Phase 32)", () => {
       makeTargets: [],
       enforceability: { ok: false, error: "profile is off" },
       questions: ["Draft is not enforceable: profile is off"],
+      scripts: {},
+      ciRuns: [],
+      ciSystems: [],
+      makeRecipes: [],
+      presence: { lockfiles: [], lintConfigs: [] },
     });
     expectGolden(lines.join("\n"), "installer/brief-unenforceable.txt");
   });
@@ -483,6 +493,109 @@ describe("wizard brief (Phase 32)", () => {
     await writeMakefile("check: lint test\n\ntest:\n\tgo test ./...\n");
     const brief = await buildWizardBrief(dir, stubRun(ok));
     expectGolden(formatWizardBrief(brief).join("\n"), "installer/brief-live.txt");
+  });
+
+  it("carries package.json scripts verbatim and drops non-strings", async () => {
+    const { writeFile } = await import("node:fs/promises");
+    await writeFile(
+      join(dir, "package.json"),
+      '{"scripts":{"test":"vitest run","check":"npm run lint && npm test","nested":{"x":1}}}',
+      "utf8",
+    );
+    const brief = await buildWizardBrief(dir, stubRun(ok));
+    expect(brief.scripts).toEqual({ test: "vitest run", check: "npm run lint && npm test" });
+    const lines = formatWizardBrief(brief);
+    expect(lines.some((l) => l.includes("test: vitest run"))).toBe(true);
+    expect(lines.some((l) => l.includes("check: npm run lint && npm test"))).toBe(true);
+  });
+
+  it("extracts CI run steps verbatim and flags the system", async () => {
+    const { writeFile, mkdir } = await import("node:fs/promises");
+    await mkdir(join(dir, ".github", "workflows"), { recursive: true });
+    await writeFile(
+      join(dir, ".github", "workflows", "ci.yml"),
+      "jobs:\n  check:\n    steps:\n      - run: npm ci\n      - uses: actions/setup-node@v5\n      - run: npm run check\n",
+      "utf8",
+    );
+    const brief = await buildWizardBrief(dir, stubRun(ok));
+    expect(brief.ciRuns).toEqual(["npm ci", "npm run check"]);
+    expect(brief.ciSystems).toEqual(["github-actions"]);
+  });
+
+  it("reads malformed workflows as absent CI, not a failure", async () => {
+    const { writeFile, mkdir } = await import("node:fs/promises");
+    await mkdir(join(dir, ".github", "workflows"), { recursive: true });
+    await writeFile(join(dir, ".github", "workflows", "broken.yml"), "jobs: [unclosed\n", "utf8");
+    const brief = await buildWizardBrief(dir, stubRun(ok));
+    expect(brief.ciRuns).toEqual([]);
+    expect(brief.ciSystems).toEqual(["github-actions"]);
+  });
+
+  it("collects makefile recipes per target, capped per target", async () => {
+    await writeMakefile(
+      "check: lint test\n\tmake lint\n\tmake test\n\textra1\n\textra2\n\textra3\n\textra4\n\ntest:\n\tgo test ./...\n",
+    );
+    const brief = await buildWizardBrief(dir, stubRun(ok));
+    const check = brief.makeRecipes.find((r) => r.target === "check");
+    expect(check?.lines).toEqual([
+      "check: lint test",
+      "make lint",
+      "make test",
+      "extra1",
+      "extra2",
+      "extra3",
+    ]);
+    const test = brief.makeRecipes.find((r) => r.target === "test");
+    expect(test?.lines).toEqual(["test:", "go test ./..."]);
+  });
+
+  it("caps CI run steps at ten and truncates overlong lines", async () => {
+    const { writeFile, mkdir } = await import("node:fs/promises");
+    await mkdir(join(dir, ".github", "workflows"), { recursive: true });
+    const longLine = `echo ${"x".repeat(200)}`;
+    const steps = Array.from({ length: 12 }, (_, i) => `      - run: echo step${i}`).join("\n");
+    await writeFile(
+      join(dir, ".github", "workflows", "ci.yml"),
+      `jobs:\n  check:\n    steps:\n      - run: ${longLine}\n${steps}\n`,
+      "utf8",
+    );
+    const brief = await buildWizardBrief(dir, stubRun(ok));
+    expect(brief.ciRuns).toHaveLength(10);
+    expect(brief.ciRuns[0]).toBe(`${longLine.slice(0, 120)}…`);
+  });
+
+  it("caps makefile recipes at eight targets", async () => {
+    const bodies = Array.from({ length: 10 }, (_, i) => `t${i + 1}:\n\techo t${i + 1}\n`).join(
+      "\n",
+    );
+    await writeMakefile(bodies);
+    const brief = await buildWizardBrief(dir, stubRun(ok));
+    expect(brief.makeRecipes).toHaveLength(8);
+    expect(brief.makeRecipes[0]).toEqual({ target: "t1", lines: ["t1:", "echo t1"] });
+  });
+
+  it("caps makefile recipes at eight stanzas despite repeated definitions", async () => {
+    const bodies = Array.from({ length: 9 }, () => "t1:\n\techo again\n").join("\n");
+    await writeMakefile(bodies);
+    const brief = await buildWizardBrief(dir, stubRun(ok));
+    expect(brief.makeRecipes).toHaveLength(8);
+  });
+
+  it("reports lockfile and lint-config presence in one line", async () => {
+    const { writeFile } = await import("node:fs/promises");
+    await writeFile(join(dir, "package-lock.json"), "{}", "utf8");
+    await writeFile(join(dir, "eslint.config.js"), "export default [];", "utf8");
+    const brief = await buildWizardBrief(dir, stubRun(ok));
+    expect(brief.presence).toEqual({
+      lockfiles: ["package-lock.json"],
+      lintConfigs: ["eslint.config.js"],
+    });
+    const lines = formatWizardBrief(brief);
+    expect(
+      lines.some((l) =>
+        l.includes("Presence: lockfiles: package-lock.json; lint configs: eslint.config.js"),
+      ),
+    ).toBe(true);
   });
 });
 

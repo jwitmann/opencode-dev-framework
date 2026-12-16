@@ -2,7 +2,15 @@ Wizard brief (machine-generated hints — fresh trials count as evidence, see th
 Detected language: (unknown)
 Guessed commands: test=(none), typecheck=(none)
 Trial-run: no runnable commands detected — verify manually.
+package.json scripts: (none — no package.json)
+CI run steps: (none — no .github/workflows)
+CI systems detected: (none)
 Makefile targets: check, test
+Makefile recipes (verbatim):
+  check: lint test
+  test:
+  go test ./...
+Presence: lockfiles: (none); lint configs: (none)
 Enforceability: draft passes the shared bar (blocking profile + real checks).
 Open questions (at most 3):
   1. Makefile targets detected (check, test) — do canonical wrappers (e.g. make check/test/lint) replace the guessed bare commands?
