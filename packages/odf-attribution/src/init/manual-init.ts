@@ -276,9 +276,9 @@ export async function runManualInitCommand(deps: ManualInitCommandDeps): Promise
 /**
  * Flow registration: importing this module registers the manual flow
  * so adapters dispatch through the registry. The companion entry
- * side-effect-imports this module (plan 48 slice 2); the host loads
- * the companion before core so registration lands before adapter
- * setup runs. The registered `format` is a placeholder — the manual
+ * side-effect-imports this module (plan 48 slice 2); registration
+ * lands whenever the companion loads — adapters resolve the flow at
+ * invoke time (plan 53), so load order is irrelevant. The registered `format` is a placeholder — the manual
  * flow's translator key comes from the declared args, never from
  * this registration.
  */

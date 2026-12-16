@@ -519,9 +519,9 @@ export async function runTscInitCommand(deps: TscInitCommandDeps): Promise<boole
 /**
  * Flow registration: importing this module registers the tsc flow so
  * adapters dispatch through the registry. The companion entry
- * side-effect-imports this module (plan 48 slice 2); the host loads
- * the companion before core so registration lands before adapter
- * setup runs.
+ * side-effect-imports this module (plan 48 slice 2); registration
+ * lands whenever the companion loads — adapters resolve the flow at
+ * invoke time (plan 53), so load order is irrelevant.
  */
 registerInitFlow({
   label: "tsc",

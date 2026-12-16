@@ -134,10 +134,10 @@ export interface ProducerInitCommandDeps {
  * One `/df-init-*` producer flow, as the adapters dispatch it: identity
  * plus the callables the handler needs at command-run time. The flow
  * module registers its entry on import; the companion owns all flows
- * (plan 48 slice 2) and the host loads the companion before core, so
- * adapter setup reads presence from the registry rather than importing
- * a flow body — a tree without the flow degrades through the miss path
- * instead of failing to load.
+ * (plan 48 slice 2). Hosts may load plugins concurrently, so adapters
+ * never read presence at setup — they resolve the flow at invoke time
+ * (plan 53), long after every plugin has loaded. A tree without the
+ * flow degrades through the miss path instead of failing to load.
  */
 export interface ProducerInitFlow {
   /** Producer label (`tsc`, `eslint`, `semgrep` — open string). */

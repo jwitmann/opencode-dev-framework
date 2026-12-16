@@ -41,6 +41,7 @@ import {
   getInitFlow,
   type ProducerInitCommandDeps,
   type ProducerInitFlow,
+  runMissingInitFlowCommand,
 } from "../../core/attribution.js";
 import { createBlockStore, createStuckSnapshotStore } from "../../core/block-store.js";
 import {
@@ -2852,11 +2853,13 @@ export default function (pi: PiApi): void {
 
   // -- df-init-semgrep ------------------------------------------------------
   /**
-   * Conditional-registration lookup (plan 48 slice 2): read one
-   * producer flow from the registry, logging once when it is absent.
-   * The companion owns the flows — when the host loads it before
-   * core, a present flow registers its command below and an absent
-   * flow offers nothing (help matches capability).
+   * Invoke-time flow lookup (plan 53): the companion owns the flows
+   * and hosts may load plugins concurrently, so setup cannot know
+   * whether a flow is present yet — but an invocation runs long
+   * after every plugin has loaded, so this read is the capability
+   * check. Logs once when absent; the caller then runs the core miss
+   * refusal. `renderHelp` keeps its own presence read at render time,
+   * so help still matches capability in steady state.
    */
   function lookupInitFlow(
     kind: "semgrep" | "tsc" | "eslint" | "manual",
@@ -2866,6 +2869,21 @@ export default function (pi: PiApi): void {
       void safeLog(hook, "info", `df-init-${kind} unavailable: no ${kind} init flow is registered`);
     }
     return flow;
+  }
+
+  /**
+   * Invoke-time miss branch (plan 53): deliver the core refusal
+   * through the session handoff, then leave the same one-liner on
+   * the terminal — mirroring the wired path (handoff + `showText`).
+   */
+  async function missInitFlow(
+    commandCtx: PiCommandContext,
+    commandName: string,
+    kind: "semgrep" | "tsc" | "eslint" | "manual",
+    initDeps: Omit<ProducerInitCommandDeps, "refresh">,
+  ): Promise<void> {
+    await runMissingInitFlowCommand(commandName, kind, initDeps);
+    await showText(commandCtx, `${commandName}: no ${kind} init flow is registered.`);
   }
 
   /**
@@ -2898,179 +2916,178 @@ export default function (pi: PiApi): void {
     };
   }
 
-  // Conditional registration (plan 48 slice 2): the companion owns the
-  // flow — `lookupInitFlow` logs and skips when it is absent, so help
-  // matches capability on every tree.
-  const semgrepFlow = lookupInitFlow("semgrep");
-  if (semgrepFlow !== undefined) {
-    pi.registerCommand("df-init-semgrep", {
-      description:
-        "Wire a Semgrep findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect local rules, rewrite check/producer in place).",
-      handler: async (args, ctx) => {
-        try {
-          ctx.signal?.throwIfAborted();
-          const current = hook !== null && hook.directory === ctx.cwd ? hook : null;
-          if (current !== null) {
-            await reloadConfigIfChanged(current);
-          }
-          const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = baseInitDeps(
-            ctx,
-            "odf-semgrep-brief",
-          );
-          const delivered = await semgrepFlow.runCommand({
-            ...initDeps,
-            refresh: semgrepFlow.parseArgs(args).refresh,
-          });
-          if (!delivered) {
-            await showText(ctx, "df-init-semgrep: already wired or nothing to do.");
-          } else {
-            await showText(
-              ctx,
-              "df-init-semgrep: wiring complete; setup report handed to the session.",
-            );
-          }
-        } catch (error) {
+  // Unconditional registration (plan 53): the flow resolves at
+  // invoke time (see `lookupInitFlow`), so load order is irrelevant.
+  pi.registerCommand("df-init-semgrep", {
+    description:
+      "Wire a Semgrep findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect local rules, rewrite check/producer in place).",
+    handler: async (args, ctx) => {
+      try {
+        ctx.signal?.throwIfAborted();
+        const current = hook !== null && hook.directory === ctx.cwd ? hook : null;
+        if (current !== null) {
+          await reloadConfigIfChanged(current);
+        }
+        const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = baseInitDeps(
+          ctx,
+          "odf-semgrep-brief",
+        );
+        const semgrepFlow = lookupInitFlow("semgrep");
+        if (semgrepFlow === undefined) {
+          await missInitFlow(ctx, "df-init-semgrep", "semgrep", initDeps);
+          return;
+        }
+        const delivered = await semgrepFlow.runCommand({
+          ...initDeps,
+          refresh: semgrepFlow.parseArgs(args).refresh,
+        });
+        if (!delivered) {
+          await showText(ctx, "df-init-semgrep: already wired or nothing to do.");
+        } else {
           await showText(
             ctx,
-            `df-init-semgrep failed: ${(error as Error)?.message ?? error}`,
-            "error",
+            "df-init-semgrep: wiring complete; setup report handed to the session.",
           );
         }
-      },
-    });
-  }
+      } catch (error) {
+        await showText(
+          ctx,
+          `df-init-semgrep failed: ${(error as Error)?.message ?? error}`,
+          "error",
+        );
+      }
+    },
+  });
 
   // -- df-init-tsc ----------------------------------------------------------
-  // Conditional registration (plan 48 slice 2): the flow lives in
-  // the companion — when the host loads it before core, a present
-  // flow registers the command and an absent flow offers nothing
-  // (help matches capability).
-  const tscFlow = lookupInitFlow("tsc");
-  if (tscFlow !== undefined) {
-    pi.registerCommand("df-init-tsc", {
-      description:
-        "Wire a tsc findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect tsconfig/prefix, rewrite check/producer in place).",
-      handler: async (args, ctx) => {
-        try {
-          ctx.signal?.throwIfAborted();
-          const current = hook !== null && hook.directory === ctx.cwd ? hook : null;
-          if (current !== null) {
-            await reloadConfigIfChanged(current);
-          }
-          const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = baseInitDeps(
-            ctx,
-            "odf-tsc-brief",
-          );
-          const delivered = await tscFlow.runCommand({
-            ...initDeps,
-            refresh: tscFlow.parseArgs(args).refresh,
-          });
-          if (!delivered) {
-            await showText(ctx, "df-init-tsc: already wired or nothing to do.");
-          } else {
-            await showText(
-              ctx,
-              "df-init-tsc: wiring complete; setup report handed to the session.",
-            );
-          }
-        } catch (error) {
-          await showText(ctx, `df-init-tsc failed: ${(error as Error)?.message ?? error}`, "error");
+  // Unconditional registration (plan 53): the flow resolves at
+  // invoke time (see `lookupInitFlow`), so load order is irrelevant.
+  pi.registerCommand("df-init-tsc", {
+    description:
+      "Wire a tsc findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect tsconfig/prefix, rewrite check/producer in place).",
+    handler: async (args, ctx) => {
+      try {
+        ctx.signal?.throwIfAborted();
+        const current = hook !== null && hook.directory === ctx.cwd ? hook : null;
+        if (current !== null) {
+          await reloadConfigIfChanged(current);
         }
-      },
-    });
-  }
+        const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = baseInitDeps(
+          ctx,
+          "odf-tsc-brief",
+        );
+        const tscFlow = lookupInitFlow("tsc");
+        if (tscFlow === undefined) {
+          await missInitFlow(ctx, "df-init-tsc", "tsc", initDeps);
+          return;
+        }
+        const delivered = await tscFlow.runCommand({
+          ...initDeps,
+          refresh: tscFlow.parseArgs(args).refresh,
+        });
+        if (!delivered) {
+          await showText(ctx, "df-init-tsc: already wired or nothing to do.");
+        } else {
+          await showText(ctx, "df-init-tsc: wiring complete; setup report handed to the session.");
+        }
+      } catch (error) {
+        await showText(ctx, `df-init-tsc failed: ${(error as Error)?.message ?? error}`, "error");
+      }
+    },
+  });
 
   // -- df-init-eslint -------------------------------------------------------
-  // Conditional registration (plan 48 slice 2): the flow lives in
-  // the companion — when the host loads it before core, a present
-  // flow registers the command and an absent flow offers nothing
-  // (help matches capability).
-  const eslintFlow = lookupInitFlow("eslint");
-  if (eslintFlow !== undefined) {
-    pi.registerCommand("df-init-eslint", {
-      description:
-        "Wire an ESLint findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect config/prefix, rewrite check/producer in place).",
-      handler: async (args, ctx) => {
-        try {
-          ctx.signal?.throwIfAborted();
-          const current = hook !== null && hook.directory === ctx.cwd ? hook : null;
-          if (current !== null) {
-            await reloadConfigIfChanged(current);
-          }
-          const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = baseInitDeps(
-            ctx,
-            "odf-eslint-brief",
-          );
-          const delivered = await eslintFlow.runCommand({
-            ...initDeps,
-            refresh: eslintFlow.parseArgs(args).refresh,
-          });
-          if (!delivered) {
-            await showText(ctx, "df-init-eslint: already wired or nothing to do.");
-          } else {
-            await showText(
-              ctx,
-              "df-init-eslint: wiring complete; setup report handed to the session.",
-            );
-          }
-        } catch (error) {
+  // Unconditional registration (plan 53): the flow resolves at
+  // invoke time (see `lookupInitFlow`), so load order is irrelevant.
+  pi.registerCommand("df-init-eslint", {
+    description:
+      "Wire an ESLint findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect config/prefix, rewrite check/producer in place).",
+    handler: async (args, ctx) => {
+      try {
+        ctx.signal?.throwIfAborted();
+        const current = hook !== null && hook.directory === ctx.cwd ? hook : null;
+        if (current !== null) {
+          await reloadConfigIfChanged(current);
+        }
+        const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = baseInitDeps(
+          ctx,
+          "odf-eslint-brief",
+        );
+        const eslintFlow = lookupInitFlow("eslint");
+        if (eslintFlow === undefined) {
+          await missInitFlow(ctx, "df-init-eslint", "eslint", initDeps);
+          return;
+        }
+        const delivered = await eslintFlow.runCommand({
+          ...initDeps,
+          refresh: eslintFlow.parseArgs(args).refresh,
+        });
+        if (!delivered) {
+          await showText(ctx, "df-init-eslint: already wired or nothing to do.");
+        } else {
           await showText(
             ctx,
-            `df-init-eslint failed: ${(error as Error)?.message ?? error}`,
-            "error",
+            "df-init-eslint: wiring complete; setup report handed to the session.",
           );
         }
-      },
-    });
-  }
+      } catch (error) {
+        await showText(
+          ctx,
+          `df-init-eslint failed: ${(error as Error)?.message ?? error}`,
+          "error",
+        );
+      }
+    },
+  });
 
   // -- df-init-manual -------------------------------------------------------
-  // Conditional registration (plan 48 slice 2): the flow lives in
-  // the companion — when the host loads it before core, a present
-  // flow registers the command and an absent flow offers nothing
-  // (help matches capability). Nothing is detected: the operator
-  // declares the scope/check/producer/format quadruple in the
-  // invocation and the flow trial-runs it.
-  const manualFlow = lookupInitFlow("manual");
-  if (manualFlow !== undefined) {
-    pi.registerCommand("df-init-manual", {
-      description:
-        'Wire a manually declared attribution entry into .dev-framework.yml: trial-run the declared producer through its declared translator, write the attribution block (active or inert), and hand the report to the agent. Declare with --check "..." --producer "..." --format <key> [--scope <dir>]. Safe to re-run; reports status when already wired. --refresh re-syncs from the re-declared quadruple.',
-      handler: async (args, ctx) => {
-        try {
-          ctx.signal?.throwIfAborted();
-          const current = hook !== null && hook.directory === ctx.cwd ? hook : null;
-          if (current !== null) {
-            await reloadConfigIfChanged(current);
-          }
-          const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = baseInitDeps(
-            ctx,
-            "odf-manual-brief",
-          );
-          const parsed = manualFlow.parseArgs(args);
-          const delivered = await manualFlow.runCommand({
-            ...initDeps,
-            refresh: parsed.refresh,
-            manual: parsed.manual,
-          });
-          if (!delivered) {
-            await showText(ctx, "df-init-manual: already wired or nothing to do.");
-          } else {
-            await showText(
-              ctx,
-              "df-init-manual: wiring complete; setup report handed to the session.",
-            );
-          }
-        } catch (error) {
+  // Unconditional registration (plan 53): the flow resolves at
+  // invoke time (see `lookupInitFlow`), so load order is irrelevant.
+  // Nothing is detected: the operator declares the
+  // scope/check/producer/format quadruple in the invocation and the
+  // flow trial-runs it.
+  pi.registerCommand("df-init-manual", {
+    description:
+      'Wire a manually declared attribution entry into .dev-framework.yml: trial-run the declared producer through its declared translator, write the attribution block (active or inert), and hand the report to the agent. Declare with --check "..." --producer "..." --format <key> [--scope <dir>]. Safe to re-run; reports status when already wired. --refresh re-syncs from the re-declared quadruple.',
+    handler: async (args, ctx) => {
+      try {
+        ctx.signal?.throwIfAborted();
+        const current = hook !== null && hook.directory === ctx.cwd ? hook : null;
+        if (current !== null) {
+          await reloadConfigIfChanged(current);
+        }
+        const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = baseInitDeps(
+          ctx,
+          "odf-manual-brief",
+        );
+        const manualFlow = lookupInitFlow("manual");
+        if (manualFlow === undefined) {
+          await missInitFlow(ctx, "df-init-manual", "manual", initDeps);
+          return;
+        }
+        const parsed = manualFlow.parseArgs(args);
+        const delivered = await manualFlow.runCommand({
+          ...initDeps,
+          refresh: parsed.refresh,
+          manual: parsed.manual,
+        });
+        if (!delivered) {
+          await showText(ctx, "df-init-manual: already wired or nothing to do.");
+        } else {
           await showText(
             ctx,
-            `df-init-manual failed: ${(error as Error)?.message ?? error}`,
-            "error",
+            "df-init-manual: wiring complete; setup report handed to the session.",
           );
         }
-      },
-    });
-  }
+      } catch (error) {
+        await showText(
+          ctx,
+          `df-init-manual failed: ${(error as Error)?.message ?? error}`,
+          "error",
+        );
+      }
+    },
+  });
 
   // -- df-update ------------------------------------------------------------
   pi.registerCommand("df-update", {

@@ -30,7 +30,11 @@ import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { Plugin } from "@opencode/plugin";
 import type { Context } from "@opencode/plugin/promise/plugin";
-import { getInitFlow, type ProducerInitCommandDeps } from "../../core/attribution.js";
+import {
+  getInitFlow,
+  type ProducerInitCommandDeps,
+  runMissingInitFlowCommand,
+} from "../../core/attribution.js";
 import { createBlockStore, createStuckSnapshotStore } from "../../core/block-store.js";
 import { CONFIG_FILE_PRECEDENCE, loadConfig } from "../../core/config.js";
 import { createChangedFileTracker } from "../../core/gate.js";
@@ -1379,13 +1383,18 @@ const plugin = Plugin.define({
     // code (preconditions, detection, trial-run, attribution write)
     // and submits the report back through `session.prompt` with the
     // invocation delivery, so the agent does the judgment half
-    // (resolve the open questions). Conditional registration: the
-    // flows live in the companion — when the host loads it before
-    // core, a present flow registers its command and an absent flow
-    // offers nothing (help matches capability). One registrar for
-    // all four flows (review batch E, following the Pi adapter's
-    // factored shape): the per-flow remainder is the command name,
-    // description, and wording labels.
+    // (resolve the open questions). Unconditional registration (plan
+    // 53): the flows live in the companion and hosts load plugins
+    // concurrently, so a setup-time presence check races the
+    // companion's import side effect (seen in ~/tvmRSS: core setup ran
+    // first and all four commands were skipped permanently). The flow
+    // is resolved at invoke time instead — long after every plugin
+    // has loaded — and an absent flow delivers the core miss refusal
+    // (names the label, writes nothing) through the normal handoff.
+    // Help still matches capability: `renderHelp` reads the registry
+    // at render time. One registrar for all four flows (review batch
+    // E, following the Pi adapter's factored shape): the per-flow
+    // remainder is the command name, description, and wording labels.
     const registerProducerInitCommand = async (spec: {
       kind: "semgrep" | "tsc" | "eslint" | "manual";
       supersededLabel: string;
@@ -1393,15 +1402,6 @@ const plugin = Plugin.define({
       description: string;
     }): Promise<void> => {
       const commandName = `df-init-${spec.kind}`;
-      const flow = getInitFlow(spec.kind);
-      if (flow === undefined) {
-        await safeLog(
-          state,
-          "info",
-          `${commandName} unavailable: no ${spec.kind} init flow is registered`,
-        );
-        return;
-      }
       try {
         trackRegistration(
           await ctx.command.transform((editor) => {
@@ -1429,7 +1429,6 @@ const plugin = Plugin.define({
                   import("../../core/goal.js"),
                 ]);
                 const rawArgs = extractObjectiveText(invocation.prompt);
-                const parsed = flow.parseArgs(rawArgs);
                 const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = {
                   directory: state.directory,
                   run: state.run,
@@ -1467,6 +1466,22 @@ const plugin = Plugin.define({
                     await safeLog(state, level, message, extra);
                   },
                 };
+                // Invoke-time flow resolution (plan 53): setup cannot
+                // know whether the companion has loaded yet, but an
+                // invocation runs long after every plugin has loaded,
+                // so this read is the capability check. Absent flow →
+                // the core miss refusal through the normal handoff.
+                const flow = getInitFlow(spec.kind);
+                if (flow === undefined) {
+                  await safeLog(
+                    state,
+                    "info",
+                    `${commandName} unavailable: no ${spec.kind} init flow is registered`,
+                  );
+                  await runMissingInitFlowCommand(commandName, spec.kind, initDeps);
+                  return;
+                }
+                const parsed = flow.parseArgs(rawArgs);
                 const delivered = await flow.runCommand({
                   ...initDeps,
                   refresh: parsed.refresh,

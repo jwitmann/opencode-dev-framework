@@ -20,7 +20,11 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { getInitFlow, type ProducerInitCommandDeps } from "../../core/attribution.js";
+import {
+  getInitFlow,
+  type ProducerInitCommandDeps,
+  runMissingInitFlowCommand,
+} from "../../core/attribution.js";
 import { createBlockStore, createStuckSnapshotStore } from "../../core/block-store.js";
 
 import {
@@ -2546,27 +2550,20 @@ export function apply(ctx: DshContext): () => void {
 
   // Producer init commands — server-side `/df-init-*` through
   // `ctx.commands.register`, with a `followup` handoff instead of
-  // OpenCode's `session.prompt`. Conditional registration (plan 48
-  // slice 2): the flows live in the companion — when the host loads
-  // it before core, a present flow registers its command and an
-  // absent flow offers nothing (help matches capability). One
-  // registrar for all four flows (review batch E, following the Pi
-  // adapter's factored shape): the per-flow remainder is the
-  // command name and description.
+  // OpenCode's `session.prompt`. Unconditional registration (plan
+  // 53): the flows live in the companion and hosts may load plugins
+  // concurrently, so a setup-time presence check races the
+  // companion's import side effect. The flow is resolved at invoke
+  // time instead — long after every plugin has loaded — and an
+  // absent flow delivers the core miss refusal (names the label,
+  // writes nothing). One registrar for all four flows (review batch
+  // E, following the Pi adapter's factored shape): the per-flow
+  // remainder is the command name and description.
   const registerProducerInitCommand = (spec: {
     kind: "semgrep" | "tsc" | "eslint" | "manual";
     description: string;
   }): void => {
     const commandName = `df-init-${spec.kind}`;
-    const flow = getInitFlow(spec.kind);
-    if (flow === undefined) {
-      void safeLog(
-        state,
-        "info",
-        `${commandName} unavailable: no ${spec.kind} init flow is registered`,
-      );
-      return;
-    }
     ctx.commands.register({
       name: commandName,
       description: spec.description,
@@ -2597,6 +2594,24 @@ export function apply(ctx: DshContext): () => void {
               await safeLog(state, level, message, extra);
             },
           };
+          // Invoke-time flow resolution (plan 53): setup cannot know
+          // whether the companion has loaded yet, but an invocation
+          // runs long after every plugin has loaded, so this read is
+          // the capability check. Absent flow → the core miss refusal
+          // through the normal handoff.
+          const flow = getInitFlow(spec.kind);
+          if (flow === undefined) {
+            void safeLog(
+              state,
+              "info",
+              `${commandName} unavailable: no ${spec.kind} init flow is registered`,
+            );
+            await runMissingInitFlowCommand(commandName, spec.kind, initDeps);
+            return {
+              kind: "success",
+              text: `${commandName}: no ${spec.kind} init flow is registered — Nothing written.`,
+            };
+          }
           const parsed = flow.parseArgs(invocation.rawInput);
           const delivered = await flow.runCommand({
             ...initDeps,
