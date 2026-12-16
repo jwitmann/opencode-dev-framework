@@ -392,18 +392,41 @@ describe("wizard brief (Phase 32)", () => {
     expect(await listMakefileTargets(dir)).toEqual([]);
   });
 
-  it("briefs detection, trial, targets, and the wrapper question", async () => {
+  it("briefs detection, trial, targets, and skips the answered wrapper question", async () => {
     await writeMakefile("check: lint test\n\ntest:\n\tgo test ./...\n");
     const brief = await buildWizardBrief(dir, stubRun(ok));
     expect(brief.makeTargets).toEqual(["check", "test"]);
-    expect(brief.trial).toHaveLength(0); // no package.json/go.mod in tmp dir
+    expect(brief.commands.test).toBe("make test");
+    expect(brief.trial).toHaveLength(1); // wrapper-first guess is trial-run
     expect(brief.enforceability.ok).toBe(true); // standard review default carries the bar
     expect(brief.questions.length).toBeLessThanOrEqual(3);
-    expect(brief.questions[0]).toContain("Makefile targets detected");
+    expect(brief.questions.some((q) => q.includes("Makefile targets detected"))).toBe(false);
     const lines = formatWizardBrief(brief);
     expect(lines[0]).toContain("Wizard brief");
     expect(lines.some((l) => l.includes("Makefile targets: check, test"))).toBe(true);
     expect(lines[lines.length - 1]).toContain("project-config skill");
+  });
+
+  it("still asks the wrapper question when the guess is a bare command", async () => {
+    const { writeFile } = await import("node:fs/promises");
+    await writeFile(
+      join(dir, "package.json"),
+      JSON.stringify({ scripts: { test: "vitest run" } }),
+      "utf8",
+    );
+    await writeMakefile("lint:\n\teslint .\n");
+    const brief = await buildWizardBrief(dir, stubRun(ok));
+    expect(brief.commands.test).toBe("npm test");
+    expect(brief.questions[0]).toContain("Makefile targets detected");
+  });
+
+  it("still asks the Makefile question when the test guess is a just wrapper", async () => {
+    const { writeFile } = await import("node:fs/promises");
+    await writeFile(join(dir, "justfile"), "test:\n\tvitest run\n", "utf8");
+    await writeMakefile("lint:\n\teslint .\n");
+    const brief = await buildWizardBrief(dir, stubRun(ok));
+    expect(brief.commands.test).toBe("just test");
+    expect(brief.questions[0]).toContain("Makefile targets detected");
   });
 
   it("renders the unenforceable verdict distinctly", () => {

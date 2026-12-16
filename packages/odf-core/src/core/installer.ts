@@ -22,7 +22,7 @@ import {
   loadConfig,
   resolveConfig,
 } from "./config.js";
-import { detectProject, renderCommandsYaml } from "./detect.js";
+import { detectProject, parseMakefileTargetLine, renderCommandsYaml } from "./detect.js";
 import { type GateReport, runGate } from "./gate.js";
 import { filterGateIgnored, gitChangedFiles } from "./harness.js";
 import type { CommandResult, RunCommand } from "./host.js";
@@ -630,9 +630,9 @@ export async function listMakefileTargets(directory: string): Promise<string[]> 
   for (const line of content.split("\n")) {
     // Leading char excludes comments, recipes, dot-directives, and `%`
     // pattern rules; `[^:=]` keeps the match left of any assignment.
-    const match = /^([^:#=\s][^:=]*?)\s*:(?!=)/.exec(line);
-    if (match === null) continue;
-    for (const token of match[1].split(/\s+/)) {
+    const tokens = parseMakefileTargetLine(line);
+    if (tokens === null) continue;
+    for (const token of tokens) {
       if (!namePattern.test(token) || keywords.test(token) || targets.includes(token)) continue;
       targets.push(token);
       if (targets.length >= 30) break;
@@ -735,11 +735,11 @@ async function collectMakefileRecipes(
   const recipes: { target: string; lines: string[] }[] = [];
   let current: { target: string; lines: string[] } | null = null;
   for (const line of content.split("\n")) {
-    const match = /^([^:#=\s][^:=]*?)\s*:(?!=)/.exec(line);
-    if (match !== null) {
+    const tokens = parseMakefileTargetLine(line);
+    if (tokens !== null) {
       if (current !== null) recipes.push(current);
       current = null;
-      const names = match[1].split(/\s+/).filter((t) => wanted.has(t));
+      const names = tokens.filter((t) => wanted.has(t));
       if (names.length > 0) current = { target: names[0], lines: [line.trimEnd()] };
       continue;
     }
@@ -832,7 +832,15 @@ export async function buildWizardBrief(
   ]);
   const enforceability = checkConfigEnforceable(resolveConfig({ profile: "standard", commands }));
   const questions: string[] = [];
-  if (makeTargets.length > 0) {
+  // Answered by the machine already (wrapper-first rule): when the test
+  // guess is itself a `make` invocation, the Makefile evidence produced
+  // it and no bare guess remains to replace. A `just` test guess never
+  // suppresses the Makefile question — different wrapper, still pending.
+  // (Bare lint/format beside a make test guess stays visible in the
+  // recipes evidence for the agent loop; the question only guards the
+  // test slot the machine did not already answer.)
+  const testIsMakeWrapper = commands.test !== undefined && /^make /.test(commands.test);
+  if (makeTargets.length > 0 && !testIsMakeWrapper) {
     const shown = makeTargets.slice(0, 8).join(", ");
     questions.push(
       `Makefile targets detected (${shown}${makeTargets.length > 8 ? ", …" : ""}) — ` +

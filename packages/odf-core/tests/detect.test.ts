@@ -79,6 +79,57 @@ describe("detectProject", () => {
     expect(result.commands.typecheck).toBe("cargo check");
   });
 
+  it("prefers the make test wrapper over language toolchains", () => {
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { test: "vitest run" } }));
+    writeFileSync(join(dir, "Makefile"), "test: lint\n\tmake lint\n");
+    const result = detectProject(dir);
+    expect(result.language).toBe("node");
+    expect(result.commands.test).toBe("make test");
+  });
+
+  it("prefers the just test recipe when no makefile defines test", () => {
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { test: "vitest run" } }));
+    writeFileSync(join(dir, "justfile"), "test:\n\tvitest run\n");
+    expect(detectProject(dir).commands.test).toBe("just test");
+  });
+
+  it("prefers make over just when both define test", () => {
+    writeFileSync(join(dir, "Makefile"), "test:\n\tmake check\n");
+    writeFileSync(join(dir, "justfile"), "test:\n\tjust check\n");
+    expect(detectProject(dir).commands.test).toBe("make test");
+  });
+
+  it("prefers the make typecheck wrapper while keeping toolchain siblings", () => {
+    writeFileSync(join(dir, "go.mod"), "module example.com/foo\n");
+    writeFileSync(join(dir, "Makefile"), "typecheck:\n\tgo vet ./...\n");
+    const result = detectProject(dir);
+    expect(result.commands.test).toBe("go test ./...");
+    expect(result.commands.typecheck).toBe("make typecheck");
+  });
+
+  it("prefers the just typecheck recipe when no makefile defines it", () => {
+    writeFileSync(join(dir, "go.mod"), "module example.com/foo\n");
+    writeFileSync(join(dir, "justfile"), "typecheck:\n\tgo vet ./...\n");
+    const result = detectProject(dir);
+    expect(result.commands.test).toBe("go test ./...");
+    expect(result.commands.typecheck).toBe("just typecheck");
+  });
+
+  it("ignores lookalike lines when probing wrapper targets", () => {
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { test: "vitest run" } }));
+    writeFileSync(
+      join(dir, "Makefile"),
+      "# test:\ntesting:\n\techo near-miss\ntest = not-a-target\ntest-foo:\n\techo prefix\n",
+    );
+    writeFileSync(
+      join(dir, "justfile"),
+      'testing:\n\techo near-miss\ntest-foo:\n\techo prefix\ntest := "http://x"\n',
+    );
+    expect(detectProject(dir).commands.test).toBe("npm test");
+    writeFileSync(join(dir, "Makefile"), "test lint:\n\tmake test\n");
+    expect(detectProject(dir).commands.test).toBe("make test");
+  });
+
   it("detects pre-commit config", () => {
     writeFileSync(join(dir, ".pre-commit-config.yaml"), "repos: []\n");
     const result = detectProject(dir);

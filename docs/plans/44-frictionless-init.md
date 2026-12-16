@@ -9,6 +9,14 @@ Status 2026-12-11: PROPOSAL — user endorsed the direction
 ("sounds better", "all about removing frictions") plus batched UI
 questions. No implementation started.
 
+Status 2026-12-16: move #3's trial-compare mechanism superseded by
+decision — fixed wrapper-first precedence (machine rule, agent override
+on the record) instead of trial-run-and-compare (judgment hiding in
+code). Shipped as checklist Phase 63. Just-side brief evidence
+(`justTargets`/`justRecipes` mirroring the make fields) is explicitly
+out of scope — follow-up if just projects appear. Moves #4–5 stay
+parked.
+
 ## Problem
 
 `/df-init` is turn-hungry. The loop as built

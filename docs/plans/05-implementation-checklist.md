@@ -1684,3 +1684,31 @@ nightmare half. No plan-44 status change (direction still PROPOSAL).
   leading tabs until trimmed. Both pinned by the new tests.
 - [x] 62.5 Review battery below; full ladder green (check, lint:md,
   lint:dup 0 clones, typecheck, 310 + 1513 tests, build + verify-dist).
+
+## Phase 63 — Wrapper-first machine rule (plan 44 move #3 as precedence, DONE 2026-12-16)
+
+User decision: the Makefile-wrapper question is not trial-compare
+(machine judgment hiding in code) but fixed precedence — machine rule,
+agent override on the record, human merge. `detect.ts` checks `test`
+(`make`, else `just`) and `typecheck` (`make`) targets before any
+language rung, mirroring `df_detect_test` order; trials validate
+executability, so detection stays side-effect free (no binary probes).
+
+- [x] 63.1 `detect.ts`: `parseMakefileTargetLine` (shared grammar),
+  `makefileDefinesTarget` (GNUmakefile/makefile/Makefile precedence),
+  `justfileDefinesRecipe` (justfile/Justfile/.justfile; `@`, deps count,
+  `testing:`-prefixes don't); language branches set test/typecheck only
+  when the wrapper rung left them empty; format/lint untouched (no
+  wrapper rung in the original either).
+- [x] 63.2 `installer.ts`: `listMakefileTargets` +
+  `collectMakefileRecipes` reuse the shared parser (behavior-identical);
+  wrapper question skipped when the test guess is already a
+  `make`/`just` invocation (answered by the machine, nothing to ask).
+- [x] 63.3 Tests: five new `detect.test.ts` contracts (make-wins,
+  just-wins, make-beats-just, typecheck-wrapper-keeps-siblings,
+  lookalike negatives incl. multi-target match); brief test rewritten to
+  the new contract + still-asks control; live golden re-blessed after
+  deliberate diff review (guess `make test`, trial PASS, question gone).
+  Red-check: all new contracts fail with src stashed (still-asks
+  control passes on both trees, as designed).
+- [x] 63.4 Review battery below; full ladder green.

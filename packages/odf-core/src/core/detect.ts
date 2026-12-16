@@ -40,12 +40,78 @@ function readJsonSafe(path: string): Record<string, unknown> | null {
   }
 }
 
+function readFileSyncSafe(path: string): string | null {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Split a makefile target-definition line into its raw target tokens, or
+ * null when the line is not a definition. Shared grammar with
+ * `listMakefileTargets`/`collectMakefileRecipes`: the leading char
+ * excludes comments, recipes, and dot-directives; `[^:=]` keeps the match
+ * left of any assignment; `(?!=)` admits `::` rules. (`%` pattern rules
+ * are excluded downstream by the callers' name filters.)
+ */
+export function parseMakefileTargetLine(line: string): string[] | null {
+  const match = /^([^:#=\s][^:=]*?)\s*:(?!=)/.exec(line);
+  if (match === null) return null;
+  return match[1].split(/\s+/);
+}
+
+/**
+ * True when the project's makefile defines a target with the given name.
+ * Probes GNUmakefile/makefile/Makefile in GNU make precedence order —
+ * the same order as `listMakefileTargets`; only the winning file counts.
+ * Unreadable makefile reads as absent.
+ */
+function makefileDefinesTarget(directory: string, name: string): boolean {
+  for (const file of ["GNUmakefile", "makefile", "Makefile"]) {
+    const content = readFileSyncSafe(join(directory, file));
+    if (content === null) continue;
+    return content
+      .split("\n")
+      .some((line) => parseMakefileTargetLine(line)?.includes(name) ?? false);
+  }
+  return false;
+}
+
+/**
+ * True when the project's justfile defines a recipe with exactly the given
+ * name (callers pass literals only). Probes justfile/Justfile/.justfile;
+ * `@`-silenced and dependency-bearing (`test dep:`) definitions count.
+ * Exact-name compare mirrors the make side's exact-token check, so
+ * `test-foo:` counts for neither; the post-name segment excludes `=`
+ * and the colon rejects `:=`, so `test := "..."` variable assignments never count (parameterized
+ * recipes with `=` defaults fall back to the toolchain guess — a safe
+ * false negative). Unreadable justfile reads as absent.
+ */
+function justfileDefinesRecipe(directory: string, name: string): boolean {
+  for (const file of ["justfile", "Justfile", ".justfile"]) {
+    const content = readFileSyncSafe(join(directory, file));
+    if (content === null) continue;
+    return content.split("\n").some((line) => {
+      const match = /^@?([A-Za-z0-9_-]+)(\s+[^:=]*)?:(?!=)/.exec(line);
+      return match !== null && match[1] === name;
+    });
+  }
+  return false;
+}
+
 function hasAny(files: string[], names: string[]): boolean {
   return names.some((name) => files.includes(name));
 }
 
 /**
- * Detect project tooling by scanning the directory root.
+ * Detect project tooling by scanning the directory root. Canonical
+ * `make`/`just` wrappers win over language toolchains (fixed precedence,
+ * plan 44 move #3 as a machine rule, not trial-compare): a `test` target
+ * or recipe decides the test command before any language rung is
+ * consulted. Executability is validated by the init trial run, so
+ * detection stays side-effect free (no installed-binary probes).
  */
 export function detectProject(directory: string): DetectionResult {
   const files = readdirSync(directory);
@@ -72,6 +138,17 @@ export function detectProject(directory: string): DetectionResult {
     scripts: {},
   };
 
+  if (makefileDefinesTarget(directory, "test")) {
+    result.commands.test = "make test";
+  } else if (justfileDefinesRecipe(directory, "test")) {
+    result.commands.test = "just test";
+  }
+  if (makefileDefinesTarget(directory, "typecheck")) {
+    result.commands.typecheck = "make typecheck";
+  } else if (justfileDefinesRecipe(directory, "typecheck")) {
+    result.commands.typecheck = "just typecheck";
+  }
+
   if (has.packageJson) {
     result.language = "node";
     const pkg = readJsonSafe(join(directory, "package.json"));
@@ -82,10 +159,10 @@ export function detectProject(directory: string): DetectionResult {
       }
     }
 
-    if (typeof result.scripts.test === "string") {
+    if (result.commands.test === undefined && typeof result.scripts.test === "string") {
       result.commands.test = "npm test";
     }
-    if (has.tsConfig) {
+    if (result.commands.typecheck === undefined && has.tsConfig) {
       result.commands.typecheck = "npx tsc --noEmit";
     }
     const devDeps = {
@@ -105,8 +182,8 @@ export function detectProject(directory: string): DetectionResult {
 
   if (has.goMod) {
     result.language = "go";
-    result.commands.test = "go test ./...";
-    result.commands.typecheck = "go build ./...";
+    if (result.commands.test === undefined) result.commands.test = "go test ./...";
+    if (result.commands.typecheck === undefined) result.commands.typecheck = "go build ./...";
     result.commands.format = "gofumpt -w {file}";
     result.commands.lint = "golangci-lint run {dir}";
     return result;
@@ -114,8 +191,8 @@ export function detectProject(directory: string): DetectionResult {
 
   if (has.pyProject || has.requirements) {
     result.language = "python";
-    result.commands.test = "pytest";
-    if (has.pyProject) {
+    if (result.commands.test === undefined) result.commands.test = "pytest";
+    if (result.commands.typecheck === undefined && has.pyProject) {
       result.commands.typecheck = "mypy .";
     }
     result.commands.format = "black {file}";
@@ -125,8 +202,8 @@ export function detectProject(directory: string): DetectionResult {
 
   if (has.cargoToml) {
     result.language = "rust";
-    result.commands.test = "cargo test";
-    result.commands.typecheck = "cargo check";
+    if (result.commands.test === undefined) result.commands.test = "cargo test";
+    if (result.commands.typecheck === undefined) result.commands.typecheck = "cargo check";
     result.commands.format = "cargo fmt";
     result.commands.lint = "cargo clippy";
     return result;
@@ -134,7 +211,7 @@ export function detectProject(directory: string): DetectionResult {
 
   if (has.gemfile) {
     result.language = "ruby";
-    result.commands.test = "bundle exec rake test";
+    if (result.commands.test === undefined) result.commands.test = "bundle exec rake test";
     result.commands.format = "rubocop -A {file}";
     result.commands.lint = "rubocop {file}";
     return result;
@@ -142,7 +219,7 @@ export function detectProject(directory: string): DetectionResult {
 
   if (has.composerJson) {
     result.language = "php";
-    result.commands.test = "composer test";
+    if (result.commands.test === undefined) result.commands.test = "composer test";
     result.commands.format = "php-cs-fixer fix {file}";
     result.commands.lint = "phpstan analyse {file}";
     return result;
@@ -150,18 +227,27 @@ export function detectProject(directory: string): DetectionResult {
 
   if (has.pomXml || has.gradle) {
     result.language = "java";
-    if (has.mavenWrapper) {
-      result.commands.test = "./mvnw test";
-      result.commands.typecheck = "./mvnw compile";
-    } else if (has.gradleWrapper) {
-      result.commands.test = "./gradlew test";
-      result.commands.typecheck = "./gradlew compileJava";
-    } else if (has.pomXml) {
-      result.commands.test = "mvn test";
-      result.commands.typecheck = "mvn compile";
-    } else {
-      result.commands.test = "gradle test";
-      result.commands.typecheck = "gradle compileJava";
+    if (result.commands.test === undefined) {
+      if (has.mavenWrapper) {
+        result.commands.test = "./mvnw test";
+      } else if (has.gradleWrapper) {
+        result.commands.test = "./gradlew test";
+      } else if (has.pomXml) {
+        result.commands.test = "mvn test";
+      } else {
+        result.commands.test = "gradle test";
+      }
+    }
+    if (result.commands.typecheck === undefined) {
+      if (has.mavenWrapper) {
+        result.commands.typecheck = "./mvnw compile";
+      } else if (has.gradleWrapper) {
+        result.commands.typecheck = "./gradlew compileJava";
+      } else if (has.pomXml) {
+        result.commands.typecheck = "mvn compile";
+      } else {
+        result.commands.typecheck = "gradle compileJava";
+      }
     }
     return result;
   }
