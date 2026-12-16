@@ -1,6 +1,9 @@
 # Plan 47 — Multi-project attribution
 
-Kind: thinking/direction plan. Status: PROPOSAL (2026-12-12).
+Kind: thinking/direction plan. Status: SUPERSEDED (2026-12-16) —
+direction fulfilled via plan 48 (IMPLEMENTED 2026-12-12) and plan
+49 (implementation); multi-project attribution shipped. This doc
+remains the design record, not an open proposal.
 
 Promotes the "monorepo / multi-config attribution" notes entry
 (`docs/plans/08-notes.md`, 2026-12-12, uncommitted) into a designed
