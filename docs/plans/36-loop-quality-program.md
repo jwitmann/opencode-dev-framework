@@ -5,6 +5,19 @@ questions, and parked candidates; evolves freely. Nothing here binds
 implementation — a detailed implementation plan, once requested and
 approved, becomes gospel instead.
 
+Status 2026-12-16: SUPERSEDED — fulfilled, both halves. Phase 1
+("ours to own") dissolved into the shipped gate: the 10-row
+budget with overflow line (`types.ts` findings cap, `harness.ts`
+overflow suppression) and the single-failure `Rerun:` rule
+(`renderRerun`, suppressed on overflow) are live in the tree.
+Phase 2 (semguard bridge) was already superseded in-text
+2026-12-11 by the plan-42 code split with Semgrep as the reference
+producer — and that contingency has now fully landed in the
+attribution companion (semgrep translator + init flows + baseline
+recipe + sanitized formats, released through 0.7.1). Semguard stays
+a watch-item, same as ever. No open questions remain against this
+plan.
+
 Mined from the semguard adjacent review (`.vcc-brain/guides/semguard.md`),
 2026-12-10. Program rule, stated by user: **Phase 1 is ours to own;
 composition with semguard is Phase 2, parked until their #8 (monorepo
