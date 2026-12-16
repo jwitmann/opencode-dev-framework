@@ -55,9 +55,9 @@ write, handoff) exists; these are new producer-specific front ends.
 
 - Plan 44 (frictionless init) targets `/df-init` turn cost — no
   overlap; these commands are new surface, not a rework.
-- Plan 45 (trufflehog translator) stays parked behind protective-
-  solution vetting; a trufflehog init is not even sketched until
-  the translator itself unparks.
+- Plan 45 (trufflehog translator) relocated out of ODF scope
+  2026-12-16 (a pre-release / CI-adjacent home, not this plugin);
+  no trufflehog init will be sketched here.
 - Recipe (producer-recipe.md) already documents both blocks by hand;
   the commands mechanize what the recipe teaches. Recipe stays the
   reference; commands stay thin.

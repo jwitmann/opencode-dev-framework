@@ -1,9 +1,12 @@
-# Plan 45 — Trufflehog translator (PARKED behind vetting)
+# Plan 45 — Trufflehog translator (RELOCATED 2026-12-16)
 
-Kind: thinking/direction plan. Status: PARKED — do not implement until
-the precondition below is met. On unpark, the mapping sketch becomes
-the implementation contract; the philosophy lock (§3) is non-negotiable
-and survives unparking unchanged.
+Kind: thinking/direction plan. Status: SUPERSEDED — declined as ODF
+scope by user decision 2026-12-16 (see Relocation below); do not
+implement here, do not unpark here. The idea relocates to a
+pre-release / CI-adjacent concern: either a pre-CI plan in the
+release pipeline or a separate plugin that runs checks BEFORE a
+release. The §2 vetting precondition and the §3 philosophy lock are
+moot for ODF and travel with the idea, not the plugin.
 
 ## 1. Context
 
@@ -83,3 +86,20 @@ where secrets actually escape. On unpark, the entry is scoped narrowly
 and documented as "the gate reports presence; the response happens
 outside the agent loop, by a human." This amendment constrains the §4
 sketch; it does not unpark it.
+
+## Relocation (not ODF scope, 2026-12-16)
+
+Stated by user 2026-12-16: the trufflehog idea belongs to a pre-CI
+plan or a different plugin that runs checks BEFORE a release
+specifically — not to this framework. Grounds, established in
+discussion: ODF enforces turns (guardrails deny the edit, the gate
+continues the turn), and a release is not a turn — there is no
+loop to steer and no agent to continue, so a release check cannot be
+a framework gate. The coherent division is provider vs boundary: a
+pre-release plugin *provides* runnable passes, and the release
+pipeline (`release.sh`, CI required checks) *owns* the boundary by
+invoking them. The §3 faithful-mapping lock and the README one-job
+stance stay in force for ODF; whether the relocated home redacts,
+pages a human, or blocks the release is that home's decision, not
+this plugin's. No pre-CI plan or plugin is sketched here — this
+section records the address, not the design.
