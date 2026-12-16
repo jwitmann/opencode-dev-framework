@@ -6,6 +6,16 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [v1.27.0] - 2026-12-16
+
+### Features
+
+- order-independent df-init-* registration (plan 53) ([`1ed4ddc`](https://github.com/jwitmann/opencode-dev-framework/commit/1ed4ddccffaf7b804ae048dcb9539a8cf0f87ccc))
+
+### Documentation
+
+- state the order-independent init registration contract (plan 53) ([`5d973be`](https://github.com/jwitmann/opencode-dev-framework/commit/5d973be9c40ca3978023d204510bc2d3b520f13a))
+
 ## [v1.26.0] - 2026-12-16
 
 ### Fixes
