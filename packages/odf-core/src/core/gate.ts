@@ -362,8 +362,9 @@ export async function runGate(
   }
 
   // Finding attribution (plan 41): the scanner check runs as a gate
-  // step when enabled. Always full-tree — scanners scope themselves
-  // (baseline-commit); `{files}` is rejected at config load. Runs with
+  // step when enabled. Always full-tree — attribution (blame plus
+  // scope selection) scopes the findings, never the command text;
+  // `{files}` is rejected at config load. Runs with
   // test/typecheck in the independent set; a failure arms the
   // attribution producer in the harness. Collected into an array (not
   // a closure-assigned local) so control-flow narrowing stays sound.

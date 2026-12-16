@@ -101,10 +101,12 @@ starter example rule is scaffolded only when the project has no local
 rules and the trial passed. Safe to rerun: an already-wired project
 receives status rather than an unrequested rewrite. `/df-init-semgrep
 --refresh` (any host, or `df init-semgrep --refresh` from a shell)
-re-detects (release tag, local rules) and rewrites the check/producer
-lines of a wired block in place — findings and comments untouched —
-so tagging a release re-scopes the producer without rewiring; a
-failed trial leaves the existing block intact. `df init-semgrep`
+re-detects local rules and rewrites the check/producer lines of a
+wired block in place — findings and comments untouched; a failed
+trial leaves the existing block intact. A previously wired (or
+hand-added) `--baseline-commit` scope is dropped by the rewrite and
+named in the report; blame already turns pre-session findings into
+notices, so nothing is lost but the hiding. `df init-semgrep`
 from a shell is the scripted equivalent.
 
 `df-init-tsc` is the same shape for TypeScript projects: it checks a

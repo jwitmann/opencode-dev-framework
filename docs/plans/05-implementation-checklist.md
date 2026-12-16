@@ -1587,3 +1587,21 @@ Plan: `docs/plans/52-content-identity-review-freshness.md`.
   content-identity contract; brain guide
   `guides/semgrep-baseline-commit.md` records the Semgrep 1.189.0
   behavior.
+- [x] 60.6 Baseline-removal follow-up (2026-12-16): refresh names the
+  removal — `droppedBaselineScope` in shared init flow appends an
+  explicit note when the rewrite drops a wired `--baseline-commit`
+  scope, on both the legacy single-map branch and the list re-sync
+  (`refreshAttributionBlocks` threads a `baselineDropped` flag;
+  failed-trial pins can never read as a strip since matched plans are
+  effective plans). Supersedes plan 46 §5's "no changes to
+  `df-init-semgrep`" for baseline wiring only; frozen plan text
+  untouched. Stale tag/baseline references swept from live docs
+  (`commands.md`, `opencode.md`, `custom-checks.md`, `bin/df` help)
+  and code comments (`types.ts`, `gate.ts`, `config.ts` `{files}`
+  error); frozen plans and worked-session receipts keep their
+  history. Tests: strip tests assert the note (single-map YAML/JSON/
+  inert plus wired-list), no-strip refreshes assert its absence,
+  red-check confirmed the list test fails without the list-branch
+  fix. Review battery: pattern-guardian clean (plus a doc-comment
+  duplication it caught, fixed); code-reviewer found the list-branch
+  gap, fixed and re-verified.

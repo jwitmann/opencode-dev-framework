@@ -621,10 +621,23 @@ describe("runSemgrepInit refresh", () => {
     expect(outcome.clean).toBe(false);
     expect(outcome.lines.join("\n")).toContain("refreshed (check, producer)");
     expect(outcome.lines.join("\n")).toContain("stays active");
+    expect(outcome.lines.join("\n")).toContain("dropped a --baseline-commit scope");
     const text = await readFile(join(dir, ".dev-framework.yml"), "utf8");
     expect(text).not.toContain("--baseline-commit");
     expect(text).toContain("findings: true");
     expect(text).toContain("# keep me");
+  });
+
+  it("stays quiet about --baseline-commit on a refresh that strips nothing", async () => {
+    await writeFile(
+      join(dir, ".dev-framework.yml"),
+      wiredYaml(true, "semgrep scan --error --config auto --config .semgrep/rules", OLD_PRODUCER),
+    );
+    const outcome = await runSemgrepInit(dir, stubRefresh('{"count": 1}'), {
+      refresh: true,
+    });
+    expect(outcome.lines.join("\n")).toContain("refreshed (check)");
+    expect(outcome.lines.join("\n")).not.toContain("dropped a --baseline-commit scope");
   });
 
   it("reports current without writing when detection matches", async () => {
@@ -718,5 +731,29 @@ describe("runSemgrepInit refresh", () => {
     const text = await readFile(join(dir, ".dev-framework.yml"), "utf8");
     expect(text).toContain("findings: false");
     expect(text).not.toContain("--baseline-commit");
+  });
+
+  it("names the removal when a wired list entry drops its baseline", async () => {
+    await writeFile(
+      join(dir, ".dev-framework.yml"),
+      [
+        "profile: standard",
+        "gate:",
+        "  attribution:",
+        "    - findings: true",
+        `      check: ${BASELINE_CHECK}`,
+        `      producer: ${BASELINE_PRODUCER}`,
+        "      format: sarif",
+        "",
+      ].join("\n"),
+    );
+    const outcome = await runSemgrepInit(dir, stubRefresh('{"count": 1}'), {
+      refresh: true,
+    });
+    expect(outcome.clean).toBe(false);
+    expect(outcome.lines.join("\n")).toContain("dropped a --baseline-commit scope");
+    const text = await readFile(join(dir, ".dev-framework.yml"), "utf8");
+    expect(text).not.toContain("--baseline-commit");
+    expect(text).toContain("findings: true");
   });
 });

@@ -81,7 +81,7 @@ Usage:
   df init-semgrep [dir]  Wire a Semgrep findings producer (preconditions,
                        trial-run, attribution block) into a project
   df init-semgrep --refresh [dir]
-                       Re-sync a wired block (re-detect tag/rules,
+                       Re-sync a wired block (re-detect rules,
                        rewrite check/producer in place)
   df init-tsc [dir]      Wire a tsc findings producer (preconditions,
                        trial-run, attribution block) into a project

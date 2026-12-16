@@ -555,8 +555,8 @@ function assertAttributionConfig(config: ResolvedConfig): void {
     for (const key of ["check", "producer"] as const) {
       if (entry[key]?.includes("{files}") === true) {
         throw new Error(
-          `gate.attribution[${index}].${key} must not contain {files} — scanners scope themselves ` +
-            `(baseline-commit); per-file substitution would silently narrow the scan.`,
+          `gate.attribution[${index}].${key} must not contain {files} — the scanner always runs full-tree ` +
+            `and attribution scopes the findings; per-file substitution would silently narrow the scan.`,
         );
       }
     }

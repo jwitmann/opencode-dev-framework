@@ -503,6 +503,24 @@ export type AttributionRefreshResult =
   | { action: "updated"; changes: string[] };
 
 /**
+ * True when refresh removes a legacy- or hand-wired `--baseline-commit`
+ * scope: the wired commands carry the flag and the fresh plan does not.
+ * The refresh still rewrites (detection is source of truth) but the
+ * report must name the removal — burying it in "(check, producer)"
+ * would surprise an operator who deliberately scoped to a release tag.
+ */
+export function droppedBaselineScope(
+  state: Pick<AttributionBlockState, "check" | "producer">,
+  plan: Pick<AttributionPlan, "check" | "producer">,
+): boolean {
+  const had =
+    state.check.includes("--baseline-commit") || state.producer.includes("--baseline-commit");
+  const keeps =
+    plan.check.includes("--baseline-commit") || plan.producer.includes("--baseline-commit");
+  return had && !keeps;
+}
+
+/**
  * Rewrite a wired block's check/producer/format (and name/scope
  * identity, set or deleted to match the plan) in place when fresh
  * detection disagrees. Findings and comments are never touched — the
@@ -639,8 +657,8 @@ function findWiredEntryForPlan(
 }
 
 export type AttributionBlocksRefreshResult =
-  | { action: "current" }
-  | { action: "updated"; changes: string[] };
+  | { action: "current"; baselineDropped: false }
+  | { action: "updated"; changes: string[]; baselineDropped: boolean };
 
 /**
  * Full re-sync of a wired attribution container against freshly
@@ -687,6 +705,7 @@ export async function refreshAttributionBlocks(
   opts: { exhaustive?: boolean } = {},
 ): Promise<AttributionBlocksRefreshResult> {
   const changes: string[] = [];
+  let baselineDropped = false;
   const configPath =
     wired.configPath ?? wired.entries[0]?.configPath ?? join(directory, ".dev-framework.yml");
   const isJson = wired.json ?? wired.entries[0]?.json ?? false;
@@ -785,19 +804,23 @@ export async function refreshAttributionBlocks(
     if (fields.length > 0) {
       changes.push(`refreshed ${attributionEntryLabel(entry)} (${fields.join(", ")})`);
     }
+    // Matched plans are effective plans: a failed trial pins the
+    // entry to its wired values, so a pinned entry can never read
+    // as a strip here — only a rewritten entry reports.
+    if (droppedBaselineScope(entry, plan)) baselineDropped = true;
   }
   for (const plan of additions) {
     changes.push(`added ${attributionEntryLabel(plan)}`);
   }
   if (changes.length === 0) {
-    return { action: "current" };
+    return { action: "current", baselineDropped: false };
   }
   if (isJson) {
     await rewriteAttributionBlocksJson(configPath, wired, matched, additions, keptForeign, label);
   } else {
     await rewriteAttributionBlocksYaml(configPath, wired, matched, additions, keptForeign, label);
   }
-  return { action: "updated", changes };
+  return { action: "updated", changes, baselineDropped };
 }
 
 async function rewriteAttributionBlocksJson(
@@ -1283,6 +1306,13 @@ export async function runProducerInitFlow(
         `Config: gate.attribution refreshed (${refreshed.changes.join(", ")}) — findings preserved (${legacyState.findings ? "stays active" : "stays inert"})` +
           (legacyState.findings ? "." : " (trial passes now — flip findings: true when ready)."),
       );
+      if (droppedBaselineScope(legacyState, plans[0] as AttributionPlan)) {
+        lines.push(
+          "Note: refresh dropped a --baseline-commit scope from the wired block " +
+            "(it rewrites the worktree on clean repos and skips unstaged edits). " +
+            "Pre-existing findings now report as notices instead of being hidden.",
+        );
+      }
       if (spec.postWrite !== undefined) lines.push(...(await spec.postWrite(directory, run, true)));
       return { clean: false, handoff: true, lines, questions };
     }
@@ -1313,6 +1343,13 @@ export async function runProducerInitFlow(
     lines.push(
       `Config: gate.attribution refreshed (${refreshed.changes.join(", ")}) — findings preserved.`,
     );
+    if (refreshed.baselineDropped) {
+      lines.push(
+        "Note: refresh dropped a --baseline-commit scope from a wired entry " +
+          "(it rewrites the worktree on clean repos and skips unstaged edits). " +
+          "Pre-existing findings now report as notices instead of being hidden.",
+      );
+    }
     if (spec.postWrite !== undefined) {
       lines.push(
         ...(await spec.postWrite(

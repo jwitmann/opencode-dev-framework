@@ -134,8 +134,9 @@ Rules — all fail-closed (unattributable output blocks on the gate's
 original merits):
 
 - `findings: true` needs `check` and `producer` (load-time error otherwise).
-- `{files}` is rejected in both (scanners scope themselves — per-file
-  substitution would silently narrow the scan).
+- `{files}` is rejected in both (the scanner always runs full-tree
+  and attribution scopes the findings — per-file substitution would
+  silently narrow the scan).
 - The producer runs only on the check step's failure. Exits 0 and 1
   both carry findings; a fatal exit (above 1 — killed, misconfigured)
   fails closed rather than attributing partial output. Only

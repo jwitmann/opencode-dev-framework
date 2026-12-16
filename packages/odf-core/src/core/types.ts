@@ -108,7 +108,9 @@ export interface AttributionConfig {
   /**
    * Verdict command (human output, exit code = verdict). Runs as the
    * `attribution` gate step when `findings` is true. `{files}` is
-   * rejected — scanners scope themselves (baseline-commit).
+   * rejected — the scanner always runs full-tree and attribution
+   * scopes the findings (blame plus the changed-files slice), so
+   * per-file substitution would silently narrow the scan.
    * Required when `findings` is true (enforced at resolve time).
    */
   check?: string;
