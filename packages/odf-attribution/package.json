@@ -1,6 +1,6 @@
 {
   "name": "opencode-dev-framework-attribution",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Finding attribution translators for opencode-dev-framework (companion plugin)",
   "license": "MIT",
   "type": "module",
