@@ -12,7 +12,7 @@ installation and profile wiring remain in the [OpenCode](opencode.md) and
 | `.dev-framework/baseline.json` | Commit after review. It records accepted pre-existing failures; the gate names them every run and blocks on anything new. Review each `reason` like code — a `TODO` placeholder names itself in the gate note until edited. |
 | `.dev-framework/.gitignore` | Keep the scaffolded file (created by `df init`, `df-update`, and `df baseline --write`; `df status` reports when it is missing). It carves the committed subset — baseline, hardening, itself — out of local-only session state. |
 | `.opencode/agents/`, `.opencode/skills/`, and `.dsh/skills/` | Choose an explicit scaffolding policy. Commit them for consistent, reviewable agents and skills, or ignore and regenerate them during project setup. Avoid mixing policies accidentally within one category. |
-| `.dev-framework/review.md`, `preflight.md`, `runtime-status.json`, their legacy equivalents, and logs | Normally keep these local and ignored. They describe one session or machine rather than the durable project contract. |
+| `.dev-framework/review.md`, `preflight.md`, `runtime-status.json`, `review-freshness.json`, their legacy equivalents, and logs | Normally keep these local and ignored. They describe one session or machine rather than the durable project contract. |
 | Session `df-ignore` patterns | Keep them session-local unless a pattern is genuinely project-wide. Store permanent exceptions deliberately in the reviewed project config, never to hide one contributor's scratch files. |
 
 Review generated configuration before committing it. Do not share secrets,

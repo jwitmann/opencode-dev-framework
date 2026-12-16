@@ -87,9 +87,12 @@ gate:
   # attribution blocks"); shown here in single-block form.
   # attribution:
   #   findings: true
-  #   check: "semgrep scan --error --baseline-commit <release-tag> --config auto"
-  #   producer: "semgrep scan --sarif --quiet --baseline-commit <release-tag> --config auto"
+  #   check: "semgrep scan --error --config auto"
+  #   producer: "semgrep scan --sarif --quiet --config auto"
   #   format: sarif
+  #   # No --baseline-commit: blame notices pre-session findings, while
+  #   # Semgrep's baseline rewrites the worktree on clean repos and skips
+  #   # unstaged edits.
   #   # Sanitized variants (plan 50, opt-in): semgrep-json-sanitized /
   #   # sarif-sanitized drop snippet/message evidence and rule URLs,
   #   # rendering a synthesized pointer message instead.

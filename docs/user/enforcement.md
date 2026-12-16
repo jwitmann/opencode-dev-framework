@@ -22,7 +22,7 @@ hooks, rendering, and host limitations live in the dedicated
 | Protected paths and dangerous commands | Evaluate project guardrails before the tool runs. `standard`/`strict` deny; `advisory` warns without blocking. |
 | Per-edit lint | Track the edited file and run the linter command declared for its extension. Overlapping same-file edits drain through trailing cycles until a quiescent cycle has checked the final observed bytes. Whether feedback is report-only or fails the tool call depends on the adapter. |
 | Completion gate | Run the configured typecheck, tests, acceptance checks, changed-file lint where required, and review-artifact validation against the final tree. In blocking profiles the cheap review duty evaluates first: when review alone blocks, gate commands are deferred (their status is unknown, stated as such) and re-run on the next evaluation after the review is fixed — fix review first, then verify. |
-| Review artifact | Require substantive coverage of every changed file, no unfinished template markers, and freshness after the latest covered edit. Detectable artifact problems are reported together. |
+| Review artifact | Require substantive coverage of every changed file, no unfinished template markers, and freshness for the reviewed content: a same-content rewrite (e.g. a scanner resetting the worktree) does not stale a fresh review, while a real covered edit does. Detectable artifact problems are reported together. |
 | Verified goal | Wrap the host's native goal system with the same final-tree verification contract; it does not replace the completion gate. |
 
 Adapter-specific hook names, feedback strength, and continuation timing are in

@@ -61,16 +61,30 @@ environment, never in the repo. The official MCP server
 (`semgrep mcp`) is the interactive path for agents that support MCP;
 the gate command above is the enforcement path on every host.
 
-On repos with legacy findings, add `--baseline-commit` so only new
-findings block (grandfathering built in — the full behavior matrix,
-including the stage-before-you-scan caveat, is worked in
-[semgrep-baseline-gate.md](semgrep-baseline-gate.md)):
+### Legacy findings: blame, not `--baseline-commit`
 
-```yaml
-# .dev-framework.yml
-commands:
-  test: "git add -A && semgrep scan --error --baseline-commit <release-tag> --config auto --config .semgrep/"
-```
+Do not add Semgrep's `--baseline-commit` to gate commands. Legacy
+findings on pre-session lines are already handled by the attribution
+below: blame turns foreign findings into notices and only
+session-attributed findings block. The flag brings two traps:
+
+- **It rewrites the worktree on a clean repo.** Semgrep 1.189.0
+  (verified 2026-12-16) uses `git reset --hard <merge-base>` → scan →
+  `git reset --hard HEAD` for diff scans when the repo is clean
+  (`semgrep/git.py`, strategy 2). The bytes are restored, but every
+  changed file's mtime moves — enough to invalidate a fresh review
+  before the framework's content-identity freshness existed — and a
+  killed scan can leave the worktree at the baseline commit.
+- **It only sees staged changes.** Without a prior `git add -A`, an
+  unstaged edit to an otherwise-untouched file scans zero files and
+  exits 0, a silent pass (the full matrix is worked in
+  [semgrep-baseline-gate.md](semgrep-baseline-gate.md)). Gate commands
+  are single shell-less commands, so they cannot stage first anyway.
+
+`/df-init-semgrep` writes no baseline for these reasons and refresh
+removes one that was wired earlier. If a raw scan-scope baseline is
+still wanted outside the gate, use a wrapper that runs in a temporary
+`git worktree`.
 
 ## Attribution: session blocks, foreign notifies (team layer)
 
@@ -85,8 +99,8 @@ in the block), foreign ones become a notice and never block.
 gate:
   attribution:
     findings: true
-    check: "semgrep scan --error --baseline-commit <release-tag> --config auto"
-    producer: "git add -A && semgrep scan --sarif --quiet --baseline-commit <release-tag> --config auto"
+    check: "semgrep scan --error --config auto"
+    producer: "semgrep scan --sarif --quiet --config auto"
     format: sarif # companion-provided (core registry ships empty)
 ```
 
@@ -122,8 +136,8 @@ original merits):
   active.
 - Blame targets the worktree with an mtime race guard; missing session
   start, non-git repos, and blame failures all block.
-- SARIF is the interchange — any baseline-capable producer emitting it
-  works, not just Semgrep.
+- SARIF is the interchange — any producer emitting it works, not just
+  Semgrep.
 
 ```mermaid
 flowchart TD

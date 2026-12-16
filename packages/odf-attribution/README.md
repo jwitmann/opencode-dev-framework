@@ -146,12 +146,14 @@ intact.
 Detects local rules (`.semgrep/`, `.semgrep.yaml`, `.semgrep.yml`,
 `semgrep.yaml`, `semgrep.yml`, first hit wins, else registry-only
 `--config auto`). A starter example rule is scaffolded only when the
-project has no local rules and the trial passed. Refresh re-detects
-the release tag and local rules.
+project has no local rules and the trial passed. No `--baseline-commit`
+is wired — blame reports pre-session findings as notices, and
+Semgrep's baseline rewrites the worktree on a clean repo and skips
+unstaged edits; refresh removes a stale baseline and re-detects local
+rules.
 Live-proven 2026-12-11 (semgrep 1.189.0): clean-tree trial passed
-with 0 findings through the real `sarif` translator, tag re-sync
-kept the gate active with the baseline pinned — worked end to end
-in the [quiet-gate session](https://github.com/jwitmann/opencode-dev-framework/blob/main/docs/user/sessions/semgrep-quiet-gate.md),
+with 0 findings through the real `sarif` translator — worked end to
+end in the [quiet-gate session](https://github.com/jwitmann/opencode-dev-framework/blob/main/docs/user/sessions/semgrep-quiet-gate.md),
 and the same flow triaged 281 findings to zero before tagging in the
 [loaded-triage session](https://github.com/jwitmann/opencode-dev-framework/blob/main/docs/user/sessions/semgrep-loaded-triage.md).
 
@@ -205,10 +207,15 @@ Attribution runs only when you add the `gate.attribution` block to
 gate:
   attribution:
     findings: true
-    check: "semgrep scan --error --baseline-commit <release-tag> --config auto"
-    producer: "semgrep scan --sarif --quiet --baseline-commit <release-tag> --config auto"
+    check: "semgrep scan --error --config auto"
+    producer: "semgrep scan --sarif --quiet --config auto"
     format: sarif # companion-provided (see the table below)
 ```
+
+Leave `--baseline-commit` off: blame already turns pre-session findings
+into notices, and Semgrep's baseline rewrites the worktree on a clean
+repo and skips unstaged edits (see the [producer
+recipe](https://github.com/jwitmann/opencode-dev-framework/blob/main/packages/odf-attribution/docs/producer-recipe.md#legacy-findings-blame-not---baseline-commit)).
 
 Multi-project trees use a list — one entry per producer scope,
 each optionally `name`d and `scope`d (`/df-init-tsc` writes this

@@ -111,18 +111,24 @@ Translators are companion-provided — the core registry ships empty
 and the `format` value names a companion's registration. A gate
 attribution step running with no companion installed fails closed
 ("unknown findings format"). The example commands below are Semgrep;
-any baseline-capable producer emitting the interchange works —
-see the companion recipe for the Semgrep wire-up:
+any producer emitting the interchange works — see the companion recipe
+for the Semgrep wire-up:
 
 ```yaml
 # .dev-framework.yml
 gate:
   attribution:
     findings: true
-    check: "semgrep scan --error --baseline-commit <release-tag> --config auto"
-    producer: "git add -A && semgrep scan --sarif --quiet --baseline-commit <release-tag> --config auto"
+    check: "semgrep scan --error --config auto"
+    producer: "semgrep scan --sarif --quiet --config auto"
     format: sarif # companion-provided (core registry ships empty)
 ```
+
+Do not add `--baseline-commit`: blame already turns pre-session findings
+into notices, while Semgrep's baseline rewrites the worktree on a clean
+repo (`git reset --hard` to merge-base and back) and scans zero files
+for unstaged edits (a silent pass). See the companion recipe's
+"Legacy findings" section.
 
 Rules — all fail-closed (unattributable output blocks on the gate's
 original merits):
@@ -140,7 +146,7 @@ original merits):
 - Blame targets the worktree with an mtime race guard; missing session
   start, non-git repos, and blame failures all block.
 - The interchange is format-agnostic — SARIF is the convention, and any
-  baseline-capable producer emitting a registered format works.
+  producer emitting a registered format works.
 
 ### semguard (whole-program domain rules)
 

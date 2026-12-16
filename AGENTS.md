@@ -12,6 +12,7 @@ The plugin provides:
   style-guide auto-discovery.
 - Protected-path guardrails and dangerous-command blocking (`tool.hook("execute.before")`).
 - Per-edit lint feedback, with optional `pre-commit` delegation (`event.subscribe` on `filesystem.changed`).
+- Review freshness by content identity (`readReviewAssessment` records a fresh review's content with its covered files in `.dev-framework/review-freshness.json`; metadata-only touches by gate commands do not stale it).
 - A completion gate (tests / type-check / lint) that runs at the would-go-idle
   boundary (`session.hook("experimental.idle")`, same execution via
   `session.synthetic`) with an `event.subscribe` idle net for the boundaries

@@ -176,9 +176,11 @@ the project root.
 
 A review block lists detectable artifact problems together: unfinished markers,
 changed files the review does not name, and a review older than the latest
-covered edit. The block carries a usable skeleton prefilled with the changed-file
-scope — confirm it, supply findings and resolutions, and write the artifact
-fresh after the final edit. While review is unmet, gate commands are deferred
+covered edit. A same-content rewrite of a covered file (e.g. a scanner resetting
+the worktree with `git reset --hard`) only moves mtimes and does not stale a
+fresh review; a real content edit does. The block carries a usable skeleton
+prefilled with the changed-file scope — confirm it, supply findings and
+resolutions, and write the artifact fresh after the final edit. While review is unmet, gate commands are deferred
 (their status is unknown, stated as such): fix the review first, and the gate
 runs the commands on the next evaluation. Command failures remain separate: fix
 red typecheck or tests before finalizing the review.

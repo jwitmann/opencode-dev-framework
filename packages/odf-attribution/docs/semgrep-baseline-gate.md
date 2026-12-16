@@ -1,5 +1,13 @@
 # Worked session: Semgrep new-findings-only as a gate check
 
+> **Not recommended for gate wiring (2026-12-16).** `/df-init-semgrep`
+> no longer wires `--baseline-commit`: attribution blame already reports
+> pre-session findings as notices, while Semgrep 1.189.0's baseline
+> rewrites the worktree on a clean repo (`git reset --hard` to merge-base
+> and back, bumping mtimes) and skips unstaged edits (caveat 2 below).
+> See [producer-recipe.md](producer-recipe.md#legacy-findings-blame-not---baseline-commit).
+> The session below records the observed behavior of the flag itself.
+
 Semgrep's `--baseline-commit` used as a framework gate command on a
 disposable repo (`/tmp`, not this repo): one legacy finding, one
 agent turn adding a new violation plus a pure file move. Semgrep

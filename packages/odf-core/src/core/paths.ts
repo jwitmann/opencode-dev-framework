@@ -20,6 +20,7 @@ export const REVIEW_FILE = "review.md";
 export const PREFLIGHT_FILE = "preflight.md";
 export const RULES_DIR = "rules";
 export const RUNTIME_STATUS_FILE = "runtime-status.json";
+export const REVIEW_FRESHNESS_FILE = "review-freshness.json";
 
 /** Review artifact (new neutral home). */
 export const REVIEW_ARTIFACT_REL = `${FRAMEWORK_DIR}/${REVIEW_FILE}`;
@@ -32,6 +33,12 @@ export const PREFLIGHT_ARTIFACT_REL = `${FRAMEWORK_DIR}/${PREFLIGHT_FILE}`;
 
 /** Previous pre-flight artifact home (existing deployments; still read). */
 export const LEGACY_PREFLIGHT_ARTIFACT_REL = `${LEGACY_FRAMEWORK_DIR}/${PREFLIGHT_FILE}`;
+
+/**
+ * Framework-owned memory of the last content state for which the review
+ * artifact was proven fresh (see harness review freshness).
+ */
+export const REVIEW_FRESHNESS_REL = `${FRAMEWORK_DIR}/${REVIEW_FRESHNESS_FILE}`;
 
 /** Review artifact, new location first. */
 export const REVIEW_RELS = [REVIEW_ARTIFACT_REL, LEGACY_REVIEW_ARTIFACT_REL] as const;

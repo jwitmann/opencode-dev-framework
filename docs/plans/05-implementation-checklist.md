@@ -1549,3 +1549,41 @@ Plan: `docs/plans/51-failed-step-diagnostics.md`.
   signal throws `AttributionError` instead of being attributed from partial
   stdout (it lands on the synthesized exit 1, the "findings present" code);
   `producer-recipe.md` states the rule.
+
+## Phase 60 — Content-identity review freshness (plan 52, DONE 2026-12-16)
+
+Plan: `docs/plans/52-content-identity-review-freshness.md`.
+
+- [x] 60.1 `harness.ts` records a fresh review's content identity
+  (`reviewContentIdentity`: review artifact locations + covered file
+  fingerprints) in `.dev-framework/review-freshness.json`; a matching
+  record skips the mtime comparison, so a gate command rewriting
+  identical bytes (Semgrep `--baseline-commit`'s clean-repo
+  `git reset --hard`, a formatter) does not stale a fresh review.
+  Real content edits still differ and fall back to mtime; corrupt,
+  missing, or unreadable state fails safe to mtime.
+- [x] 60.2 `inspectCompletion` assesses review freshness before live
+  gate commands spawn (not on memo replay), capturing the pre-command
+  identity; the post-command assessment matches the record. The
+  freshness record is excluded from review coverage
+  (`coverableChangedFiles`) and from gate changed files/fingerprints
+  (`filterGateIgnored`), so Git visibility cannot trip stability;
+  aborted assessments write no record.
+- [x] 60.3 `/df-init-semgrep` stops wiring `--baseline-commit`: no
+  release-tag detection/prompt, plan takes only `rulesSource`; refresh
+  strips a previously wired baseline. Docs (`producer-recipe.md`,
+  companion README, `configuration.md`, `custom-checks.md`,
+  `enforcement.md`, `troubleshooting.md`, worked baseline session
+  header) explain why blame handles legacy findings and document
+  Semgrep's worktree-reset and staged-only traps.
+- [x] 60.4 Tests: `review.test.ts` (gate touch, cross-evaluation
+  touch, content-change during gate, content-change invalidation,
+  corrupt record, failed record write, aborted assessment) and
+  `harness.test.ts` (pass-cache touch path, record excluded from
+  coverage and gate filtering, visible record cannot trip stability);
+  red-check confirmed the new freshness assertions fail without the
+  core change.
+- [x] 60.5 `.vcc-brain/specs/review-artifact.md` updated to the
+  content-identity contract; brain guide
+  `guides/semgrep-baseline-commit.md` records the Semgrep 1.189.0
+  behavior.

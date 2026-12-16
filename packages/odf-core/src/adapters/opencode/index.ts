@@ -1501,7 +1501,7 @@ const plugin = Plugin.define({
       toastMessage:
         "df-init-semgrep: initializing — checking preconditions and trial-running semgrep…",
       description:
-        "Wire a Semgrep findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect tag/rules, rewrite check/producer in place).",
+        "Wire a Semgrep findings producer into .dev-framework.yml: check preconditions, trial-run the producer, write the attribution block (active or inert), and hand the report to the agent. Safe to re-run; reports status when already wired. --refresh re-syncs a wired block (re-detect local rules, rewrite check/producer in place).",
     });
     await registerProducerInitCommand({
       kind: "tsc",

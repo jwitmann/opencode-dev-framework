@@ -19,8 +19,8 @@
 
 import { createHash } from "node:crypto";
 import type { Stats } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
-import { basename, isAbsolute, join, normalize, relative, resolve } from "node:path";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from "node:path";
 import {
   AttributionError,
   type BlameInfo,
@@ -71,6 +71,7 @@ import {
   PREFLIGHT_ARTIFACT_REL,
   PREFLIGHT_RELS,
   REVIEW_ARTIFACT_REL,
+  REVIEW_FRESHNESS_REL,
   REVIEW_RELS,
   RUNTIME_STATUS_RELS,
 } from "./paths.js";
@@ -211,8 +212,64 @@ async function readReviewContent(directory: string): Promise<string | undefined>
   return (await readReviewSnapshot(directory))?.content;
 }
 
+/** Version of the on-disk fresh-review content record. */
+const REVIEW_FRESHNESS_RECORD_VERSION = 1;
+
 /**
- * A review must be written after the latest existing covered edit. Deleted
+ * Best-effort read of the identity recorded for the last content state proven
+ * fresh. Missing, corrupt, or unknown-version records return null so the
+ * caller falls back to the mtime comparison (fail-safe direction).
+ */
+async function readFreshReviewIdentity(directory: string): Promise<string | null> {
+  try {
+    const raw = await readFile(join(directory, REVIEW_FRESHNESS_REL), "utf8");
+    const parsed = JSON.parse(raw) as { version?: unknown; identity?: unknown };
+    if (parsed.version !== REVIEW_FRESHNESS_RECORD_VERSION || typeof parsed.identity !== "string") {
+      return null;
+    }
+    return parsed.identity;
+  } catch {
+    return null;
+  }
+}
+
+/** Best-effort write; a failed record never decides a gate verdict. */
+async function recordFreshReviewIdentity(directory: string, identity: string): Promise<void> {
+  try {
+    const target = join(directory, REVIEW_FRESHNESS_REL);
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(
+      target,
+      `${JSON.stringify({ version: REVIEW_FRESHNESS_RECORD_VERSION, identity }, null, 2)}\n`,
+      "utf8",
+    );
+  } catch {
+    // Best-effort only: the mtime rule remains the fallback.
+  }
+}
+
+/**
+ * Content identity of everything a review assessment observes: the review
+ * artifact candidates (including absence, so selection changes differ) and
+ * every covered changed file. Equal identities mean the review and the files
+ * it must cover are byte-identical — only metadata (mtime) may differ.
+ * Returns null when an input is unreadable: unknown state can never prove the
+ * tree unchanged, so callers fall back to the mtime rule.
+ */
+async function reviewContentIdentity(
+  directory: string,
+  covered: readonly string[],
+): Promise<string | null> {
+  const review = await fingerprintArtifactRels(directory, REVIEW_RELS);
+  if (review === null) return null;
+  const coveredFiles = await fingerprintArtifactRels(directory, [...covered].sort());
+  if (coveredFiles === null) return null;
+  return createHash("sha256").update(`${review}\n${coveredFiles}`).digest("hex");
+}
+
+/**
+ * Metadata freshness fallback: a review with no recorded fresh content
+ * identity must be written after the latest existing covered edit. Deleted
  * files have no current mtime, so they retain the filename-coverage check.
  * Unknown stat results fail stale rather than representing unproven ordering
  * as fresh. Equal timestamps pass for coarse-resolution filesystems.
@@ -268,6 +325,7 @@ async function reviewPredatesChanges(
 export async function readReviewAssessment(
   directory: string,
   changedFiles: string[] = [],
+  signal?: AbortSignal,
 ): Promise<ReviewArtifactAssessment> {
   const review = await readReviewSnapshot(directory);
   if (review === undefined) {
@@ -282,14 +340,30 @@ export async function readReviewAssessment(
 
   const covered = coverableChangedFiles(directory, changedFiles);
   const uncovered = findUncoveredFiles(review.content, covered);
-  const predatesChanges =
-    covered.length > 0 && (await reviewPredatesChanges(directory, review.rel, covered));
+  let identity: string | null = null;
+  let recordedFresh = false;
+  let predatesChanges = false;
+  if (covered.length > 0) {
+    identity = await reviewContentIdentity(directory, covered);
+    const recorded = identity === null ? null : await readFreshReviewIdentity(directory);
+    if (recorded !== null && recorded === identity) {
+      // Byte-identical to a content state already proven fresh: metadata-only
+      // mtime movement (a scanner using git reset --hard rewriting identical
+      // bytes, a formatter, a touch) is not a new edit.
+      recordedFresh = true;
+    } else {
+      predatesChanges = await reviewPredatesChanges(directory, review.rel, covered);
+    }
+  }
   const state =
     substance !== "present"
       ? substance
       : uncovered.length > 0 || predatesChanges
         ? "stale"
         : "present";
+  if (state === "present" && identity !== null && !recordedFresh && !isAbortedSignal(signal)) {
+    await recordFreshReviewIdentity(directory, identity);
+  }
   return { state, uncovered, predatesChanges };
 }
 
@@ -305,16 +379,17 @@ export async function readReviewState(
  * Files the freshness check covers: everything the session changed except
  * the plugin's own bookkeeping, which the agent did not author — the
  * review artifact itself (always tracked once written; self-reference
- * would be absurd) and the runtime snapshot (plugin-written every
- * continuation; surfaces via git where `.opencode/` is not ignored) —
- * plus git's own internals (`.git/`, e.g. worktree admin files mutated
- * as a side effect of `git worktree` commands), which the agent
+ * would be absurd), the fresh-review content record, and the runtime snapshot
+ * (plugin-written every continuation; surfaces via git where `.opencode/` is
+ * not ignored) — plus git's own internals (`.git/`, e.g. worktree admin files
+ * mutated as a side effect of `git worktree` commands), which the agent
  * likewise did not author and must never be asked to "cover".
  */
 export function coverableChangedFiles(directory: string, changedFiles: string[]): string[] {
   const owned = new Set([
     REVIEW_ARTIFACT_REL,
     LEGACY_REVIEW_ARTIFACT_REL,
+    REVIEW_FRESHNESS_REL,
     ...RUNTIME_STATUS_RELS.map((rel) => rel),
   ]);
   return changedFiles
@@ -496,6 +571,11 @@ export function matchGateIgnore(
  * command steps, review coverage, and the pass-cache fingerprint all read
  * the filtered list. Session additions and permanent config filter
  * identically — permanence differs, behavior does not.
+ *
+ * The review-freshness record is always dropped: it is derived plugin
+ * bookkeeping, and if it is visible to Git (no `.dev-framework/.gitignore`)
+ * including it in the gate fingerprint would let the framework's own write
+ * trip the tree-stability check.
  */
 export function filterGateIgnored(
   config: ResolvedConfig,
@@ -503,10 +583,17 @@ export function filterGateIgnored(
   files: string[],
   directory?: string,
 ): string[] {
+  const visible = files.filter((f) => !isReviewFreshnessRecord(f, directory));
   if (config.gate.ignore.length === 0 && sessionIgnores.length === 0) {
-    return files;
+    return visible;
   }
-  return files.filter((f) => matchGateIgnore(config, sessionIgnores, f, directory) === undefined);
+  return visible.filter((f) => matchGateIgnore(config, sessionIgnores, f, directory) === undefined);
+}
+
+/** True when a changed-file entry is the framework's review-freshness record. */
+function isReviewFreshnessRecord(file: string, directory?: string): boolean {
+  const rel = normalizeReviewPath(file, directory ?? "").replace(/^\.\//, "");
+  return normalize(rel) === normalize(REVIEW_FRESHNESS_REL);
 }
 
 /**
@@ -1084,7 +1171,7 @@ async function tryReviewFirstDeferral(args: {
   ) {
     return null;
   }
-  const early = await readReviewAssessment(directory, changedFiles);
+  const early = await readReviewAssessment(directory, changedFiles, args.signal);
   if (early.state === "present" || isAbortedSignal(args.signal)) return null;
 
   // Revalidate around the cheap awaits above. A source, review, or
@@ -1121,7 +1208,7 @@ async function tryReviewFirstDeferral(args: {
   ) {
     return null;
   }
-  const assessment = await readReviewAssessment(directory, currentFiles);
+  const assessment = await readReviewAssessment(directory, currentFiles, args.signal);
   if (assessment.state === "present") return null;
   // Trailing tracker check: a same-file re-edit across the final
   // assessment await bumps generation without changing the file list, so
@@ -1380,8 +1467,10 @@ export function appendFindingsBlock(summary: string, findings: string): string {
  * the two opted-in write-throughs (`passCache` store/clear, `failureMemo`
  * record/reuse-count): no tracker clearing, no block-count changes, no
  * logging, no input admitted. A failed evaluation also writes its steps'
- * bounded output tails under `.dev-framework/gate-output/<run>/` — best
- * effort, filesystem only, and never an input to the verdict. Both the idle
+ * bounded output tails under `.dev-framework/gate-output/<run>/`, and a fresh
+ * review records its content identity in
+ * `.dev-framework/review-freshness.json` — both best effort, filesystem
+ * only, and never an input to the verdict. Both the idle
  * policy (`evaluateCompletion`) and manual verification (`verifyGate`) read
  * from here so they evaluate the same full contract.
  */
@@ -1684,6 +1773,17 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
       failedSteps: [...(memo.report.failedSteps ?? [])],
     };
   }
+  // A fresh review must survive a gate command that only rewrites identical
+  // bytes: Semgrep's `--baseline-commit` on a clean repo resets the worktree
+  // to its merge-base and back, bumping covered-file mtimes without changing
+  // content. Record the content identity while the review is proven fresh
+  // before commands spawn; the post-command assessment then matches that
+  // record and stays fresh. A real edit during the commands changes the
+  // identity and still falls through to the mtime check.
+  if (reviewRequired && replayedReport === null) {
+    await readReviewAssessment(directory, changedFiles, deps.signal);
+    if (isAbortedSignal(deps.signal)) return cancelledInspection(changedFiles);
+  }
   const report: GateReport =
     replayedReport ??
     (await runGate(run, config, changedFiles, {
@@ -1715,7 +1815,7 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
   }
 
   const reviewAssessment: ReviewArtifactAssessment = reviewRequired
-    ? await readReviewAssessment(directory, changedFiles)
+    ? await readReviewAssessment(directory, changedFiles, deps.signal)
     : { state: "present", uncovered: [], predatesChanges: false };
   const reviewState = reviewAssessment.state;
   const reviewMissing = reviewRequired && reviewState !== "present";

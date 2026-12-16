@@ -12,7 +12,6 @@ import {
   buildSemgrepAttributionPlan,
   checkSemgrepBinary,
   checkSemgrepWirable,
-  detectReleaseTag,
   detectSemgrepRules,
   runSemgrepInit,
   runSemgrepInitCommand,
@@ -68,28 +67,23 @@ describe("detectSemgrepRules", () => {
 });
 
 describe("buildSemgrepAttributionPlan", () => {
-  it("builds registry-only commands without a tag", () => {
-    expect(buildSemgrepAttributionPlan(null, null)).toEqual({
+  it("builds registry-only commands without a baseline", () => {
+    expect(buildSemgrepAttributionPlan(null)).toEqual({
       check: "semgrep scan --error --config auto",
       producer: "semgrep scan --sarif --quiet --config auto",
       format: SARIF_FORMAT,
       rulesSource: null,
-      releaseTag: null,
     });
   });
 
-  it("layers local rules and the baseline tag into both commands", () => {
-    const plan = buildSemgrepAttributionPlan(".semgrep/", "v1.2.0");
-    expect(plan.check).toBe(
-      "semgrep scan --error --baseline-commit v1.2.0 --config auto --config .semgrep/",
-    );
-    expect(plan.producer).toBe(
-      "semgrep scan --sarif --quiet --baseline-commit v1.2.0 --config auto --config .semgrep/",
-    );
+  it("layers local rules into both commands without a baseline", () => {
+    const plan = buildSemgrepAttributionPlan(".semgrep/");
+    expect(plan.check).toBe("semgrep scan --error --config auto --config .semgrep/");
+    expect(plan.producer).toBe("semgrep scan --sarif --quiet --config auto --config .semgrep/");
   });
 
   it("emits single shell-less commands without {files}", () => {
-    const plan = buildSemgrepAttributionPlan(".semgrep/", "v1.2.0");
+    const plan = buildSemgrepAttributionPlan(".semgrep/");
     for (const command of [plan.check, plan.producer]) {
       expect(command).not.toMatch(/&&|\|\||;/);
       expect(command).not.toContain("{files}");
@@ -158,19 +152,6 @@ describe("checkSemgrepBinary", () => {
         stubRun(() => ({ ...SEMGREP_VERSION, exitCode: 1, stderr: "boom" })),
       ),
     ).resolves.toEqual({ ok: false, error: expect.stringContaining("exit 1") });
-  });
-});
-
-describe("detectReleaseTag", () => {
-  it("returns the tag and null on any failure", async () => {
-    const ok = stubRun(() => ({ ...SEMGREP_VERSION, stdout: "v1.2.0\n" }));
-    await expect(detectReleaseTag(dir, ok)).resolves.toBe("v1.2.0");
-    const failing = stubRun(() => ({ ...SEMGREP_VERSION, exitCode: 128 }));
-    await expect(detectReleaseTag(dir, failing)).resolves.toBeNull();
-    const throwing = stubRun(() => {
-      throw new Error("no git");
-    });
-    await expect(detectReleaseTag(dir, throwing)).resolves.toBeNull();
   });
 });
 
@@ -268,7 +249,7 @@ describe("trialRunSemgrepProducer", () => {
 });
 
 describe("writeSemgrepAttribution", () => {
-  const plan = buildSemgrepAttributionPlan(null, null);
+  const plan = buildSemgrepAttributionPlan(null);
 
   it("creates a new config with an active block", async () => {
     const result = await writeSemgrepAttribution(dir, plan, { active: true });
@@ -410,7 +391,6 @@ describe("runSemgrepInit", () => {
   it("wires an active block and starter on the full happy path", async () => {
     await writeFile(join(dir, "requirements.txt"), "semgrep\n");
     const run = stubRun((command) => {
-      if (command[0] === "git") throw new Error("no tags");
       if (command[0] === "semgrep" && command[1] === "--version") return SEMGREP_VERSION;
       return { ...SEMGREP_VERSION, stdout: '{"count": 1}' };
     });
@@ -422,13 +402,13 @@ describe("runSemgrepInit", () => {
     expect(text).not.toContain("baseline-commit");
     const starter = await readFile(join(dir, ".semgrep", "starter.yaml"), "utf8");
     expect(starter).toContain("languages: [python]");
-    expect(outcome.questions.length).toBeGreaterThan(0);
+    expect(outcome.questions).toEqual([]);
+    expect(outcome.lines.join("\n")).toContain("Baseline: none");
   });
 
   it("wires an active block on a clean tree (zero findings pass the trial)", async () => {
     await writeFile(join(dir, "requirements.txt"), "semgrep\n");
     const run = stubRun((command) => {
-      if (command[0] === "git") throw new Error("no tags");
       if (command[0] === "semgrep" && command[1] === "--version") return SEMGREP_VERSION;
       return { ...SEMGREP_VERSION, stdout: '{"count": 0}' };
     });
@@ -440,7 +420,6 @@ describe("runSemgrepInit", () => {
   it("writes inert when the trial fails and skips the starter", async () => {
     await writeFile(join(dir, "requirements.txt"), "semgrep\n");
     const run = stubRun((command) => {
-      if (command[0] === "git") throw new Error("no tags");
       if (command[0] === "semgrep" && command[1] === "--version") return SEMGREP_VERSION;
       return { ...SEMGREP_VERSION, stdout: "garbage" };
     });
@@ -464,7 +443,6 @@ describe("runSemgrepInit", () => {
     await writeFile(join(dir, "requirements.txt"), "semgrep\n");
     await writeFile(join(dir, ".semgrep"), "a file, not a dir\n");
     const run = stubRun((command) => {
-      if (command[0] === "git") throw new Error("no tags");
       if (command[0] === "semgrep" && command[1] === "--version") return SEMGREP_VERSION;
       return { ...SEMGREP_VERSION, stdout: '{"count": 1}' };
     });
@@ -513,7 +491,6 @@ describe("runSemgrepInitCommand", () => {
       "gate:\n  attribution:\n    findings: true\n    check: old\n",
     );
     const run = stubRun((command) => {
-      if (command[0] === "git") throw new Error("no tags");
       if (command[0] === "semgrep" && command[1] === "--version") return SEMGREP_VERSION;
       return { ...SEMGREP_VERSION, stdout: '{"count": 1}' };
     });
@@ -535,7 +512,6 @@ describe("runSemgrepInitCommand", () => {
   it("delivers the report and reloads on a fresh wire", async () => {
     await writeFile(join(dir, "requirements.txt"), "semgrep\n");
     const run = stubRun((command) => {
-      if (command[0] === "git") throw new Error("no tags");
       if (command[0] === "semgrep" && command[1] === "--version") return SEMGREP_VERSION;
       return { ...SEMGREP_VERSION, stdout: '{"count": 1}' };
     });
@@ -560,7 +536,6 @@ describe("runSemgrepInitCommand", () => {
   it("warns inside the prompt when reload fails", async () => {
     await writeFile(join(dir, "requirements.txt"), "semgrep\n");
     const run = stubRun((command) => {
-      if (command[0] === "git") throw new Error("no tags");
       if (command[0] === "semgrep" && command[1] === "--version") return SEMGREP_VERSION;
       return { ...SEMGREP_VERSION, stdout: '{"count": 1}' };
     });
@@ -583,10 +558,9 @@ describe("runSemgrepInitCommand", () => {
   it("reloads and delivers when refresh rewrites the block", async () => {
     await writeFile(
       join(dir, ".dev-framework.yml"),
-      "gate:\n  attribution:\n    findings: true\n    check: semgrep scan --error --config auto\n    producer: semgrep scan --sarif --quiet --config auto\n    format: sarif\n",
+      "gate:\n  attribution:\n    findings: true\n    check: semgrep scan --error --baseline-commit v9.9.9 --config auto\n    producer: semgrep scan --sarif --quiet --baseline-commit v9.9.9 --config auto\n    format: sarif\n",
     );
     const run = stubRun((command) => {
-      if (command[0] === "git") return { ...SEMGREP_VERSION, stdout: "v9.9.9" };
       if (command[0] === "semgrep" && command[1] === "--version") return SEMGREP_VERSION;
       return { ...SEMGREP_VERSION, stdout: '{"count": 1}' };
     });
@@ -612,41 +586,43 @@ describe("runSemgrepInit refresh", () => {
   const OLD_CHECK = "semgrep scan --error --config auto";
   const OLD_PRODUCER = "semgrep scan --sarif --quiet --config auto";
 
-  function stubRefresh(tag: string | null, trialStdout: string): RunCommand {
+  function stubRefresh(trialStdout: string): RunCommand {
     return stubRun((command) => {
       if (command[0] === "semgrep" && command[1] === "--version") return SEMGREP_VERSION;
-      if (command[0] === "git") {
-        if (tag === null) throw new Error("no tags");
-        return { ...SEMGREP_VERSION, stdout: tag };
-      }
       return { ...SEMGREP_VERSION, stdout: trialStdout };
     });
   }
 
-  function wiredYaml(findings: boolean): string {
+  const BASELINE_CHECK = "semgrep scan --error --baseline-commit v1.2.0 --config auto";
+  const BASELINE_PRODUCER = "semgrep scan --sarif --quiet --baseline-commit v1.2.0 --config auto";
+
+  function wiredYaml(findings: boolean, check = OLD_CHECK, producer = OLD_PRODUCER): string {
     return [
       "# keep me",
       "profile: standard",
       "gate:",
       "  attribution:",
       `    findings: ${findings}`,
-      `    check: ${OLD_CHECK}`,
-      `    producer: ${OLD_PRODUCER}`,
+      `    check: ${check}`,
+      `    producer: ${producer}`,
       "    format: sarif",
       "",
     ].join("\n");
   }
 
-  it("rewrites stale check/producer when a tag appears, preserving findings and comments", async () => {
-    await writeFile(join(dir, ".dev-framework.yml"), wiredYaml(true));
-    const outcome = await runSemgrepInit(dir, stubRefresh("v1.2.0", '{"count": 1}'), {
+  it("drops a stale --baseline-commit on refresh, preserving findings and comments", async () => {
+    await writeFile(
+      join(dir, ".dev-framework.yml"),
+      wiredYaml(true, BASELINE_CHECK, BASELINE_PRODUCER),
+    );
+    const outcome = await runSemgrepInit(dir, stubRefresh('{"count": 1}'), {
       refresh: true,
     });
     expect(outcome.clean).toBe(false);
     expect(outcome.lines.join("\n")).toContain("refreshed (check, producer)");
     expect(outcome.lines.join("\n")).toContain("stays active");
     const text = await readFile(join(dir, ".dev-framework.yml"), "utf8");
-    expect(text).toContain("--baseline-commit v1.2.0");
+    expect(text).not.toContain("--baseline-commit");
     expect(text).toContain("findings: true");
     expect(text).toContain("# keep me");
   });
@@ -654,7 +630,7 @@ describe("runSemgrepInit refresh", () => {
   it("reports current without writing when detection matches", async () => {
     await writeFile(join(dir, ".dev-framework.yml"), wiredYaml(true));
     const before = await readFile(join(dir, ".dev-framework.yml"), "utf8");
-    const outcome = await runSemgrepInit(dir, stubRefresh(null, '{"count": 1}'), {
+    const outcome = await runSemgrepInit(dir, stubRefresh('{"count": 1}'), {
       refresh: true,
     });
     expect(outcome.clean).toBe(true);
@@ -663,32 +639,33 @@ describe("runSemgrepInit refresh", () => {
   });
 
   it("leaves the existing block untouched when the trial fails", async () => {
-    await writeFile(join(dir, ".dev-framework.yml"), wiredYaml(true));
-    const outcome = await runSemgrepInit(dir, stubRefresh("v1.2.0", "garbage"), {
+    const wired = wiredYaml(true, BASELINE_CHECK, BASELINE_PRODUCER);
+    await writeFile(join(dir, ".dev-framework.yml"), wired);
+    const outcome = await runSemgrepInit(dir, stubRefresh("garbage"), {
       refresh: true,
     });
     expect(outcome.clean).toBe(true);
     expect(outcome.handoff).toBe(true);
     expect(outcome.lines.join("\n")).toContain("left untouched");
-    expect(await readFile(join(dir, ".dev-framework.yml"), "utf8")).toBe(wiredYaml(true));
+    expect(await readFile(join(dir, ".dev-framework.yml"), "utf8")).toBe(wired);
   });
 
-  it("writes nothing on a cancelled trial even when a tag appeared", async () => {
-    await writeFile(join(dir, ".dev-framework.yml"), wiredYaml(true));
+  it("writes nothing on a cancelled trial when the wired block is stale", async () => {
+    const wired = wiredYaml(true, BASELINE_CHECK, BASELINE_PRODUCER);
+    await writeFile(join(dir, ".dev-framework.yml"), wired);
     const run = stubRun((command) => {
       if (command[0] === "semgrep" && command[1] === "--version") return SEMGREP_VERSION;
-      if (command[0] === "git") return { ...SEMGREP_VERSION, stdout: "v4.0.0" };
       return { ...SEMGREP_VERSION, cancelled: true as const };
     });
     const outcome = await runSemgrepInit(dir, run, { refresh: true });
     expect(outcome.clean).toBe(true);
     expect(outcome.handoff).toBe(false);
     expect(outcome.lines.join("\n")).toContain("nothing written");
-    expect(await readFile(join(dir, ".dev-framework.yml"), "utf8")).toBe(wiredYaml(true));
+    expect(await readFile(join(dir, ".dev-framework.yml"), "utf8")).toBe(wired);
   });
 
   it("wires an unwired directory like init", async () => {
-    const outcome = await runSemgrepInit(dir, stubRefresh(null, '{"count": 1}'), {
+    const outcome = await runSemgrepInit(dir, stubRefresh('{"count": 1}'), {
       refresh: true,
     });
     expect(outcome.clean).toBe(false);
@@ -698,7 +675,7 @@ describe("runSemgrepInit refresh", () => {
   it("refuses malformed attribution blocks with a readable error", async () => {
     await writeFile(join(dir, ".dev-framework.yml"), "gate:\n  attribution: 42\n");
     await expect(
-      runSemgrepInit(dir, stubRefresh(null, '{"count": 1}'), { refresh: true }),
+      runSemgrepInit(dir, stubRefresh('{"count": 1}'), { refresh: true }),
     ).rejects.toThrowError("gate.attribution is not a mapping");
   });
 
@@ -709,14 +686,14 @@ describe("runSemgrepInit refresh", () => {
         gate: {
           attribution: {
             findings: true,
-            check: OLD_CHECK,
-            producer: OLD_PRODUCER,
+            check: BASELINE_CHECK,
+            producer: BASELINE_PRODUCER,
             format: "sarif",
           },
         },
       }),
     );
-    const outcome = await runSemgrepInit(dir, stubRefresh("v2.0.0", '{"count": 1}'), {
+    const outcome = await runSemgrepInit(dir, stubRefresh('{"count": 1}'), {
       refresh: true,
     });
     expect(outcome.lines.join("\n")).toContain("refreshed (check, producer)");
@@ -724,18 +701,22 @@ describe("runSemgrepInit refresh", () => {
       gate: { attribution: { findings: boolean; check: string } };
     };
     expect(parsed.gate.attribution.findings).toBe(true);
-    expect(parsed.gate.attribution.check).toContain("--baseline-commit v2.0.0");
+    expect(parsed.gate.attribution.check).toContain("--config auto");
+    expect(parsed.gate.attribution.check).not.toContain("--baseline-commit");
   });
 
   it("preserves inert state and offers activation when the trial passes", async () => {
-    await writeFile(join(dir, ".dev-framework.yml"), wiredYaml(false));
-    const outcome = await runSemgrepInit(dir, stubRefresh("v3.0.0", '{"count": 1}'), {
+    await writeFile(
+      join(dir, ".dev-framework.yml"),
+      wiredYaml(false, BASELINE_CHECK, BASELINE_PRODUCER),
+    );
+    const outcome = await runSemgrepInit(dir, stubRefresh('{"count": 1}'), {
       refresh: true,
     });
     expect(outcome.lines.join("\n")).toContain("stays inert");
     expect(outcome.lines.join("\n")).toContain("flip findings: true when ready");
     const text = await readFile(join(dir, ".dev-framework.yml"), "utf8");
     expect(text).toContain("findings: false");
-    expect(text).toContain("--baseline-commit v3.0.0");
+    expect(text).not.toContain("--baseline-commit");
   });
 });

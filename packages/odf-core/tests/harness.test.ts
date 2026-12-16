@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -32,6 +32,7 @@ import {
 } from "../src/core/harness";
 import type { CommandResult, RunCommand, RunCommandOptions } from "../src/core/host";
 import type { LogFn, LogLevel } from "../src/core/logger";
+import { REVIEW_FRESHNESS_REL } from "../src/core/paths";
 import { continuationMessage } from "../src/core/run-hooks";
 import type { Config } from "../src/core/types";
 import type { EnforceableSnapshot } from "../src/core/weakening.js";
@@ -254,6 +255,7 @@ describe("coverableChangedFiles", () => {
         ".git/index.lock",
         ".git",
         ".dev-framework/review.md",
+        ".dev-framework/review-freshness.json",
       ]),
     ).toEqual(["src/a.ts"]);
   });
@@ -2510,6 +2512,18 @@ describe("gate-ignore hotlist (matchGateIgnore / filterGateIgnored)", () => {
     ).toEqual(["src/a.ts"]);
   });
 
+  it("filterGateIgnored always drops the framework review-freshness record", () => {
+    const config = resolve({ profile: "standard" });
+    expect(
+      filterGateIgnored(
+        config,
+        [],
+        ["src/a.ts", REVIEW_FRESHNESS_REL, "/project/.dev-framework/review-freshness.json"],
+        "/project",
+      ),
+    ).toEqual(["src/a.ts"]);
+  });
+
   it("inspectCompletion drops a session-ignored file from the whole gate", async () => {
     const { run, config, directory, sessionIgnores } = makeInspection(
       { profile: "standard", commands: { typecheck: "true", test: "true" } },
@@ -2636,6 +2650,79 @@ describe("passCache", () => {
     const afterTouch = await inspectCompletion(deps);
     expect(afterTouch.ok).toBe(true);
     expect(nonGitCalls(calls)).toHaveLength(1);
+  });
+
+  it("keeps a fresh review fresh when the gate command only touches the covered file", async () => {
+    await mkdir(join(dir, "src"), { recursive: true });
+    await mkdir(join(dir, ".dev-framework"), { recursive: true });
+    const source = join(dir, "src/a.ts");
+    await writeFile(source, "export const a = 1;\n");
+    await writeFile(join(dir, REVIEW_ARTIFACT_REL), REVIEW_BODY);
+    const old = new Date("2026-01-01T00:00:00Z");
+    const recent = new Date("2026-01-02T00:00:00Z");
+    const touched = new Date("2026-01-03T00:00:00Z");
+    await utimes(source, old, old);
+    await utimes(join(dir, REVIEW_ARTIFACT_REL), recent, recent);
+    const config = resolve({
+      profile: "standard",
+      commands: { test: "npm test" },
+      gate: { run_typecheck: false },
+    });
+    const { run } = stubRun((cmd) => {
+      if (cmd[0] === "git") return NO_GIT();
+      utimesSync(source, touched, touched); // identical bytes, new mtime
+      return {};
+    });
+    const passCache = createPassCache();
+    const inspection = await inspectCompletion({
+      run,
+      config,
+      directory: dir,
+      trackerFiles: ["src/a.ts"],
+      passCache,
+    });
+    expect(inspection.reviewState).toBe("present");
+    expect(inspection.ok).toBe(true);
+  });
+
+  it("does not let its freshness-record write trip the tree-stability check", async () => {
+    await mkdir(join(dir, "src"), { recursive: true });
+    await mkdir(join(dir, ".dev-framework"), { recursive: true });
+    const source = join(dir, "src/a.ts");
+    await writeFile(source, "export const a = 1;\n");
+    await writeFile(join(dir, REVIEW_ARTIFACT_REL), REVIEW_BODY);
+    const old = new Date("2026-01-01T00:00:00Z");
+    const recent = new Date("2026-01-02T00:00:00Z");
+    await utimes(source, old, old);
+    await utimes(join(dir, REVIEW_ARTIFACT_REL), recent, recent);
+    const config = resolve({
+      profile: "standard",
+      commands: { test: "npm test" },
+      gate: { run_typecheck: false },
+    });
+    // A project without .dev-framework/.gitignore exposes the plugin's record
+    // to git status; its creation must not change the gate's file set.
+    const { run } = stubRun((cmd) =>
+      cmd[0] === "git"
+        ? {
+            stdout: ` M src/a.ts\n?? ${REVIEW_FRESHNESS_REL}\n`,
+            stderr: "",
+            exitCode: 0,
+            timedOut: false,
+          }
+        : {},
+    );
+    const passCache = createPassCache();
+    const inspection = await inspectCompletion({
+      run,
+      config,
+      directory: dir,
+      trackerFiles: ["src/a.ts"],
+      passCache,
+    });
+    expect(inspection.reviewState).toBe("present");
+    expect(inspection.ok).toBe(true);
+    expect(inspection.changedFiles).toEqual(["src/a.ts"]);
   });
 
   it("identical-content review rewrite keeps the cached pass", async () => {

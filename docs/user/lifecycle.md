@@ -56,7 +56,7 @@ you want to remove them; do not recursively delete an entire configuration tree
 just to uninstall the package.
 
 Framework-private artifacts such as `review.md`, `preflight.md`, runtime status,
-and logs are operational state rather than plugin registration. They can remain
+review-freshness bookkeeping, and logs are operational state rather than plugin registration. They can remain
 for audit and troubleshooting without keeping the adapter active.
 
 ## Recover from a failed upgrade

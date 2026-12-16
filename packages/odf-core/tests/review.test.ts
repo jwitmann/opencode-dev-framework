@@ -1,13 +1,20 @@
-import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { utimesSync, writeFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createBlockStore, createStuckSnapshotStore } from "../src/core/block-store";
 import { resolveConfig } from "../src/core/config";
 import { createChangedFileTracker } from "../src/core/gate";
-import { evaluateCompletion, inspectCompletion, REVIEW_ARTIFACT_REL } from "../src/core/harness";
+import {
+  evaluateCompletion,
+  inspectCompletion,
+  REVIEW_ARTIFACT_REL,
+  readReviewAssessment,
+} from "../src/core/harness";
 import type { CommandResult, RunCommand } from "../src/core/host";
 import type { LogFn, LogLevel } from "../src/core/logger";
+import { REVIEW_FRESHNESS_REL } from "../src/core/paths";
 import {
   assessReviewContent,
   findUncoveredFiles,
@@ -23,6 +30,13 @@ import {
 } from "../src/core/review";
 import type { Config } from "../src/core/types";
 import { expectGolden } from "./snapshot";
+
+const GITLESS_RESULT = {
+  stdout: "",
+  stderr: "not a git repository",
+  exitCode: 128,
+  timedOut: false,
+};
 
 function resolve(raw: Config) {
   return resolveConfig(raw, "/project/.opencode-dev-framework.yml");
@@ -431,6 +445,196 @@ describe("review substance at the gate", () => {
       expect(verdict.summary).toContain("stale");
       expect(verdict.summary).toContain("not written after");
     }
+  });
+
+  it("keeps a fresh review fresh when a gate command only touches a covered file", async () => {
+    await mkdir(join(dir, "src"), { recursive: true });
+    const source = join(dir, "src/a.ts");
+    await writeFile(source, "export const a = 1;\n");
+    await writeReview(REVIEW_BODY);
+    const old = new Date("2026-01-01T00:00:00Z");
+    const recent = new Date("2026-01-02T00:00:00Z");
+    const touched = new Date("2026-01-03T00:00:00Z");
+    await utimes(source, old, old);
+    await utimes(join(dir, REVIEW_ARTIFACT_REL), recent, recent);
+    let gateRan = false;
+    const run: RunCommand = async (command) => {
+      if (command[0] === "git") return GITLESS_RESULT;
+      gateRan = true;
+      utimesSync(source, touched, touched); // identical bytes, new mtime
+      return { stdout: "", stderr: "", exitCode: 0, timedOut: false };
+    };
+    const inspection = await inspectCompletion({
+      run,
+      config: resolve(GREEN),
+      directory: dir,
+      trackerFiles: ["src/a.ts"],
+    });
+    expect(gateRan).toBe(true);
+    expect(inspection.reviewState).toBe("present");
+    expect(inspection.ok).toBe(true);
+  });
+
+  it("keeps a fresh review fresh across an identical-content touch between evaluations", async () => {
+    await mkdir(join(dir, "src"), { recursive: true });
+    const source = join(dir, "src/a.ts");
+    await writeFile(source, "export const a = 1;\n");
+    await writeReview(REVIEW_BODY);
+    const old = new Date("2026-01-01T00:00:00Z");
+    const recent = new Date("2026-01-02T00:00:00Z");
+    const touched = new Date("2026-01-03T00:00:00Z");
+    await utimes(source, old, old);
+    await utimes(join(dir, REVIEW_ARTIFACT_REL), recent, recent);
+    const run: RunCommand = async (command) =>
+      command[0] === "git"
+        ? GITLESS_RESULT
+        : { stdout: "", stderr: "", exitCode: 0, timedOut: false };
+
+    const first = await inspectCompletion({
+      run,
+      config: resolve(GREEN),
+      directory: dir,
+      trackerFiles: ["src/a.ts"],
+    });
+    expect(first.reviewState).toBe("present");
+    expect(first.ok).toBe(true);
+
+    // Same bytes, newer mtime: e.g. a scanner's git reset --hard rewrote the
+    // worktree between evaluations. Content identity still proves freshness.
+    await utimes(source, touched, touched);
+    const second = await inspectCompletion({
+      run,
+      config: resolve(GREEN),
+      directory: dir,
+      trackerFiles: ["src/a.ts"],
+    });
+    expect(second.reviewState).toBe("present");
+    expect(second.ok).toBe(true);
+  });
+
+  it("still treats a content change during the gate as staleness", async () => {
+    await mkdir(join(dir, "src"), { recursive: true });
+    const source = join(dir, "src/a.ts");
+    await writeFile(source, "export const a = 1;\n");
+    await writeReview(REVIEW_BODY);
+    const old = new Date("2026-01-01T00:00:00Z");
+    const recent = new Date("2026-01-02T00:00:00Z");
+    const touched = new Date("2026-01-03T00:00:00Z");
+    await utimes(source, old, old);
+    await utimes(join(dir, REVIEW_ARTIFACT_REL), recent, recent);
+    const run: RunCommand = async (command) => {
+      if (command[0] === "git") return GITLESS_RESULT;
+      writeFileSync(source, "export const a = 2;\n");
+      utimesSync(source, touched, touched);
+      return { stdout: "", stderr: "", exitCode: 0, timedOut: false };
+    };
+    const inspection = await inspectCompletion({
+      run,
+      config: resolve(GREEN),
+      directory: dir,
+      trackerFiles: ["src/a.ts"],
+    });
+    expect(inspection.reviewState).toBe("stale");
+    expect(inspection.ok).toBe(false);
+  });
+
+  it("invalidates a recorded fresh review when a covered file's content changes", async () => {
+    await mkdir(join(dir, "src"), { recursive: true });
+    const source = join(dir, "src/a.ts");
+    await writeFile(source, "export const a = 1;\n");
+    await writeReview(REVIEW_BODY);
+    const old = new Date("2026-01-01T00:00:00Z");
+    const recent = new Date("2026-01-02T00:00:00Z");
+    const touched = new Date("2026-01-03T00:00:00Z");
+    await utimes(source, old, old);
+    await utimes(join(dir, REVIEW_ARTIFACT_REL), recent, recent);
+    const run: RunCommand = async (command) =>
+      command[0] === "git"
+        ? GITLESS_RESULT
+        : { stdout: "", stderr: "", exitCode: 0, timedOut: false };
+
+    const first = await inspectCompletion({
+      run,
+      config: resolve(GREEN),
+      directory: dir,
+      trackerFiles: ["src/a.ts"],
+    });
+    expect(first.ok).toBe(true);
+
+    await writeFile(source, "export const a = 2;\n");
+    await utimes(source, touched, touched);
+    const second = await inspectCompletion({
+      run,
+      config: resolve(GREEN),
+      directory: dir,
+      trackerFiles: ["src/a.ts"],
+    });
+    expect(second.reviewState).toBe("stale");
+    expect(second.ok).toBe(false);
+  });
+
+  it("falls back to mtime freshness when the freshness record is corrupt", async () => {
+    await mkdir(join(dir, "src"), { recursive: true });
+    const source = join(dir, "src/a.ts");
+    await writeFile(source, "export const a = 1;\n");
+    await writeReview(REVIEW_BODY);
+    const recent = new Date("2026-01-02T00:00:00Z");
+    const touched = new Date("2026-01-03T00:00:00Z");
+    await utimes(source, touched, touched);
+    await utimes(join(dir, REVIEW_ARTIFACT_REL), recent, recent);
+    await writeFile(join(dir, REVIEW_FRESHNESS_REL), "{not json");
+    const run: RunCommand = async (command) =>
+      command[0] === "git"
+        ? GITLESS_RESULT
+        : { stdout: "", stderr: "", exitCode: 0, timedOut: false };
+    const inspection = await inspectCompletion({
+      run,
+      config: resolve(GREEN),
+      directory: dir,
+      trackerFiles: ["src/a.ts"],
+    });
+    expect(inspection.reviewState).toBe("stale");
+    expect(inspection.ok).toBe(false);
+  });
+
+  it("does not record freshness for an aborted assessment", async () => {
+    await mkdir(join(dir, "src"), { recursive: true });
+    await writeFile(join(dir, "src/a.ts"), "export const a = 1;\n");
+    await writeReview(REVIEW_BODY);
+    const old = new Date("2026-01-01T00:00:00Z");
+    const recent = new Date("2026-01-02T00:00:00Z");
+    await utimes(join(dir, "src/a.ts"), old, old);
+    await utimes(join(dir, REVIEW_ARTIFACT_REL), recent, recent);
+    const controller = new AbortController();
+    controller.abort();
+    expect((await readReviewAssessment(dir, ["src/a.ts"], controller.signal)).state).toBe(
+      "present",
+    );
+    await expect(stat(join(dir, REVIEW_FRESHNESS_REL))).rejects.toThrow();
+  });
+
+  it("keeps a fresh review passing when the freshness record cannot be written", async () => {
+    await mkdir(join(dir, "src"), { recursive: true });
+    await writeFile(join(dir, "src/a.ts"), "export const a = 1;\n");
+    await writeReview(REVIEW_BODY);
+    const old = new Date("2026-01-01T00:00:00Z");
+    const recent = new Date("2026-01-02T00:00:00Z");
+    await utimes(join(dir, "src/a.ts"), old, old);
+    await utimes(join(dir, REVIEW_ARTIFACT_REL), recent, recent);
+    // A directory at the record path makes the best-effort write fail.
+    await mkdir(join(dir, REVIEW_FRESHNESS_REL), { recursive: true });
+    const run: RunCommand = async (command) =>
+      command[0] === "git"
+        ? GITLESS_RESULT
+        : { stdout: "", stderr: "", exitCode: 0, timedOut: false };
+    const inspection = await inspectCompletion({
+      run,
+      config: resolve(GREEN),
+      directory: dir,
+      trackerFiles: ["src/a.ts"],
+    });
+    expect(inspection.reviewState).toBe("present");
+    expect(inspection.ok).toBe(true);
   });
 
   it("passes when the review is newer than every existing covered edit", async () => {

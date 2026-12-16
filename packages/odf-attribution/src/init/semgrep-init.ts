@@ -45,7 +45,7 @@ import {
 /**
  * Parse `/df-init-semgrep` raw input (shared by all harnesses — each
  * passes its own argument shape). Bare wires when unwired and reports
- * when already wired; `--refresh` re-detects (tag, local rules) and
+ * when already wired; `--refresh` re-detects local rules and
  * rewrites the check/producer lines of a wired block in place.
  * Quote-aware via `splitCommand`, same as `parseBaselineArgs`. The
  * bare command name is tolerated (some hosts include it in the raw
@@ -115,30 +115,26 @@ export interface SemgrepAttributionPlan {
   producer: string;
   format: typeof SARIF_FORMAT;
   rulesSource: string | null;
-  releaseTag: string | null;
 }
 
 /**
  * Build the exact check/producer strings. `--error` on the check is
  * load-bearing (without it semgrep exits 0 and the producer never
- * runs); the producer flag matches the format. `--baseline-commit`
- * only when a tag was detected. Single shell-less commands —
- * the loader rejects chaining and `{files}`.
+ * runs); the producer flag matches the format. No `--baseline-commit`
+ * is wired: attribution blame reports pre-session findings as notices,
+ * while Semgrep's baseline rewrites the worktree on a clean repo
+ * (`git reset --hard` to merge-base and back) and scans zero files for
+ * unstaged edits. Single shell-less commands — the loader rejects
+ * chaining and `{files}`.
  */
-export function buildSemgrepAttributionPlan(
-  rulesSource: string | null,
-  releaseTag: string | null,
-): SemgrepAttributionPlan {
+export function buildSemgrepAttributionPlan(rulesSource: string | null): SemgrepAttributionPlan {
   const configs = ["--config auto", ...(rulesSource === null ? [] : [`--config ${rulesSource}`])];
-  const baseline = releaseTag === null ? [] : [`--baseline-commit ${releaseTag}`];
   const configPart = configs.join(" ");
-  const baselinePart = baseline.length > 0 ? ` ${baseline.join(" ")}` : "";
   return {
-    check: `semgrep scan --error${baselinePart} ${configPart}`,
-    producer: `semgrep scan --sarif --quiet${baselinePart} ${configPart}`,
+    check: `semgrep scan --error ${configPart}`,
+    producer: `semgrep scan --sarif --quiet ${configPart}`,
     format: SARIF_FORMAT,
     rulesSource,
-    releaseTag,
   };
 }
 
@@ -224,23 +220,6 @@ export async function trialRunSemgrepProducer(
 
 export type SemgrepInitOutcome = AttributionInitOutcome;
 
-/** `git describe` newest reachable release tag, or null when git/tags are absent. Never throws. */
-export async function detectReleaseTag(directory: string, run: RunCommand): Promise<string | null> {
-  try {
-    const result = await run(["git", "describe", "--tags", "--abbrev=0"], {
-      cwd: directory,
-      timeout: TRIAL_RUN_TIMEOUT_SECONDS,
-    });
-    if (result.exitCode !== 0 || result.timedOut) {
-      return null;
-    }
-    const tag = result.stdout.trim();
-    return tag === "" ? null : tag;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Full deterministic flow: preconditions, detection, trial-run,
  * write (active or inert), starter rules, report. Writes nothing
@@ -281,7 +260,6 @@ export async function runSemgrepInit(
         };
       }
       const lines = [`semgrep ${binary.version}`];
-      const questions: string[] = [];
       const { language } = detectProject(dir);
       const rulesSource = await detectSemgrepRules(dir);
       lines.push(
@@ -289,21 +267,17 @@ export async function runSemgrepInit(
           ? "Local rules: none found — registry only (`--config auto`)."
           : `Local rules: ${rulesSource} (layered after --config auto).`,
       );
-      const releaseTag = await detectReleaseTag(dir, r);
-      if (releaseTag === null) {
-        questions.push(
-          "No release tag detected — the producer scans without --baseline-commit. " +
-            "Add `--baseline-commit <tag>` to both commands once you tag a release.",
-        );
-      } else {
-        lines.push(`Baseline: --baseline-commit ${releaseTag}.`);
-      }
+      lines.push(
+        "Baseline: none — attribution blame reports pre-session findings as notices; " +
+          "--baseline-commit is not wired (it rewrites the worktree on clean repos " +
+          "and skips unstaged edits).",
+      );
       scaffold = { rulesSource, language };
       return {
         ok: true as const,
         lines,
-        questions,
-        plans: [buildSemgrepAttributionPlan(rulesSource, releaseTag)],
+        questions: [],
+        plans: [buildSemgrepAttributionPlan(rulesSource)],
       };
     },
     postWrite: async (dir, _r, trialOk) => {
