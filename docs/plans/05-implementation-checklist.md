@@ -1282,10 +1282,16 @@ sequence; Phase 42 in this tracker is the 2026-11-16 DSH adapter slice).
   lint:dup ×2, typecheck, test (1257 core + 15 companion), build,
   bench. Committed locally; no push.
 
-## Phase 52 — Semgrep companion capabilities (PROPOSED 2026-12-11)
+## Phase 52 — Semgrep companion capabilities (SUPERSEDED 2026-12-16)
 
-Plan: `docs/plans/43-semgrep-companion-caps.md` (thinking kind —
-PROPOSAL until the 52.1 span-bridge design is approved).
+Plan 43's own text records 52.1–52.3 DONE 2026-12-11; the boxes
+below were never ticked and are now moot. The capabilities shipped:
+`odf-semgrep-v0.1.0` was tagged and published as
+`opencode-dev-framework-semgrep@0.1.0` (deprecated on npm), then
+the companion was renamed to `opencode-dev-framework-attribution`
+(commit `0974114`), now at 0.7.1 with semgrep translator + init
+flows + sanitized formats + README/recipes, each release with its
+own review battery. No action; plan 43 marked SUPERSEDED.
 
 - [ ] 52.1 Span-bridge design (approval-gated, no code before sign-off)
 - [x] 52.2 Worked recipe (loop↔scanner proof as session receipt)

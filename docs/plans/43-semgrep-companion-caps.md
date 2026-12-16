@@ -5,10 +5,18 @@ semgrep work and the span-bridge design space; evolves freely until
 the user approves, at which point the 52.1 design resolution becomes
 gospel for implementation.
 
-Status 2026-12-11: still PROPOSAL — user confirmed the industry-
-standard assumption and approved the Q4 ESLint scope on 2026-12-11,
-but has NOT signed off the full 52.1 shape. Implementation stays
-gated on explicit design approval.
+Status 2026-12-16: SUPERSEDED — fulfilled, then renamed. Plan
+43's own text records 52.1–52.3 DONE 2026-12-11; 52.4's
+`odf-semgrep-v*` release was tagged as `odf-semgrep-v0.1.0` and
+published as `opencode-dev-framework-semgrep@0.1.0` (deprecated on
+npm; first release under the new name was 0.2.0), after which the
+companion was renamed to
+`opencode-dev-framework-attribution` (commit `0974114`, now
+0.7.1) carrying the semgrep translator, init flows, sanitized
+formats, and README/recipes. 52.5's battery is covered by each
+release's own pass. Checklist Phase 52 marked accordingly. (Prior
+status 2026-12-11: PROPOSAL — design approval gate; overtaken, not
+revoked.)
 
 Direction (user, 2026-12-11): the as-is split ships nothing new for
 end-users, so no companion release yet. Unpark plan 42's held items
