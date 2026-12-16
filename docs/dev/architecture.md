@@ -30,7 +30,8 @@ see [plan 42](../plans/42-two-package-split.md).
   importing it registers the `sarif` / `semgrep-json` / `eslint-json` /
   `tsc` translators with the core registry (side-effect imports), plus
   the plan-50 `*-sanitized` variants of the first two. List it
-  before core.
+  before core (convention — since plan 53 load order is no longer
+  load-bearing: commands resolve their flows at invoke time).
 - `packages/odf-core/tui.tsx` — **OpenCode-only** TUI companion (Solid): `/df-status`, `/df-help`,
   `/df-profile`, `/df-verify`, and runtime modals. Resolved through
   the core `package.json` `exports` map; one OpenCode `plugins` entry loads

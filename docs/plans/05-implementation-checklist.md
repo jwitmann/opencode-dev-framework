@@ -1605,3 +1605,41 @@ Plan: `docs/plans/52-content-identity-review-freshness.md`.
   fix. Review battery: pattern-guardian clean (plus a doc-comment
   duplication it caught, fixed); code-reviewer found the list-branch
   gap, fixed and re-verified.
+
+## Phase 61 — Order-independent init registration (plan 53, DONE 2026-12-16)
+
+Plan: `docs/plans/53-order-independent-init-registration.md`.
+
+- [x] 61.1 Incident: `~/tvmRSS` served `df-goal, df-init,
+  df-update` with none of `df-init-semgrep/tsc/eslint/manual` while
+  `/api/plugin` showed both packages active; host log (`run=d04ce579`)
+  showed core completing load before the companion. Root cause: the
+  old setup-time `getInitFlow()` gate skipped registration when core's
+  setup ran before the companion's import side effect fired.
+- [x] 61.2 Fix (`1ed4ddc`): all four `df-init-*` commands register
+  unconditionally on all three adapters and resolve the flow with an
+  invoke-time `getInitFlow()` read; absent flow yields the core miss
+  refusal (`runMissingInitFlowCommand`: "no init flow is registered …
+  Nothing written") through the normal handoff. No
+  subscription/late-flush machinery (considered, rejected).
+- [x] 61.3 Tests: `tests/init-commands-conditional.test.ts` replaced
+  with `tests/init-commands-registration.test.ts` (unconditional
+  registration with empty registry; late-registered flow runs at
+  invoke; miss path refuses and writes nothing). Red-check: all 9
+  fail on old code (`command not registered: df-init-*`). DSH/Pi
+  adapter `df-init-semgrep` cases needed no changes (never pinned the
+  conditional path).
+- [x] 61.4 Stale load-order premise swept from code comments (three
+  adapters, four companion init flows, companion entry) and live docs
+  (`commands.md` incl. a pre-existing "three" → "four" count fix,
+  `opencode.md`, `dsh.md`, `pi.md`, companion README + recipe,
+  `architecture.md`); `.vcc-brain/specs/plugin-load-diagnostics.md`
+  marks the race fixed. Frozen plans/receipts keep their history.
+- [x] 61.5 Review battery: pattern-guardian clean; code-reviewer clean
+  (2 non-blocking notes accepted as-is: DSH/Pi registration isolation
+  is pre-existing shape, DSH miss double-prefix matches the wired-path
+  catch); style-enforcer's 2 blocking + 2 should-fix + 1 note all
+  applied; test-grounder GROUNDED (9/9 red-without/green-with, 1507
+  suite). Live confirmation: after a backend restart re-rolled the
+  load order, `/api/command` returns all four `df-init-*` in all
+  three locations including tvmRSS — the race signature.

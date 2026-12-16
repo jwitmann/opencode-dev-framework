@@ -19,10 +19,11 @@ private workspaces parent and does not resolve as a plugin. For a checkout, see
 [Local loop](../dev/contributing.md#local-loop).
 
 With the [attribution companion](../../packages/odf-attribution/README.md#install),
-list it **before** core: the companion must load first so its
-translators, flows, and evaluator register before the server adapter
-reads them. Core-alone trees register no `df-init-*` commands and run
-no attribution branch.
+list it **before** core (convention — since plan 53 load order is no
+longer load-bearing: the `df-init-*` commands register
+unconditionally and resolve their flows at invoke time). Core-alone
+trees run no attribution branch (companion formats fail closed); invoking
+a `df-init-*` command there yields the miss refusal and help omits them.
 
 The server adapter registers the agent-facing `dev_framework_*` tools described
 in the shared [command reference](commands.md#agent-tools).

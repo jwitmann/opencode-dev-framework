@@ -6,10 +6,11 @@ free, platform features (history, triage) need a token.
 
 Install both plugins per the [companion README](../README.md#install):
 on OpenCode via the manager CLI or the explicit array, companion
-listed before core (registration is import-ordered). A gate
-attribution step running before this plugin evaluates fails closed
-("unknown findings format") — safe, but load order is the contract.
-DSH/Pi co-loading is load-proofed in-tree (DSH bundle layer, Pi
+listed before core (convention — since plan 53 load order is no
+longer load-bearing: commands resolve their flows at invoke time).
+A gate attribution step running before this plugin evaluates fails
+closed ("unknown findings format") — safe either way. DSH/Pi
+co-loading is load-proofed in-tree (DSH bundle layer, Pi
 factory entry); the README names the verified versions.
 
 ## Supported producers

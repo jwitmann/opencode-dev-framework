@@ -35,14 +35,16 @@ the only thing that separates a block from a notice. Full rules:
 
 ## Install
 
-Requires **both** plugins, companion listed **before** core. Load
-order is the contract: the companion registers its translators,
-flows, and evaluator into core's registries as a side effect of
-loading, and core's adapter setup reads those registries once — so
-the companion must load first. A gate attribution step running
-without the companion fails closed with "unknown findings format",
-and core-alone trees register no `df-init-*` commands and omit them
-from help.
+Requires **both** plugins, companion listed **before** core
+(convention — since plan 53 load order is no longer load-bearing).
+The companion registers its translators, flows, and evaluator into
+core's registries as a side effect of loading; the gate reads the
+translator registry at evaluation time and the `df-init-*` commands
+resolve their flow at invoke time, so either load order works. A gate
+attribution step running without the companion fails closed with
+"unknown findings format". Core-alone trees register the same
+`df-init-*` commands, but invoking one yields the miss refusal ("no
+init flow is registered … Nothing written") and help omits them.
 
 **On DSH:**
 
@@ -58,8 +60,8 @@ is needed — the `odf-attribution` layer mounts after core's `odf-gates`
 and injects no seams (registration-only: translators register at
 import). A layer entry pointing at the OpenCode plugin object instead
 fails at import (`failed to import`); the bundle entry is the
-supported path. Add the companion first so its registrations land
-before core's adapter setup runs.
+supported path. Companion-first is convention (load order is no
+longer load-bearing since plan 53).
 
 Full DSH reference: [core DSH](https://github.com/jwitmann/opencode-dev-framework/blob/main/docs/user/dsh.md).
 
@@ -73,8 +75,8 @@ pi install opencode-dev-framework
 ```
 
 Then run `pi` from the project directory (the adapter resolves the
-project from `ctx.cwd`). Install the companion first so its
-registrations land before core's extension setup runs. The package
+project from `ctx.cwd`). Companion-first is convention (load order
+is no longer load-bearing since plan 53). The package
 declares the `pi.extensions` entry (`dist/adapters/pi.js`, a factory
 Pi loads with its API — registration itself needs nothing from it).
 Loading the OpenCode plugin object as an extension instead fails
@@ -126,9 +128,10 @@ In CI the gate commands below run anywhere — no host plugin needed.
 ## Bootstrap
 
 One shape, three producers: run `/df-init-<producer>` in the project
-(or `df init-<producer> [dir]` from a shell). The commands exist only
-where the companion loaded before core — core-alone trees register no
-`df-init-*` commands and omit them from help. Each command checks
+(or `df init-<producer> [dir]` from a shell). The commands register
+unconditionally — on core-alone trees invoking one yields the miss
+refusal ("no init flow is registered … Nothing written") and help
+omits them. Each command checks
 preconditions first (companion translator registered, producer
 runnable — writing nothing unless they pass), trial-runs the exact
 producer string through the real translator, and merges the

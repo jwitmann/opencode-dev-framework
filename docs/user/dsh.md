@@ -45,9 +45,10 @@ df install-dsh --profile <name>   # auto-detects the preset registry
 ```
 
 With the [attribution companion](../../packages/odf-attribution/README.md#install),
-add it **before** core so its registrations land before the adapter
-setup reads them; core-alone profiles register no `df-init-*`
-commands and run no attribution branch.
+add it **before** core (convention — since plan 53 load order is no
+longer load-bearing: the `df-init-*` commands register
+unconditionally and resolve their flows at invoke time); core-alone
+profiles run no attribution branch (companion formats fail closed).
 
 The installer writes a managed `odf-gates` block into the profile's
 `cordis.patch.yml`, auto-detects the agent-preset registry, and leaves

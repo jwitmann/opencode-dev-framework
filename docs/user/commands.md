@@ -82,10 +82,12 @@ restart sequence, see [Upgrade, disable, and remove](lifecycle.md).
 
 ## Wiring a findings producer
 
-The three `df-init-*` commands below are companion-provided: they
-register only where the companion loads before core, so core-alone
-trees have no such commands and omit them from help. With the
-companion present:
+The four `df-init-*` commands below are companion-provided: they
+register unconditionally on every adapter and resolve their flow at
+invoke time (since plan 53, load order is no longer load-bearing),
+so on core-alone trees invoking one yields the miss refusal ("no
+init flow is registered … Nothing written") and help omits them.
+With the companion present:
 
 `df-init-semgrep` wires a Semgrep findings producer so the gate attributes
 findings to the session instead of failing the agent for the team's old
