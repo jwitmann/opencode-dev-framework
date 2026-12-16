@@ -6,6 +6,13 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [v1.26.0] - 2026-12-16
+
+### Fixes
+
+- content-identity review freshness and semgrep baseline removal ([`0eaec21`](https://github.com/jwitmann/opencode-dev-framework/commit/0eaec21e317e1f937b0c31dcd7568f2be5b483eb))
+- refresh names dropped --baseline-commit scope on both re-sync branches ([`4da05e9`](https://github.com/jwitmann/opencode-dev-framework/commit/4da05e9fc70e91b64ea11b61b089133a0f074d7c))
+
 ## [v1.25.2] - 2026-12-15
 
 ### Fixes
