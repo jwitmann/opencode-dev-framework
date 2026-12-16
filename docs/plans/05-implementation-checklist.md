@@ -1712,3 +1712,16 @@ executability, so detection stays side-effect free (no binary probes).
   Red-check: all new contracts fail with src stashed (still-asks
   control passes on both trees, as designed).
 - [x] 63.4 Review battery below; full ladder green.
+
+## Phase 64 — Move #2 verification (plan 44, DONE 2026-12-16)
+
+No code: move #2 (trials count as verified-by-running) shipped in
+Phases 31–32, five weeks before plan 44 named it. Verified pinned on
+the current tree: `trialRunDetectedCommands` stamps `ranAt` (bounded
+by test), `formatTrialRun` renders age + "do not re-run the identical
+command" (golden `trial-pass.txt` + `installer.test.ts` contract),
+single trial call in `buildWizardBrief` (no double-run), skill
+don't-re-run + verify-semantics-by-reading contract live in all three
+skill copies (templates source, `.opencode`, `.dsh`). Suite green
+(72 installer tests), `lint:md` clean. Drift detection stays parked
+until a real stale-config incident writes its spec.

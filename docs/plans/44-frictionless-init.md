@@ -12,10 +12,12 @@ questions. No implementation started.
 Status 2026-12-16: move #3's trial-compare mechanism superseded by
 decision — fixed wrapper-first precedence (machine rule, agent override
 on the record) instead of trial-run-and-compare (judgment hiding in
-code). Shipped as checklist Phase 63. Just-side brief evidence
-(`justTargets`/`justRecipes` mirroring the make fields) is explicitly
-out of scope — follow-up if just projects appear. Moves #4–5 stay
-parked.
+code). Shipped as checklist Phase 63. Move #2 verified already-shipped
+(Phases 31–32: single trial run, timestamped trials, skill
+don't-re-run contract — all pinned by tests on the current tree; see
+Phase 64). Just-side brief evidence (`justTargets`/`justRecipes`
+mirroring the make fields) is explicitly out of scope — follow-up if
+just projects appear. Moves #4–5 stay parked.
 
 ## Problem
 
