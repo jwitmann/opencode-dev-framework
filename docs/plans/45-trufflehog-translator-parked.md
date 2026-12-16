@@ -1,12 +1,11 @@
-# Plan 45 — Trufflehog translator (RELOCATED 2026-12-16)
+# Plan 45 — Trufflehog translator (DISMISSED 2026-12-16)
 
-Kind: thinking/direction plan. Status: SUPERSEDED — declined as ODF
-scope by user decision 2026-12-16 (see Relocation below); do not
-implement here, do not unpark here. The idea relocates to a
-pre-release / CI-adjacent concern: either a pre-CI plan in the
-release pipeline or a separate plugin that runs checks BEFORE a
-release. The §2 vetting precondition and the §3 philosophy lock are
-moot for ODF and travel with the idea, not the plugin.
+Kind: thinking/direction plan. Status: SUPERSEDED — dismissed with
+reason by user decision 2026-12-16 (see Dismissal below, which
+overtakes the Relocation section). Do not implement here, do not
+unpark here, and no pre-CI plan or separate plugin will be pursued
+for it either. The sufficient answer is git hooks plus existing CI
+tooling.
 
 ## 1. Context
 
@@ -103,3 +102,36 @@ stance stay in force for ODF; whether the relocated home redacts,
 pages a human, or blocks the release is that home's decision, not
 this plugin's. No pre-CI plan or plugin is sketched here — this
 section records the address, not the design.
+
+## Dismissal (with reason, 2026-12-16)
+
+Stated by user 2026-12-16: dismiss the plan, with reason. This
+section overtakes the Relocation section above — no pre-CI plan or
+separate plugin will be pursued either. Grounds, in the order they
+were established:
+
+1. **Not a routine gate.** A trufflehog entry re-rendered on every
+   block up to `max_blocks` multiplies verbatim-secret copies across
+   transcripts (cadence); the agent cannot rotate or purge, so the
+   verdict is a pager, not a gate (verdict); commit/push boundary
+   tools already cover the escape point (layer).
+2. **Not a framework pre-release concern.** ODF enforces turns;
+   a release is not a turn. The framework can provide runnable
+   passes but cannot own a release boundary — and a provided pass
+   here would be a thin wrapper around running the tool directly.
+3. **No new value proposition.** Industry placement is mature and
+   correct: PR-diff verified gating in CI, scheduled full-history
+   sweeps, lightweight pre-commit hooks. Every ODF-shaped
+   contribution dissolves into a wrapper around solved tooling;
+   the one unserved niche (agent-attribution forensics) is
+   postmortem material, not a plugin, and is unjustified without
+   an observed incident.
+4. **The sufficient answer is a git hook.** A pre-push hook running
+   the scanner over what's about to leave the machine covers the
+   boundary that matters, fires regardless of author (human or
+   agent), and reports to someone who can rotate. No turn logic,
+   no transcripts, no framework involvement.
+
+The §2 vetting precondition and the §3 philosophy lock are closed
+with the plan, not transferred: there is no home in this project
+whose design they would constrain.

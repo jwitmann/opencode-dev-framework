@@ -199,9 +199,8 @@ identical across producers. Sanitization withholds producer *evidence*,
 never identity: `path`, lines, columns, and `ruleId` ride verbatim in
 both variants, because the pointer has to stay actionable. A format
 whose whole payload is the evidence (e.g. Trufflehog's `Raw`/`RawV2`
-— relocated out of ODF scope under plan 45, 2026-12-16) needs the
-same pair — there the sanitized sibling is the sane default, not
-the exception.
+— dismissed under plan 45, 2026-12-16) needs the same pair — there
+the sanitized sibling is the sane default, not the exception.
 
 Any producer speaking file/line/columns can ride the same ports.
 ESLint's JSON formatter is another registered interchange format
