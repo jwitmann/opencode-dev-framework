@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -77,6 +77,68 @@ describe("detectProject", () => {
     expect(result.language).toBe("rust");
     expect(result.commands.test).toBe("cargo test");
     expect(result.commands.typecheck).toBe("cargo check");
+  });
+
+  it("detects Ruby rspec vs rake by spec directory", () => {
+    writeFileSync(join(dir, "Gemfile"), "source 'https://rubygems.org'\n");
+    expect(detectProject(dir).commands.test).toBe("bundle exec rake test");
+    mkdirSync(join(dir, "spec"));
+    expect(detectProject(dir).commands.test).toBe("bundle exec rspec");
+  });
+
+  it("detects dotnet by solution or project file", () => {
+    for (const file of ["app.sln", "app.csproj"]) {
+      const sub = mkdtempSync(join(tmpdir(), "odf-dotnet-"));
+      try {
+        writeFileSync(join(sub, file), "");
+        const result = detectProject(sub);
+        expect(result.language).toBe("dotnet");
+        expect(result.commands.test).toBe("dotnet test");
+      } finally {
+        rmSync(sub, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("detects Elixir, Scala, Swift, Deno by project marker", () => {
+    // One marker per sub-dir: branches return early, so markers cannot
+    // share the shared `dir` without shadowing each other.
+    const cases: Array<[string, string, string, string | undefined]> = [
+      ["mix.exs", "elixir", "mix test", "mix format {file}"],
+      ["build.sbt", "scala", "sbt test", undefined],
+      ["Package.swift", "swift", "swift test", undefined],
+      ["deno.json", "deno", "deno test", undefined],
+      ["deno.jsonc", "deno", "deno test", undefined],
+    ];
+    for (const [marker, language, test, format] of cases) {
+      const sub = mkdtempSync(join(tmpdir(), "odf-tail-"));
+      try {
+        writeFileSync(join(sub, marker), "");
+        const result = detectProject(sub);
+        expect(result.language).toBe(language);
+        expect(result.commands.test).toBe(test);
+        if (format === undefined) {
+          expect(result.commands.format).toBeUndefined();
+        } else {
+          expect(result.commands.format).toBe(format);
+        }
+      } finally {
+        rmSync(sub, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("detects Flutter vs Dart by pubspec content", () => {
+    writeFileSync(
+      join(dir, "pubspec.yaml"),
+      "name: foo\ndependencies:\n  flutter:\n    sdk: flutter\n",
+    );
+    const flutter = detectProject(dir);
+    expect(flutter.language).toBe("dart");
+    expect(flutter.commands.test).toBe("flutter test");
+    expect(flutter.commands.format).toBe("dart format {file}");
+    writeFileSync(join(dir, "pubspec.yaml"), "name: foo\ndependencies:\n  args: any\n");
+    expect(detectProject(dir).commands.test).toBe("dart test");
   });
 
   it("prefers the make test wrapper over language toolchains", () => {

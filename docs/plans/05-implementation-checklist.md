@@ -1725,3 +1725,18 @@ don't-re-run + verify-semantics-by-reading contract live in all three
 skill copies (templates source, `.opencode`, `.dsh`). Suite green
 (72 installer tests), `lint:md` clean. Drift detection stays parked
 until a real stale-config incident writes its spec.
+
+## Phase 65 — Ladder tail ports (original parity, DONE 2026-12-16)
+
+New project-level rows only; existing rows untouched. `detect.ts`:
+`mix.exs` → elixir (`mix test`, `mix format`), `build.sbt` → scala
+(`sbt test`), `Package.swift` → swift (`swift test`), `pubspec.yaml`
+→ dart (`flutter test` when the pubspec mentions flutter, else `dart
+test`; `dart format`), `*.sln`/`*.csproj` → dotnet (`dotnet test`),
+`deno.json`/`deno.jsonc` → deno (`deno test`); Ruby refined to
+`bundle exec rspec` when `spec/` exists, else `bundle exec rake test` (mirrors the
+original; no test previously pinned the default). Marker-only guesses
+per ODF convention — executability stays the trial's job. Four new
+`detect.test.ts` contracts, all red-proven by stash; per-file
+formatter/linter-binary rows (ktlint, tflint, stylua…) deliberately
+out of scope — that is per-extension territory, not project detection.

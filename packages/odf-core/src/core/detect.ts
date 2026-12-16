@@ -124,6 +124,12 @@ export function detectProject(directory: string): DetectionResult {
     requirements: fileExists(join(directory, "requirements.txt")),
     gemfile: fileExists(join(directory, "Gemfile")),
     composerJson: fileExists(join(directory, "composer.json")),
+    mixExs: fileExists(join(directory, "mix.exs")),
+    buildSbt: fileExists(join(directory, "build.sbt")),
+    packageSwift: fileExists(join(directory, "Package.swift")),
+    pubspecYaml: fileExists(join(directory, "pubspec.yaml")),
+    csharpProj: files.some((f) => f.endsWith(".sln") || f.endsWith(".csproj")),
+    deno: hasAny(files, ["deno.json", "deno.jsonc"]),
     pomXml: fileExists(join(directory, "pom.xml")),
     gradle: hasAny(files, ["build.gradle", "build.gradle.kts"]),
     mavenWrapper: fileExists(join(directory, "mvnw")),
@@ -211,7 +217,11 @@ export function detectProject(directory: string): DetectionResult {
 
   if (has.gemfile) {
     result.language = "ruby";
-    if (result.commands.test === undefined) result.commands.test = "bundle exec rake test";
+    if (result.commands.test === undefined) {
+      result.commands.test = fileExists(join(directory, "spec"))
+        ? "bundle exec rspec"
+        : "bundle exec rake test";
+    }
     result.commands.format = "rubocop -A {file}";
     result.commands.lint = "rubocop {file}";
     return result;
@@ -249,6 +259,50 @@ export function detectProject(directory: string): DetectionResult {
         result.commands.typecheck = "gradle compileJava";
       }
     }
+    return result;
+  }
+
+  // Ladder tail (original-parity rows): marker-only guesses, same
+  // wrapper-first and trial-validates contract as the rows above.
+  if (has.csharpProj) {
+    result.language = "dotnet";
+    if (result.commands.test === undefined) result.commands.test = "dotnet test";
+    return result;
+  }
+
+  if (has.mixExs) {
+    result.language = "elixir";
+    if (result.commands.test === undefined) result.commands.test = "mix test";
+    result.commands.format = "mix format {file}";
+    return result;
+  }
+
+  if (has.buildSbt) {
+    result.language = "scala";
+    if (result.commands.test === undefined) result.commands.test = "sbt test";
+    return result;
+  }
+
+  if (has.packageSwift) {
+    result.language = "swift";
+    if (result.commands.test === undefined) result.commands.test = "swift test";
+    return result;
+  }
+
+  if (has.pubspecYaml) {
+    result.language = "dart";
+    if (result.commands.test === undefined) {
+      const pubspec = readFileSyncSafe(join(directory, "pubspec.yaml"));
+      result.commands.test =
+        pubspec !== null && pubspec.includes("flutter") ? "flutter test" : "dart test";
+    }
+    result.commands.format = "dart format {file}";
+    return result;
+  }
+
+  if (has.deno) {
+    result.language = "deno";
+    if (result.commands.test === undefined) result.commands.test = "deno test";
     return result;
   }
 
