@@ -6,6 +6,17 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [v1.30.1] - 2026-12-22
+
+### Fixes
+
+- use NUL-delimited git status fixtures ([`41aff44`](https://github.com/jwitmann/opencode-dev-framework/commit/41aff4485d4b2ece3bbba909d311823bfdaf38fe))
+- run core bench during release validation ([`92f2312`](https://github.com/jwitmann/opencode-dev-framework/commit/92f23129a60921d83d2adb74d803c77960af12c6))
+
+### Documentation
+
+- record v1.30.0 live check ([`7ea55e0`](https://github.com/jwitmann/opencode-dev-framework/commit/7ea55e03fc6c2be10dedac1fe9da2357a22e8788))
+
 ## [v1.30.0] - 2026-12-22
 
 ### Fixes
