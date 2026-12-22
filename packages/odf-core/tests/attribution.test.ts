@@ -274,6 +274,12 @@ describe("parseBlamePorcelain", () => {
     );
     expect(perLine.get(7)).toEqual({ authorTime: 4000, commit: "d".repeat(40) });
   });
+
+  it("accepts SHA-256 object names in blame headers", () => {
+    const commit = "e".repeat(64);
+    const perLine = parseBlamePorcelain(`${commit} 1 3 1\tapp.py\nauthor-time 5000\n`);
+    expect(perLine.get(3)).toEqual({ authorTime: 5000, commit });
+  });
 });
 
 describe("blameFindings", () => {
@@ -703,7 +709,7 @@ describe("harness attribution (plan 41)", () => {
     evalLabels = { own: translated([sarifFinding("new.py", 1)]), foreign: [], unattributable: [] };
     const built = await build({
       files: ["new.py"],
-      gitStatus: "?? new.py\n",
+      gitStatus: "?? new.py\0",
       sessionStart: SESSION_START_MS,
     });
     const verdict = await evaluateCompletion(built.deps);
@@ -713,6 +719,8 @@ describe("harness attribution (plan 41)", () => {
       expect(verdict.summary).toContain("- new.py");
       expect(verdict.summary).toContain("df-ignore");
     }
+    const statusCall = built.calls.find((c) => c[0] === "git" && c[1] === "status");
+    expect(statusCall).toContain("-z");
   });
 
   it("tracked blamed session finding → no diagnosis sections, no repo probe", async () => {

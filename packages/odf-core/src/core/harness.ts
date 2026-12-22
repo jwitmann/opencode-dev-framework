@@ -20,7 +20,7 @@
 import { createHash } from "node:crypto";
 import type { Stats } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
   AttributionError,
   type BlameInfo,
@@ -45,7 +45,7 @@ import {
   writeBaselineFile,
 } from "./baseline.js";
 import type { BlockStore, StuckSnapshot, StuckSnapshotStore } from "./block-store.js";
-import { compileGlobMatchers } from "./command-utils.js";
+import { matchGlobPatterns, normalizeProjectPath } from "./command-utils.js";
 import {
   ATTRIBUTION_OUT_OF_SCOPE_VERDICT,
   ATTRIBUTION_STEP_NAME,
@@ -110,14 +110,8 @@ export {
  * file.
  */
 export function isReviewArtifact(filePath: string, directory?: string): boolean {
-  let candidate = filePath;
-  if (directory !== undefined && isAbsolute(filePath)) {
-    candidate = relative(directory, filePath);
-  }
-  return (
-    normalize(candidate) === normalize(REVIEW_ARTIFACT_REL) ||
-    normalize(candidate) === normalize(LEGACY_REVIEW_ARTIFACT_REL)
-  );
+  const candidate = normalizeProjectPath(filePath, directory);
+  return candidate === REVIEW_ARTIFACT_REL || candidate === LEGACY_REVIEW_ARTIFACT_REL;
 }
 
 /**
@@ -412,122 +406,35 @@ export async function uncoveredReviewFiles(
   return findUncoveredFiles(content, coverableChangedFiles(directory, changedFiles));
 }
 
-const GIT_QUOTED_ESCAPES: Readonly<Record<string, number>> = {
-  a: 0x07,
-  b: 0x08,
-  t: 0x09,
-  n: 0x0a,
-  v: 0x0b,
-  f: 0x0c,
-  r: 0x0d,
-  '"': 0x22,
-  "\\": 0x5c,
-};
-
 /**
- * Read one git C-quoted path starting at `start` (the opening quote).
- * Octal escapes encode raw UTF-8 bytes, so consecutive byte escapes decode
- * together; a malformed sequence degrades to U+FFFD for that path.
- */
-function readGitQuotedPath(input: string, start: number): { path: string; next: number } {
-  let text = "";
-  let bytes: number[] = [];
-  const flushBytes = (): void => {
-    if (bytes.length === 0) return;
-    text += new TextDecoder().decode(Uint8Array.from(bytes));
-    bytes = [];
-  };
-  let i = start + 1;
-  while (i < input.length) {
-    const ch = input[i] ?? "";
-    if (ch === '"') {
-      flushBytes();
-      return { path: text, next: i + 1 };
-    }
-    if (ch === "\\" && i + 1 < input.length) {
-      const escaped = input[i + 1] ?? "";
-      const simple = GIT_QUOTED_ESCAPES[escaped];
-      if (simple !== undefined) {
-        bytes.push(simple);
-        i += 2;
-        continue;
-      }
-      if (/[0-7]/.test(escaped)) {
-        let digits = escaped;
-        let j = i + 2;
-        while (digits.length < 3 && j < input.length && /[0-7]/.test(input[j] ?? "")) {
-          digits += input[j] ?? "";
-          j += 1;
-        }
-        bytes.push(Number.parseInt(digits, 8));
-        i = j;
-        continue;
-      }
-      flushBytes();
-      text += escaped;
-      i += 2;
-      continue;
-    }
-    flushBytes();
-    const codePoint = input.codePointAt(i);
-    const char = codePoint === undefined ? ch : String.fromCodePoint(codePoint);
-    text += char;
-    i += char.length;
-  }
-  flushBytes();
-  return { path: text, next: input.length };
-}
-
-/** Read one path, stopping before the outer rename ` -> ` delimiter. */
-function readGitStatusPath(
-  input: string,
-  start: number,
-): { path: string; next: number } | undefined {
-  if (input[start] === '"') {
-    return readGitQuotedPath(input, start);
-  }
-  const arrow = input.indexOf(" -> ", start);
-  const end = arrow === -1 ? input.length : arrow;
-  const path = input.slice(start, end).trim();
-  return path === "" ? undefined : { path, next: end };
-}
-
-/** Parse a porcelain path field, taking the new side of a rename/copy. */
-function parseGitStatusPath(raw: string): string {
-  const first = readGitStatusPath(raw, 0);
-  if (first === undefined) return "";
-  if (raw.slice(first.next).startsWith(" -> ")) {
-    const second = readGitStatusPath(raw, first.next + 4);
-    return second?.path ?? "";
-  }
-  return first.path;
-}
-
-/**
- * Parse `git status --porcelain=v1` output into repo-relative changed paths.
- * Handles renames (`R  old -> new` — keeps the new path) and dedupes.
- * With `untrackedOnly`, returns just the `??` entries (directories keep
- * their trailing slash for prefix matching) and skips tracked handling.
- * Git C-quoted paths are decoded (escapes and UTF-8 octal bytes), and the
- * rename delimiter is matched outside quotes so ` -> ` inside a filename
- * survives.
+ * Parse `git status --porcelain=v1 -z` output into repo-relative changed
+ * paths. NUL-delimited entries remove quoting and separator ambiguity:
+ * `XY path\0`, with rename/copy entries carrying the destination first and
+ * the origin next (`XY new\0old\0`). Keeps the destination, dedupes, and
+ * preserves leading/trailing spaces in names. With `untrackedOnly`, returns
+ * just the `??` entries (directories keep their trailing slash for prefix
+ * matching) and skips tracked handling.
  */
 export function parseGitStatusPorcelain(stdout: string, untrackedOnly = false): string[] {
   const files = new Set<string>();
-  for (const rawLine of stdout.split("\n")) {
-    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
-    if (line.length < 4) continue;
-    const status = line.slice(0, 2);
+  const entries = stdout.split("\0");
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i] ?? "";
+    if (entry.length < 4) continue;
+    const status = entry.slice(0, 2);
     if (status === "!!") continue; // ignored files are never "changed"
+    const path = entry.slice(3);
+    if (status.includes("R") || status.includes("C")) {
+      // Consume the origin field even when only untracked entries matter.
+      i += 1;
+    }
+    if (path === "") continue;
     if (status === "??") {
-      // untracked: path starts at column 3
-      const p = parseGitStatusPath(line.slice(3).trim());
-      if (p !== "") files.add(p);
+      files.add(path);
       continue;
     }
     if (untrackedOnly) continue;
-    const p = parseGitStatusPath(line.slice(3).trim());
-    if (p !== "") files.add(p);
+    files.add(path);
   }
   return [...files].sort();
 }
@@ -542,7 +449,7 @@ export async function gitChangedFiles(
   cwd: string,
   signal?: AbortSignal,
 ): Promise<string[]> {
-  const result = await run(["git", "status", "--porcelain=v1", "--untracked-files=normal"], {
+  const result = await run(["git", "status", "--porcelain=v1", "-z", "--untracked-files=normal"], {
     cwd,
     signal,
   });
@@ -621,12 +528,10 @@ export function mergeChangedFiles(trackerFiles: string[], gitFiles: string[]): s
 /**
  * Match a file path against the gate-ignore patterns: permanent config
  * (`gate.ignore`) plus this session's `/df-ignore` additions. Returns the
- * matching pattern, or undefined. Mirrors `matchExclude` semantics — paths
- * resolve against the project directory, and patterns without a slash also
- * match basenames at any depth. Matchers compile once per pattern array via
- * the shared `compileGlobMatchers` cache. The session array is mutated in
- * place by `dfIgnore`, which invalidates its cached compilation on every
- * effective change, so matching always reflects the current contents.
+ * matching pattern, or undefined. Semantics match `matchExclude` through the
+ * shared `matchGlobPatterns` helper. The session array is mutated in place
+ * by `dfIgnore`, which invalidates its cached compilation on every effective
+ * change, so matching always reflects the current contents.
  */
 export function matchGateIgnore(
   config: ResolvedConfig,
@@ -634,22 +539,11 @@ export function matchGateIgnore(
   filePath: string,
   directory?: string,
 ): string | undefined {
-  let candidate = filePath;
-  if (directory !== undefined && isAbsolute(filePath)) {
-    candidate = relative(directory, filePath);
-  }
-  candidate = candidate.replace(/^\.\//, "");
-  const name = basename(candidate);
-
   const sources: readonly (readonly string[])[] = [config.gate.ignore, sessionIgnores];
   for (const patterns of sources) {
-    for (const { pattern, match } of compileGlobMatchers(patterns)) {
-      if (match(candidate)) {
-        return pattern;
-      }
-      if (!pattern.includes("/") && match(name)) {
-        return pattern;
-      }
+    const matched = matchGlobPatterns(patterns, filePath, directory);
+    if (matched !== undefined) {
+      return matched;
     }
   }
   return undefined;
@@ -682,8 +576,7 @@ export function filterGateIgnored(
 
 /** True when a changed-file entry is the framework's review-freshness record. */
 function isReviewFreshnessRecord(file: string, directory?: string): boolean {
-  const rel = normalizeReviewPath(file, directory ?? "").replace(/^\.\//, "");
-  return normalize(rel) === normalize(REVIEW_FRESHNESS_REL);
+  return normalizeReviewPath(file, directory ?? "") === REVIEW_FRESHNESS_REL;
 }
 
 /**
@@ -708,16 +601,10 @@ export function preflightCheckNeeded(
   // project-relative or absolute spelling (mirrors `isReviewArtifact`:
   // compare where the path resolves, not how it is spelled).
   if (targetFile !== undefined) {
-    let candidate = targetFile;
-    if (directory !== undefined && isAbsolute(targetFile)) {
-      candidate = relative(directory, targetFile);
-    }
+    const candidate = normalizeProjectPath(targetFile, directory);
     // Either home keeps the artifact writable (old deployments comply
     // through the legacy path until they converge on the new one).
-    if (
-      normalize(candidate) === normalize(PREFLIGHT_ARTIFACT_REL) ||
-      normalize(candidate) === normalize(LEGACY_PREFLIGHT_ARTIFACT_REL)
-    ) {
+    if (candidate === PREFLIGHT_ARTIFACT_REL || candidate === LEGACY_PREFLIGHT_ARTIFACT_REL) {
       return false;
     }
   }
@@ -2827,7 +2714,7 @@ export async function evaluateCompletion(deps: CompletionDeps): Promise<Completi
         let notARepo = false;
         try {
           const statusResult = await deps.run(
-            ["git", "status", "--porcelain=v1", "--untracked-files=normal"],
+            ["git", "status", "--porcelain=v1", "-z", "--untracked-files=normal"],
             { cwd: directory, timeout, signal: deps.signal },
           );
           if (isAbortedSignal(deps.signal) || statusResult.cancelled === true) {

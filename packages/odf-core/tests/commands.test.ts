@@ -191,7 +191,7 @@ describe("verifyGate helper", () => {
     );
     const run: RunCommand = async (command) => {
       if (command[0] === "git")
-        return { stdout: "?? src/new.ts\n", stderr: "", exitCode: 0, timedOut: false };
+        return { stdout: "?? src/new.ts\0", stderr: "", exitCode: 0, timedOut: false };
       return { stdout: "", stderr: "", exitCode: 0, timedOut: false };
     };
     const { inspection, report } = await verifyGate(run, dir, config, []);
@@ -485,21 +485,21 @@ describe("runBaselineCommand", () => {
   }
 
   it("prints proposed entries on a red tree", async () => {
-    const run = await setupTree(" M src/a.ts\n");
+    const run = await setupTree(" M src/a.ts\0");
     const result = await runBaselineCommand({ directory: dir, run, action: "print" });
     expect(result.isError).toBe(false);
     expect(JSON.parse(result.text).entries).toHaveLength(1);
   });
 
   it("writes and reports counts like bin/df", async () => {
-    const run = await setupTree(" M src/a.ts\n");
+    const run = await setupTree(" M src/a.ts\0");
     const result = await runBaselineCommand({ directory: dir, run, action: "write" });
     expect(result.isError).toBe(false);
     expect(result.text).toMatch(/Wrote .*baseline\.json: 1 new, 0 kept/);
   });
 
   it("prunes stale entries and reports the count", async () => {
-    const run = await setupTree(" M src/a.ts\n");
+    const run = await setupTree(" M src/a.ts\0");
     await runBaselineCommand({ directory: dir, run, action: "write" });
     const greenRun: RunCommand = async (command, options) => {
       if (command[0] === "false") return { stdout: "", stderr: "", exitCode: 0, timedOut: false };
@@ -511,7 +511,7 @@ describe("runBaselineCommand", () => {
   });
 
   it("returns error results instead of throwing on command failures", async () => {
-    const run = await setupTree(" M src/a.ts\n");
+    const run = await setupTree(" M src/a.ts\0");
     await mkdir(join(dir, ".dev-framework"), { recursive: true });
     await writeFile(join(dir, ".dev-framework/baseline.json"), "{ not json", "utf8");
     const result = await runBaselineCommand({ directory: dir, run, action: "write" });
@@ -531,7 +531,7 @@ describe("runBaselineCommand", () => {
   });
 
   it("aborts the gate run on a pre-aborted signal", async () => {
-    const run = await setupTree(" M src/a.ts\n");
+    const run = await setupTree(" M src/a.ts\0");
     const result = await runBaselineCommand({
       directory: dir,
       run,

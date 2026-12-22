@@ -11,8 +11,10 @@
  * algebra below reasons exactly over literals/`*`/`?`, and a grammar
  * the validator cannot reason over would silently miss overlaps.
  */
-import { compileGlobMatchers } from "./command-utils.js";
+import { compileGlobMatchers, normalizeProjectPath } from "./command-utils.js";
 import type { AttributionConfig } from "./types.js";
+
+const normalizeScopeCache = new Map<string, string | undefined>();
 
 /**
  * Canonical scope form for comparison: forward slashes, no empty or
@@ -22,8 +24,6 @@ import type { AttributionConfig } from "./types.js";
  * Absolute scopes ("/srv/app", "C:/…") and `..` segments refuse:
  * silently re-rooting them would scope a different tree than written.
  */
-const normalizeScopeCache = new Map<string, string | undefined>();
-
 export function normalizeAttributionScope(scope: string | undefined): string | undefined {
   if (scope === undefined) return undefined;
   const cached = normalizeScopeCache.get(scope);
@@ -273,13 +273,6 @@ function attributionOutranks(a: readonly number[], b: readonly number[]): boolea
   return false;
 }
 
-const normalizeWorkspaceFile = (file: string): string =>
-  file
-    .replace(/\\/g, "/")
-    .split("/")
-    .filter((segment) => segment !== "" && segment !== ".")
-    .join("/");
-
 /**
  * Pure selection (plan 49 slice 2): given the normalized entries and
  * the session's changed files, each armed entry receives the files
@@ -305,7 +298,7 @@ export function selectAttributionEntries(
   const unmatched: string[] = [];
   const seenFiles = new Set<string>();
   for (const rawFile of workspaceFiles) {
-    const file = normalizeWorkspaceFile(rawFile);
+    const file = normalizeProjectPath(rawFile);
     if (seenFiles.has(file)) continue;
     seenFiles.add(file);
     const winners = new Map<string, number>();

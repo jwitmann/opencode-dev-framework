@@ -132,6 +132,18 @@ describe("scanPluginLoadHistory", () => {
     expect(history.otherPlugins).toBe(0);
   });
 
+  it("reads quoted id and target values that contain spaces", async () => {
+    const packageDir = "/home/dev/packages/odf core";
+    const file = await logFile([
+      'timestamp=2026-12-13T12:00:00.000Z level=INFO run=a msg="loading plugin" id="/home/dev/packages/odf core" entrypoint=file:///x role=server',
+      'timestamp=2026-12-13T12:01:00.000Z level=WARN run=a message="failed to load plugin" target="/home/dev/packages/odf core/dist/entry.js" ref=err_10 cause="Cause([Die(Error: spaced)])" role=server',
+    ]);
+    const history = await scanPluginLoadHistory([file], packageDir);
+    expect(history.loads).toBe(1);
+    expect(history.failures).toBe(1);
+    expect(history.otherPlugins).toBe(0);
+  });
+
   it("counts plugin lines that name another package instead of passing silently", async () => {
     const file = await logFile([
       'timestamp=2026-12-13T12:00:00.000Z level=INFO run=a msg="loading plugin" id=@tarquinen/opencode-dcp@latest entrypoint=file:///x role=server',

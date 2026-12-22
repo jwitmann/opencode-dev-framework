@@ -278,9 +278,10 @@ describe("parseGitStatusPorcelain (via gitChangedFiles)", () => {
               "M  src/b.ts",
               "A  src/c.ts",
               "?? src/new.ts",
-              "R  old/name.ts -> src/renamed.ts",
+              "R  src/renamed.ts",
+              "old/name.ts",
               "!! ignored.tmp",
-            ].join("\n"),
+            ].join("\0"),
           }
         : NO_GIT(),
     );
@@ -288,20 +289,28 @@ describe("parseGitStatusPorcelain (via gitChangedFiles)", () => {
     expect(files).toEqual(["src/a.ts", "src/b.ts", "src/c.ts", "src/new.ts", "src/renamed.ts"]);
   });
 
+  it("requests NUL-delimited porcelain output", async () => {
+    const { calls, run } = stubRun((cmd) => (cmd[0] === "git" ? { stdout: "" } : NO_GIT()));
+    await gitChangedFiles(run, "/project");
+    expect(calls[0]?.command).toContain("-z");
+  });
+
   it("returns empty when git fails (not a work tree)", async () => {
     const { run } = stubRun(NO_GIT);
     expect(await gitChangedFiles(run, "/project")).toEqual([]);
   });
 
-  it("decodes git C-quoted paths and rename arrows inside filenames", () => {
+  it("preserves arbitrary NUL-delimited paths and consumes rename origins", () => {
     const fixture = [
-      'R  "d/old -> x.txt" -> "d/new -> x.txt"',
-      'R  "a b.txt" -> c.txt',
-      '?? "ta\\tb.txt"',
-      '?? "q\\"uote.txt"',
-      '?? "src/caf\\303\\251.ts"',
-      '?? "literal -> arrow.txt"',
-    ].join("\n");
+      "R  d/new -> x.txt",
+      "d/old -> x.txt",
+      "R  c.txt",
+      "a b.txt",
+      "?? ta\tb.txt",
+      '?? q"uote.txt',
+      "?? src/café.ts",
+      "?? literal -> arrow.txt",
+    ].join("\0");
     expect(parseGitStatusPorcelain(fixture)).toEqual([
       "c.txt",
       "d/new -> x.txt",
@@ -312,9 +321,13 @@ describe("parseGitStatusPorcelain (via gitChangedFiles)", () => {
     ]);
   });
 
-  it("handles CRLF lines, escaped backslashes, and unquoted-old renames", () => {
-    const fixture = ['?? "a\\\\b.txt"', 'R  old.txt -> "new name.txt"', " M src/a.ts"].join("\r\n");
-    expect(parseGitStatusPorcelain(fixture)).toEqual(["a\\b.txt", "new name.txt", "src/a.ts"]);
+  it("preserves leading and trailing spaces in unquoted paths", () => {
+    const fixture = ["??  leading space.txt", "A  trailing space.txt ", " M src/a.ts"].join("\0");
+    expect(parseGitStatusPorcelain(fixture)).toEqual([
+      " leading space.txt",
+      "src/a.ts",
+      "trailing space.txt ",
+    ]);
   });
 
   it("unions and dedupes tracker and git files", () => {
@@ -329,23 +342,24 @@ describe("parseGitStatusPorcelain untrackedOnly", () => {
     "A  src/c.ts",
     "?? src/new.ts",
     "?? scratch/",
-    "R  old/name.ts -> src/renamed.ts",
+    "R  src/renamed.ts",
+    "old/name.ts",
     "!! ignored.tmp",
-  ].join("\n");
+  ].join("\0");
 
   it("returns only untracked files and directories, sorted", () => {
     expect(parseGitStatusPorcelain(fixture, true)).toEqual(["scratch/", "src/new.ts"]);
   });
 
-  it("strips git quoting so quoted paths match findings", () => {
-    expect(parseGitStatusPorcelain('?? "my file.ts"\n?? "scratch dir/"\n', true)).toEqual([
+  it("keeps spaces in untracked names", () => {
+    expect(parseGitStatusPorcelain("?? my file.ts\0?? scratch dir/\0", true)).toEqual([
       "my file.ts",
       "scratch dir/",
     ]);
   });
 
   it("returns empty when nothing is untracked", () => {
-    expect(parseGitStatusPorcelain(" M src/a.ts\n", true)).toEqual([]);
+    expect(parseGitStatusPorcelain(" M src/a.ts\0", true)).toEqual([]);
     expect(parseGitStatusPorcelain("", true)).toEqual([]);
   });
 });
@@ -1005,7 +1019,7 @@ describe("evaluateCompletion", () => {
         },
         {
           trackerFiles: [],
-          resultFor: (cmd) => (cmd[0] === "git" ? { stdout: " M src/via-shell.ts\n" } : {}),
+          resultFor: (cmd) => (cmd[0] === "git" ? { stdout: " M src/via-shell.ts\0" } : {}),
         },
       );
       const verdict = await evaluateCompletion(deps);
@@ -1022,7 +1036,7 @@ describe("evaluateCompletion", () => {
         },
         {
           trackerFiles: [],
-          resultFor: (cmd) => (cmd[0] === "git" ? { stdout: " M src/via-shell.ts\n" } : {}),
+          resultFor: (cmd) => (cmd[0] === "git" ? { stdout: " M src/via-shell.ts\0" } : {}),
         },
       );
       const verdict = await evaluateCompletion(deps);
@@ -1525,7 +1539,7 @@ describe("evaluateCompletion", () => {
       {
         resultFor: (cmd) =>
           cmd[0] === "git"
-            ? { stdout: " M src/from-git.ts\n" }
+            ? { stdout: " M src/from-git.ts\0" }
             : cmd.join(" ") === "true"
               ? {}
               : { exitCode: 1 },
@@ -1778,7 +1792,7 @@ describe("evaluateCompletion", () => {
     await writeArtifact(REVIEW_ARTIFACT_REL);
     const { calls, run } = stubRun((cmd) =>
       cmd[0] === "git"
-        ? { stdout: (opts.gitFiles ?? files).map((f) => ` M ${f}\n`).join("") }
+        ? { stdout: (opts.gitFiles ?? files).map((f) => ` M ${f}\0`).join("") }
         : cmd[0] === "false"
           ? { exitCode: opts.results?.get("false") ?? 1 }
           : {},
@@ -1954,7 +1968,7 @@ describe("evaluateCompletion", () => {
       }
       const gitFiles = opts.gitFiles ?? [...files];
       const { calls, run } = stubRun((cmd) => {
-        if (cmd[0] === "git") return { stdout: gitFiles.map((f) => ` M ${f}\n`).join("") };
+        if (cmd[0] === "git") return { stdout: gitFiles.map((f) => ` M ${f}\0`).join("") };
         if (cmd[0] === "false") return { exitCode: opts.lintExit ?? 1 };
         if (cmd[0] === "never-fails") return { exitCode: opts.testExit ?? 1 };
         return {};
@@ -2295,7 +2309,7 @@ describe("evaluateCompletion", () => {
       const results = new Map([["false", 1]]);
       const { calls, run } = stubRun((cmd) =>
         cmd[0] === "git"
-          ? { stdout: " M src/a.ts\n" }
+          ? { stdout: " M src/a.ts\0" }
           : cmd[0] === "false"
             ? { exitCode: results.get("false") ?? 1 }
             : {},
@@ -2465,7 +2479,7 @@ describe("inspectCompletion (side-effect-free inspection)", () => {
 
   it("includes git-discovered files when the tracker is empty", async () => {
     const withGit = (cmd: string[]) =>
-      cmd[0] === "git" ? { stdout: " M src/git.ts\n", exitCode: 0 } : {};
+      cmd[0] === "git" ? { stdout: " M src/git.ts\0", exitCode: 0 } : {};
     const { run, config, directory } = makeInspection(
       { profile: "standard", commands: { typecheck: "true", test: "true" } },
       { resultFor: withGit },
@@ -2527,6 +2541,12 @@ describe("gate-ignore hotlist (matchGateIgnore / filterGateIgnored)", () => {
   it("returns undefined when nothing matches", () => {
     const config = resolve({ profile: "standard", gate: { ignore: ["dist/**"] } });
     expect(matchGateIgnore(config, [], "src/main.ts", "/project")).toBeUndefined();
+  });
+
+  it("normalizes aliased paths before matching", () => {
+    const config = resolve({ profile: "standard", gate: { ignore: ["dist/**"] } });
+    expect(matchGateIgnore(config, [], "././dist/out.js", "/project")).toBe("dist/**");
+    expect(matchGateIgnore(config, [], "src/../dist/out.js", "/project")).toBe("dist/**");
   });
 
   it("filterGateIgnored drops both config and session patterns", () => {
@@ -2729,7 +2749,7 @@ describe("passCache", () => {
     const { run } = stubRun((cmd) =>
       cmd[0] === "git"
         ? {
-            stdout: ` M src/a.ts\n?? ${REVIEW_FRESHNESS_REL}\n`,
+            stdout: ` M src/a.ts\0?? ${REVIEW_FRESHNESS_REL}\0`,
             stderr: "",
             exitCode: 0,
             timedOut: false,

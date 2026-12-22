@@ -312,6 +312,27 @@ describe("companion evaluator (moved analysis bulk)", () => {
     expect(calls.some((c) => c[c.length - 1] === "sibling.py")).toBe(false);
   });
 
+  it("normalizes aliased paths on both sides of the slice", async () => {
+    const authorTime = Math.floor(SESSION_START_MS / 1000) + 100;
+    const { run } = stubRun({
+      producerStdout: sarifDoc([sarifFinding("app.py", 5)]),
+      blame: new Map([["app.py", porcelain([{ line: 5, time: authorTime, commit: NEW_COMMIT }])]]),
+    });
+    const analysis = await evaluator.evaluate(evaluateInput(dir, run, ["sub/../app.py"]));
+    expect(analysis.own.map((f) => f.path)).toEqual(["app.py"]);
+  });
+
+  it("relativizes absolute finding paths against the project before slicing", async () => {
+    const authorTime = Math.floor(SESSION_START_MS / 1000) + 100;
+    const absolute = join(dir, "app.py");
+    const { run } = stubRun({
+      producerStdout: sarifDoc([sarifFinding(absolute, 5)]),
+      blame: new Map([[absolute, porcelain([{ line: 5, time: authorTime, commit: NEW_COMMIT }])]]),
+    });
+    const analysis = await evaluator.evaluate(evaluateInput(dir, run, ["app.py"]));
+    expect(analysis.own.map((f) => f.path)).toEqual([absolute]);
+  });
+
   it("translates threaded producerStdout without re-running the producer (review #2)", async () => {
     const { run, calls } = stubRun({
       producerStdout: "SHOULD NOT RUN",

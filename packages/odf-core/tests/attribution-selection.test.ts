@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { selectAttributionEntries } from "../src/core/attribution-selection";
+import {
+  type AttributionEntrySelection,
+  selectAttributionEntries,
+} from "../src/core/attribution-selection";
 import type { AttributionConfig } from "../src/core/types";
 
 // Plan 49 slice 2: pure scope selection — run-if-intersect,
@@ -75,6 +78,15 @@ describe("attribution scope selection (plan 49 slice 2)", () => {
     expect(selection.perEntry).toEqual([]);
     expect(selection.unmatched).toEqual([]);
     expect(selection.unmatchedFailClosed).toBe(false);
+  });
+
+  it("normalizes aliased changed-file paths before matching scopes", () => {
+    const selection = selectAttributionEntries(
+      [armed({ name: "foo", scope: "packages/foo" })],
+      ["././packages/foo/a.ts", "sub/../packages/foo/b.ts"],
+    );
+    expect(byName(selection, "foo")?.files).toEqual(["packages/foo/a.ts", "packages/foo/b.ts"]);
+    expect(selection.unmatched).toEqual([]);
   });
 
   it("expands a scope to descendants, including dotfiles", () => {

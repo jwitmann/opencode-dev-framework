@@ -24,7 +24,7 @@
  */
 
 import { stat } from "node:fs/promises";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { isPathWithin, toAbsolutePath } from "./command-utils.js";
 import type { RunCommand } from "./host.js";
 import { isAbortedSignal } from "./host.js";
 
@@ -580,7 +580,8 @@ export function parseBlamePorcelain(porcelain: string): Map<number, BlameInfo> {
       authorTime = -1;
       continue;
     }
-    const header = /^([0-9a-f]{40}) (\d+) (\d+) (\d+)(?:\t.*)?$/.exec(line);
+    // SHA-1 (40) and SHA-256 (64) object names both occur in git repos.
+    const header = /^([0-9a-f]{40}(?:[0-9a-f]{24})?) (\d+) (\d+) (\d+)(?:\t.*)?$/.exec(line);
     if (header !== null) {
       flush();
       commit = header[1];
@@ -626,11 +627,8 @@ export async function blameFindings(
     byFile.set(finding.path, list);
   }
   for (const [path, regions] of byFile) {
-    const absolute = isAbsolute(path) ? path : join(directory, path);
-    const inside =
-      relative(directory, absolute) !== ".." &&
-      !relative(directory, absolute).startsWith(`..${sep}`) &&
-      !relative(directory, absolute).startsWith("../");
+    const absolute = toAbsolutePath(path, directory);
+    const inside = isPathWithin(absolute, directory);
     if (!inside) {
       // Escapes the project tree: unattributable → session, per finding.
       for (const finding of regions) {

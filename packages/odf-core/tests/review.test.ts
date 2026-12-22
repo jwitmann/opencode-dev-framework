@@ -236,6 +236,12 @@ describe("normalizeReviewPath", () => {
     expect(normalizeReviewPath("src/a.ts", "/project")).toBe("src/a.ts");
     expect(normalizeReviewPath("/elsewhere/a.ts", "/project")).toBe("/elsewhere/a.ts");
   });
+
+  it("collapses dot and dot-dot spellings", () => {
+    expect(normalizeReviewPath("././src/a.ts", "/project")).toBe("src/a.ts");
+    expect(normalizeReviewPath("sub/../src/a.ts", "/project")).toBe("src/a.ts");
+    expect(normalizeReviewPath("/project/./src/../src/a.ts", "/project")).toBe("src/a.ts");
+  });
 });
 
 describe("review substance at the gate", () => {
@@ -806,5 +812,11 @@ describe("isDocsOnlyScope", () => {
   it("is false when product code is present", () => {
     expect(isDocsOnlyScope([".opencode/agents/code-reviewer.md", "src/core/gate.ts"])).toBe(false);
     expect(isDocsOnlyScope(["scripts/smoke-review.mjs"])).toBe(false);
+  });
+
+  it("normalizes aliased paths before classifying framework files", () => {
+    expect(isDocsOnlyScope([".opencode/agents/helper.ts"])).toBe(true);
+    expect(isDocsOnlyScope(["././.opencode/agents/helper.ts"])).toBe(true);
+    expect(isDocsOnlyScope([".opencode/../src/core/gate.ts"])).toBe(false);
   });
 });

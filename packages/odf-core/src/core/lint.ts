@@ -7,9 +7,9 @@
  */
 
 import { existsSync } from "node:fs";
-import { basename, dirname, extname, isAbsolute, relative } from "node:path";
+import { dirname, extname } from "node:path";
 import {
-  compileGlobMatchers,
+  matchGlobPatterns,
   normalizeCommandMap,
   splitCommand,
   toAbsolutePath,
@@ -109,32 +109,16 @@ export interface LintOutcome {
 }
 
 /**
- * Match a file path against the config `exclude` globs. Returns the matching
- * pattern, or undefined. Patterns without a slash also match basenames at
- * any depth, mirroring protected-path semantics. Matchers are compiled once
- * per config via the shared `compileGlobMatchers` cache.
+ * Match a file path against the config `exclude` globs through the shared
+ * `matchGlobPatterns` semantics (basename fallback for slash-less patterns,
+ * shared matcher cache). Returns the matching pattern, or undefined.
  */
 export function matchExclude(
   config: ResolvedConfig,
   filePath: string,
   directory?: string,
 ): string | undefined {
-  let candidate = filePath;
-  if (directory !== undefined && isAbsolute(filePath)) {
-    candidate = relative(directory, filePath);
-  }
-  candidate = candidate.replace(/^\.\//, "");
-  const name = basename(candidate);
-
-  for (const { pattern, match } of compileGlobMatchers(config.exclude)) {
-    if (match(candidate)) {
-      return pattern;
-    }
-    if (!pattern.includes("/") && match(name)) {
-      return pattern;
-    }
-  }
-  return undefined;
+  return matchGlobPatterns(config.exclude, filePath, directory);
 }
 
 /**

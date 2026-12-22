@@ -792,7 +792,7 @@ describe("df baseline (plan 38)", () => {
   }
 
   it("prints proposed entries for a red tree", async () => {
-    const run = await setupTree(" M src/a.ts\n");
+    const run = await setupTree(" M src/a.ts\0");
     const printed = await printBaseline(dir, run);
     const proposed = JSON.parse(printed);
     expect(proposed.version).toBe(1);
@@ -821,7 +821,7 @@ describe("df baseline (plan 38)", () => {
   });
 
   it("writes, merges without clobbering, and ensures the gitignore", async () => {
-    const run = await setupTree(" M src/a.ts\n");
+    const run = await setupTree(" M src/a.ts\0");
     const first = await writeBaseline(dir, run);
     expect(first.added).toBe(1);
     expect(first.kept).toBe(0);
@@ -837,14 +837,14 @@ describe("df baseline (plan 38)", () => {
   });
 
   it("refuses to merge into a corrupt file", async () => {
-    const run = await setupTree(" M src/a.ts\n");
+    const run = await setupTree(" M src/a.ts\0");
     await mkdir(join(dir, ".dev-framework"), { recursive: true });
     await writeFile(join(dir, ".dev-framework/baseline.json"), "{ not json", "utf8");
     await expect(writeBaseline(dir, run)).rejects.toThrowError(/corrupt/);
   });
 
   it("prunes stale entries and never adds", async () => {
-    const run = await setupTree(" M src/a.ts\n");
+    const run = await setupTree(" M src/a.ts\0");
     await writeBaseline(dir, run);
     // Fix the failure: lint now passes, so the entry is stale.
     const greenRun: RunCommand = async (command, options) => {

@@ -215,6 +215,19 @@ describe("matchesPackageReference", () => {
     expect(matchesPackageReference("../odf-core", packageDir, name)).toBe(false);
     expect(matchesPackageReference("./probe", packageDir, name)).toBe(false);
   });
+
+  it("unquotes quoted log values, including paths with spaces", () => {
+    const spacedDir = "/home/dev/packages/odf core";
+    expect(matchesPackageReference(`"${spacedDir}/dist/entry.js"`, spacedDir, name)).toBe(true);
+    expect(matchesPackageReference(`'${name}@1.23.0',`, packageDir, name)).toBe(true);
+    expect(matchesPackageReference('""', packageDir, name)).toBe(false);
+    expect(matchesPackageReference(`"${name}-attribution"`, packageDir, name)).toBe(false);
+  });
+
+  it("does not treat unmatched or non-quote apostrophes as quoting", () => {
+    expect(matchesPackageReference(`"${name}`, packageDir, name)).toBe(false);
+    expect(matchesPackageReference(`${name}'`, packageDir, name)).toBe(false);
+  });
 });
 
 describe("listBuiltEntries", () => {

@@ -29,7 +29,10 @@ import {
   splitFindingsLabeled,
   translateProducerOutput,
 } from "opencode-dev-framework/dist/core/attribution.js";
-import { splitCommand } from "opencode-dev-framework/dist/core/command-utils.js";
+import {
+  normalizeProjectPath,
+  splitCommand,
+} from "opencode-dev-framework/dist/core/command-utils.js";
 import { isAbortedSignal } from "opencode-dev-framework/dist/core/host.js";
 
 const evaluator: AttributionEvaluator = {
@@ -75,11 +78,15 @@ const evaluator: AttributionEvaluator = {
     // blamed or counted here — an unconditional root entry would
     // otherwise double-report a member's findings. An empty slice
     // (empty workspace parity) keeps the full feed.
-    const slice = new Set(input.changedFiles.map((file) => file.replace(/^\.\//, "")));
+    const slice = new Set(
+      input.changedFiles.map((file) => normalizeProjectPath(file, input.directory)),
+    );
     const findings =
       slice.size === 0
         ? translated
-        : translated.filter((finding) => slice.has(finding.path.replace(/^\.\//, "")));
+        : translated.filter((finding) =>
+            slice.has(normalizeProjectPath(finding.path, input.directory)),
+          );
     const blamed = await blameFindings(
       input.run,
       input.directory,

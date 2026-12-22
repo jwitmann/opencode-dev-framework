@@ -18,8 +18,11 @@ import {
 } from "../../core/dist-health.js";
 
 const TIMESTAMP_FIELD = /^timestamp=(\S+)/;
-const LOAD_FIELD = /msg="loading plugin" id=(\S+)/;
-const FAIL_FIELD = /message="failed to load plugin" target=(\S+)/;
+// Quoted values may contain spaces (`id="/path with space"`); unquoted values
+// stop at whitespace. Escaped quotes inside quoted fields stay intact.
+const FIELD_VALUE = '(?:"(?:\\\\.|[^"\\\\])*"|\\S+)';
+const LOAD_FIELD = new RegExp(`msg="loading plugin" id=(${FIELD_VALUE})`);
+const FAIL_FIELD = new RegExp(`message="failed to load plugin" target=(${FIELD_VALUE})`);
 /**
  * Non-greedy, but anchored past any `key="` that follows: a cause carries its
  * own quotes (`module '/…/installer.js'` is fine, `args="[…]"` is not), and
@@ -55,7 +58,10 @@ async function readTail(file: string, maxBytes: number): Promise<string> {
 }
 
 /** Newest event wins regardless of the order log files are scanned in. */
-function keepNewest(current: PluginLoadEvent | undefined, candidate: PluginLoadEvent) {
+function keepNewest(
+  current: PluginLoadEvent | undefined,
+  candidate: PluginLoadEvent,
+): PluginLoadEvent {
   if (current === undefined) return candidate;
   return Date.parse(candidate.at) >= Date.parse(current.at) ? candidate : current;
 }

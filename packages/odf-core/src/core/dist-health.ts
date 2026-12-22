@@ -16,8 +16,9 @@
 
 import type { Dirent } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
+import { isPathWithin, toAbsolutePath } from "./command-utils.js";
 
 /** Result of importing the package's built entry the way the host does. */
 export interface DistImportCheck {
@@ -92,10 +93,7 @@ const SOURCE_SKIP_DIRS = new Set(["node_modules", "dist", ".git"]);
 
 /** Whether a path names the package directory or something inside it. */
 export function isWithinPackage(candidate: string, packageDir: string): boolean {
-  const inside = relative(packageDir, candidate);
-  return (
-    inside === "" || (!inside.startsWith(`..${sep}`) && inside !== ".." && !isAbsolute(inside))
-  );
+  return isPathWithin(candidate, packageDir);
 }
 
 /**
@@ -110,7 +108,14 @@ export function matchesPackageReference(
   packageDir: string,
   packageName?: string,
 ): boolean {
-  const reference = candidate.replace(/^["']+/, "").replace(/["',;]+$/, "");
+  let reference = candidate.trim().replace(/[,;]+$/, "");
+  if (
+    reference.length >= 2 &&
+    (reference.startsWith('"') || reference.startsWith("'")) &&
+    reference.endsWith(reference[0] ?? "")
+  ) {
+    reference = reference.slice(1, -1);
+  }
   if (reference.length === 0) return false;
   if (isAbsolute(reference)) return isWithinPackage(reference, packageDir);
   if (reference.startsWith("./") || reference.startsWith("../")) {
@@ -167,7 +172,7 @@ export async function listBuiltEntries(
         ? (target as { import?: unknown }).import
         : target;
     if (typeof imported !== "string" || !/\.(?:js|mjs|cjs)$/.test(imported)) continue;
-    const resolved = isAbsolute(imported) ? imported : join(packageDir, imported);
+    const resolved = toAbsolutePath(imported, packageDir);
     entries.push({
       key,
       entry:
@@ -182,8 +187,7 @@ export async function listBuiltEntries(
 /** Map a built path from `dist/` into another build tree; leave outsiders alone. */
 function rebaseInto(entry: string, distDir: string, targetDir: string): string {
   const inside = relative(distDir, entry);
-  if (inside.length === 0 || inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside))
-    return entry;
+  if (inside.length === 0 || !isPathWithin(entry, distDir)) return entry;
   return join(targetDir, inside);
 }
 
@@ -258,10 +262,10 @@ async function resolvePackageEntry(packageDir: string): Promise<string> {
       ? (rootExport as { import?: unknown }).import
       : rootExport;
   if (typeof imported === "string" && imported.length > 0) {
-    return isAbsolute(imported) ? imported : join(packageDir, imported);
+    return toAbsolutePath(imported, packageDir);
   }
   if (typeof record.main === "string" && record.main.length > 0) {
-    return isAbsolute(record.main) ? record.main : join(packageDir, record.main);
+    return toAbsolutePath(record.main, packageDir);
   }
   return join(packageDir, "dist");
 }

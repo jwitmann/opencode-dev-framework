@@ -10,9 +10,8 @@
  */
 
 import { existsSync } from "node:fs";
-import { isAbsolute, relative, sep } from "node:path";
 import { armedAttributionEntries, selectAttributionEntries } from "./attribution-selection.js";
-import { splitCommand, toAbsolutePath } from "./command-utils.js";
+import { normalizeProjectPath, splitCommand, toAbsolutePath } from "./command-utils.js";
 import type { CommandResult, RunCommand } from "./host.js";
 import { isAbortedSignal } from "./host.js";
 import { type LintLimiter, lintFile, MAX_CONCURRENT_LINTS, mapBounded } from "./lint.js";
@@ -74,20 +73,11 @@ export interface ChangedFileTracker {
 
 /** True when a normalized candidate escapes the project directory. */
 function escapesDirectory(candidate: string): boolean {
-  return (
-    candidate === ".." ||
-    candidate.startsWith(`..${sep}`) ||
-    candidate.startsWith("../") ||
-    candidate.startsWith("..\\")
-  );
+  return candidate === ".." || candidate.startsWith("../");
 }
 
 function normalizeTrackedPath(filePath: string, directory?: string): string {
-  let candidate = filePath;
-  if (directory !== undefined && isAbsolute(filePath)) {
-    candidate = relative(directory, filePath);
-  }
-  return candidate.replace(/^\.\//, "");
+  return normalizeProjectPath(filePath, directory);
 }
 
 /**

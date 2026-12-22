@@ -1,4 +1,4 @@
-import { isAbsolute, join } from "node:path";
+import { basename, isAbsolute, join, posix, relative, sep } from "node:path";
 import picomatch from "picomatch";
 import type { CommandMap } from "./types.js";
 
@@ -31,6 +31,32 @@ export function normalizeCommandMap(map: CommandMap | undefined): NormalizedComm
 export function toAbsolutePath(filePath: string, cwd?: string): string {
   if (isAbsolute(filePath)) return filePath;
   return cwd !== undefined ? join(cwd, filePath) : filePath;
+}
+
+/**
+ * Normalize a file path for project-relative matching: absolute paths
+ * resolve against `directory`, separators become `/`, and `.`/`..`/duplicate
+ * segments collapse so `././a.ts` and `sub/../a.ts` match as `a.ts`.
+ * Trailing slashes survive (untracked directory entries keep their slash
+ * for prefix matching).
+ */
+export function normalizeProjectPath(filePath: string, directory?: string): string {
+  let candidate = filePath;
+  if (directory !== undefined && isAbsolute(candidate)) {
+    candidate = relative(directory, candidate);
+  }
+  candidate = candidate.replace(/\\/g, "/");
+  if (candidate === "") return "";
+  const normalized = posix.normalize(candidate);
+  return normalized === "." && candidate !== "." ? "" : normalized;
+}
+
+/** Whether `candidate` names `base` or a path inside it (lexical containment). */
+export function isPathWithin(candidate: string, base: string): boolean {
+  const inside = relative(base, candidate);
+  return (
+    inside === "" || (!inside.startsWith(`..${sep}`) && inside !== ".." && !isAbsolute(inside))
+  );
 }
 
 /** Split a command string into argv tokens, honoring simple quotes. */
@@ -68,13 +94,7 @@ export interface GlobMatcher {
 }
 
 /**
- * Compile glob patterns to picomatch matchers, cached by pattern-array
- * identity. Compilation is the expensive part; the per-tool-call hot path
- * pays matching only. A re-resolved config carries new arrays and naturally
- * recompiles once. Shared by protected-path and exclude matching so the
- * cache scheme exists exactly once.
- *
- * The cache key is the array identity, so callers must never mutate a
+ * Cache keyed by pattern-array identity, so callers must never mutate a
  * compiled array in place. The one exception is the session-ignore hotlist
  * (`HookState.sessionIgnores`), which `/df-ignore` appends to and removes
  * from live: after such a mutation the caller must invoke
@@ -83,6 +103,13 @@ export interface GlobMatcher {
  */
 const globMatcherCache = new WeakMap<readonly string[], GlobMatcher[]>();
 
+/**
+ * Compile glob patterns to picomatch matchers, cached by pattern-array
+ * identity. Compilation is the expensive part; the per-tool-call hot path
+ * pays matching only. A re-resolved config carries new arrays and naturally
+ * recompiles once. Shared by protected-path and exclude matching so the
+ * cache scheme exists exactly once.
+ */
 export function compileGlobMatchers(patterns: readonly string[]): GlobMatcher[] {
   const cached = globMatcherCache.get(patterns);
   if (cached !== undefined) {
@@ -94,6 +121,30 @@ export function compileGlobMatchers(patterns: readonly string[]): GlobMatcher[] 
   }));
   globMatcherCache.set(patterns, compiled);
   return compiled;
+}
+
+/**
+ * Match a file path against glob patterns with protected-path semantics:
+ * resolve against the project directory, then match the path, and for
+ * slash-less patterns also match the basename at any depth. Returns the
+ * matching pattern, or undefined. Matchers compile through the shared cache.
+ */
+export function matchGlobPatterns(
+  patterns: readonly string[],
+  filePath: string,
+  directory?: string,
+): string | undefined {
+  const candidate = normalizeProjectPath(filePath, directory);
+  const name = basename(candidate);
+  for (const { pattern, match } of compileGlobMatchers(patterns)) {
+    if (match(candidate)) {
+      return pattern;
+    }
+    if (!pattern.includes("/") && match(name)) {
+      return pattern;
+    }
+  }
+  return undefined;
 }
 
 /**

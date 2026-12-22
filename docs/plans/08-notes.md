@@ -2,6 +2,14 @@
 
 Use this file to capture anything that comes up during implementation that future sessions need to know.
 
+## Guardrail parsing boundaries (2026-12-22)
+
+- **Token-aware dangerous-command matching.** `matchDangerousCommand` tokenizes the command and matches rules only at command position (after separators, keywords, assignments, wrappers such as `sudo`/`env`/`xargs`, nested `sh -c`/`bash -lc`/`eval`, and `find -exec`). Quoted prose (`echo "git push"`), commit messages, and arguments are ignored; shell spelling (`pu""sh`, `g\it`, `"$'git'"`, `` `git push` ``, `"--hard"`, `--recursive --force`) is normalized by the shell tokenizer; `git clean --dry-run --force` stays allowed. A match reports the command's `what` label as the matched pattern.
+- **Redirect-target extraction is heuristic, not a shell interpreter.** It follows redirects, `tee`, direct argv writers, `sed -i`/`--in-place[=…]`, wrappers, `find -exec`, and bounded nested shell scripts (including backtick substitutions; `$'…'`/`$"…"` quote prefixes are dropped). Accepted gaps stay: variable expansion (`f=.env; > $f`), glob/brace expansion, `cp -t` destinations, other writers not in the recognized list (`dd of=`, `truncate`, `ln`, `curl -o`, arbitrary interpreter writes), and depth beyond `MAX_SHELL_NESTING`. Guardrails are honesty aids for non-adversarial agents, not a security boundary; do not chase full shell semantics.
+- **Git status parsing uses `-z`.** `gitChangedFiles` and the attribution diagnosis probe request `--porcelain=v1 -z`; `parseGitStatusPorcelain` consumes NUL-delimited entries (`XY new\0old\0` for renames/copies) and preserves spaces without C-quoting or ` -> ` ambiguity.
+- **One path normalizer.** `normalizeProjectPath` (`command-utils.ts`) resolves absolute paths against the project, normalizes separators to `/`, and collapses `.`/`..`/duplicate segments for protected paths, excludes, gate ignores, review coverage, tracker keys, and attribution slices. Trailing slashes survive for untracked-directory prefix matching. Shared `matchGlobPatterns` owns the normalized path + basename fallback loop, and `isPathWithin` owns lexical containment checks.
+- **Blame accepts SHA-1 and SHA-256 object names.** `parseBlamePorcelain` matches 40- or 64-hex commit headers; SHA-256 repos no longer fall back to fail-closed session attribution.
+
 ## Foreign dirty-tree attribution limits (2026-12-10)
 
 - The non-blocking notice is OpenCode-only in this slice. DSH/Pi retain the

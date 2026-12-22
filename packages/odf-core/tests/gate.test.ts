@@ -113,6 +113,14 @@ describe("changed-file tracker", () => {
     expect(tracker.getChangedFiles()).toEqual(["src/a.ts"]);
   });
 
+  it("normalizes path aliases and refuses nested escapes", () => {
+    const tracker = createChangedFileTracker();
+    expect(tracker.add("./src/a.ts")).toBe(true);
+    expect(tracker.add("src/../src/a.ts")).toBe(true);
+    expect(tracker.getChangedFiles()).toEqual(["src/a.ts"]);
+    expect(tracker.add("sub/../../outside.ts")).toBe(false);
+  });
+
   it("refuses absolute paths outside the directory (sibling repos, .git metadata)", () => {
     const tracker = createChangedFileTracker();
     expect(

@@ -138,7 +138,7 @@ describe("foreign dirty-tree notice", () => {
       run: async (command) => {
         if (command[0] === "git") {
           return {
-            stdout: " M .gitignore\n M a.ts",
+            stdout: " M .gitignore\0 M a.ts\0",
             stderr: "",
             exitCode: 0,
             timedOut: false,

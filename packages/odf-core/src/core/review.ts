@@ -22,6 +22,7 @@
  * The artifact path is an alias of `REVIEW_ARTIFACT_REL` from the shared
  * paths module (`paths.ts`), the single owner — no cycle, no second spelling.
  */
+import { normalizeProjectPath } from "./command-utils.js";
 import { REVIEW_ARTIFACT_REL } from "./paths.js";
 
 const REVIEW_REL = REVIEW_ARTIFACT_REL;
@@ -174,14 +175,14 @@ function escapeRegExp(literal: string): string {
  * relativizing, and separators normalize so Windows-style paths match.
  */
 export function normalizeReviewPath(file: string, directory: string): string {
-  let rel = file;
-  if (
-    rel.startsWith(directory) &&
-    (rel[directory.length] === "/" || rel[directory.length] === "\\")
-  ) {
-    rel = rel.slice(directory.length + 1);
+  const normalized =
+    directory !== "" ? normalizeProjectPath(file, directory) : normalizeProjectPath(file);
+  if (normalized !== ".." && !normalized.startsWith("../")) {
+    return normalized;
   }
-  return rel.replace(/\\/g, "/");
+  // Absolute paths outside the project stay absolute (coverage can still
+  // match them in review prose); only in-project paths are relativized.
+  return normalizeProjectPath(file);
 }
 
 /**
@@ -295,7 +296,7 @@ export function isDocsOnlyScope(files: string[]): boolean {
     return true;
   }
   return files.every((file) => {
-    const rel = file.replace(/\\/g, "/").replace(/^\.\//, "");
+    const rel = normalizeProjectPath(file);
     if (
       rel.startsWith(".opencode/") ||
       rel.startsWith(".dsh/") ||

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { normalizeCommandMap, splitCommand, toAbsolutePath } from "../src/core/command-utils";
+import {
+  isPathWithin,
+  matchGlobPatterns,
+  normalizeCommandMap,
+  normalizeProjectPath,
+  splitCommand,
+  toAbsolutePath,
+} from "../src/core/command-utils";
 
 describe("splitCommand", () => {
   it("splits a simple command into tokens", () => {
@@ -59,5 +66,54 @@ describe("toAbsolutePath", () => {
 
   it("passes relative paths through when cwd is absent", () => {
     expect(toAbsolutePath("src/a.ts")).toBe("src/a.ts");
+  });
+});
+
+describe("normalizeProjectPath", () => {
+  it("relativizes absolute paths and normalizes separators", () => {
+    expect(normalizeProjectPath("/project/src/a.ts", "/project")).toBe("src/a.ts");
+    expect(normalizeProjectPath("src\\a.ts")).toBe("src/a.ts");
+    expect(normalizeProjectPath("src/a.ts", "/project")).toBe("src/a.ts");
+  });
+
+  it("collapses dot, dot-dot, and duplicate segments", () => {
+    expect(normalizeProjectPath("././.env")).toBe(".env");
+    expect(normalizeProjectPath("sub/../.env")).toBe(".env");
+    expect(normalizeProjectPath("a//b/./c.ts")).toBe("a/b/c.ts");
+  });
+
+  it("preserves trailing slashes, empty input, and escaping paths", () => {
+    expect(normalizeProjectPath("scratch/")).toBe("scratch/");
+    expect(normalizeProjectPath("")).toBe("");
+    expect(normalizeProjectPath("sub/../../x")).toBe("../x");
+  });
+
+  it("maps the project directory itself to the empty path", () => {
+    expect(normalizeProjectPath("/project", "/project")).toBe("");
+  });
+});
+
+describe("isPathWithin", () => {
+  it("accepts the base and paths inside it", () => {
+    expect(isPathWithin("/project", "/project")).toBe(true);
+    expect(isPathWithin("/project/src/a.ts", "/project")).toBe(true);
+  });
+
+  it("rejects siblings, parents, and unrelated absolute paths", () => {
+    expect(isPathWithin("/project-other/a.ts", "/project")).toBe(false);
+    expect(isPathWithin("/a.ts", "/project")).toBe(false);
+    expect(isPathWithin("/elsewhere/a.ts", "/project")).toBe(false);
+  });
+});
+
+describe("matchGlobPatterns", () => {
+  it("normalizes the candidate and returns the matching pattern", () => {
+    expect(matchGlobPatterns(["dist/**"], "src/../dist/out.js", "/project")).toBe("dist/**");
+    expect(matchGlobPatterns(["dist/**"], "/project/./dist/out.js", "/project")).toBe("dist/**");
+  });
+
+  it("matches slash-less patterns against basenames and misses cleanly", () => {
+    expect(matchGlobPatterns(["*.log"], "logs/app.log", "/project")).toBe("*.log");
+    expect(matchGlobPatterns(["dist/**"], "src/a.ts", "/project")).toBeUndefined();
   });
 });

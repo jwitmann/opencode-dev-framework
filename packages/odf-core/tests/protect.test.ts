@@ -85,6 +85,7 @@ describe("checkToolCall: shell tools", () => {
     const result = checkToolCall(config, "bash", { command: "git push origin main" }, "/project");
     expect(result.decision).toBe("deny");
     expect(result.reason).toContain("git push");
+    expect(result.matchedPattern).toBe("git push");
   });
 
   it("denies rm -rf", () => {
@@ -238,9 +239,43 @@ describe("helpers", () => {
     expect(matchProtectedPath(config, "src/main.go")).toBeUndefined();
   });
 
-  it("detects dangerous commands", () => {
-    expect(matchDangerousCommand("git push origin main")?.pattern.source).toContain("git");
+  it("normalizes path aliases before matching protected globs", () => {
+    const config = resolve({ profile: "standard", protect: [".env*", "config/**"] });
+    expect(matchProtectedPath(config, "././.env")).toBe(".env*");
+    expect(matchProtectedPath(config, "sub/../.env")).toBe(".env*");
+    expect(matchProtectedPath(config, "././config/../config/secret.txt")).toBe("config/**");
+    expect(matchProtectedPath(config, "config/../other/secret.txt")).toBeUndefined();
+  });
+
+  it("detects dangerous commands by command position, not quoted prose", () => {
+    expect(matchDangerousCommand("git push origin main")?.what).toBe("git push");
     expect(matchDangerousCommand("git status")).toBeUndefined();
+    expect(matchDangerousCommand('echo "git push"')).toBeUndefined();
+    expect(matchDangerousCommand('git commit -m "never push with git push"')).toBeUndefined();
+    expect(matchDangerousCommand("echo dd of=x")).toBeUndefined();
+    expect(matchDangerousCommand("echo mkfs.ext4")).toBeUndefined();
+    // Shell word concatenation/escapes still execute as the dangerous word.
+    expect(matchDangerousCommand('git pu""sh origin main')?.what).toBe("git push");
+    expect(matchDangerousCommand("g\\it push origin main")?.what).toBe("git push");
+    expect(matchDangerousCommand('git reset "--hard"')?.what).toBe("git reset --hard");
+    expect(matchDangerousCommand("git -C repo push origin main")?.what).toBe("git push");
+    expect(matchDangerousCommand("echo hi | sudo -u root git push")?.what).toBe("git push");
+    expect(matchDangerousCommand("env A=1 bash -lc 'git push'")?.what).toBe("git push");
+    expect(matchDangerousCommand("eval 'git push'")?.what).toBe("git push");
+    expect(matchDangerousCommand("echo hi | xargs -I {} rm -rf {}")?.what).toContain("rm -rf");
+    expect(matchDangerousCommand("find . -name x -exec rm -rf {} +")?.what).toContain("rm -rf");
+    expect(matchDangerousCommand("rm --recursive --force build")?.what).toContain("rm -rf");
+    expect(matchDangerousCommand("rm -r -f build")?.what).toContain("rm -rf");
+    expect(matchDangerousCommand("rm -- -rf")).toBeUndefined();
+    expect(matchDangerousCommand("rm -f build")).toBeUndefined();
+    expect(matchDangerousCommand("git clean --force")?.what).toBe("git clean -f");
+    expect(matchDangerousCommand("git clean -n")).toBeUndefined();
+    expect(matchDangerousCommand("git clean -n -f")).toBeUndefined();
+    expect(matchDangerousCommand("git clean --dry-run --force")).toBeUndefined();
+    expect(matchDangerousCommand("$'git' push origin main")?.what).toBe("git push");
+    expect(matchDangerousCommand("echo `git push`")?.what).toBe("git push");
+    expect(matchDangerousCommand("dd if=a of=/dev/sda")?.what).toBe("dd with of=");
+    expect(matchDangerousCommand("mkfs.ext4 /dev/sda")?.what).toBe("mkfs");
   });
 
   it("extracts shell redirect and tee targets, ignoring reads and heredocs", () => {
@@ -276,6 +311,13 @@ describe("helpers", () => {
     expect(extractRedirectTargets("echo hi | /usr/bin/tee out.md")).toEqual(["out.md"]);
     expect(extractRedirectTargets("FOO=bar tee out.md")).toEqual(["out.md"]);
     expect(extractRedirectTargets("echo hi | env A=b tee out.md")).toEqual(["out.md"]);
+    expect(extractRedirectTargets("echo x > $'.env'")).toEqual([".env"]);
+    expect(extractRedirectTargets('echo x > $".env"')).toEqual([".env"]);
+    expect(extractRedirectTargets("echo `echo x > .env`")).toEqual([".env"]);
+    expect(extractRedirectTargets("find . -exec cp /tmp/x .env \\;")).toEqual([".env"]);
+    expect(extractRedirectTargets("find . -exec sh -c 'echo x > .env' \\;")).toEqual([".env"]);
+    expect(extractRedirectTargets("find . -execdir cp /tmp/x .env \\;")).toEqual([".env"]);
+    expect(extractRedirectTargets("find . -ok cp /tmp/x .env \\;")).toEqual([".env"]);
     expect(extractRedirectTargets("echo hi >| out.md")).toEqual(["out.md"]);
     expect(extractRedirectTargets("echo hi 2>| err.md")).toEqual(["err.md"]);
     expect(extractRedirectTargets("cp a.md out.md")).toEqual(["out.md"]);
@@ -286,6 +328,30 @@ describe("helpers", () => {
     expect(extractRedirectTargets('echo "tee out.md"')).toEqual([]);
     expect(extractRedirectTargets("sed s/x/y/ out.md")).toEqual([]);
     expect(extractRedirectTargets("cat out.md")).toEqual([]);
+  });
+
+  it("follows wrappers, nested shell scripts, and long sed flags", () => {
+    expect(extractRedirectTargets("sudo cp /tmp/x .env")).toEqual([".env"]);
+    expect(extractRedirectTargets("sudo -u root cp /tmp/x .env")).toEqual([".env"]);
+    expect(extractRedirectTargets("env A=1 tee .env")).toEqual([".env"]);
+    expect(extractRedirectTargets('bash -c "echo x > .env"')).toEqual([".env"]);
+    expect(extractRedirectTargets("sh -lc 'cp a.md .env'")).toEqual([".env"]);
+    expect(extractRedirectTargets('eval "echo x > .env"')).toEqual([".env"]);
+    expect(extractRedirectTargets("sed --in-place=.bak s/a/b/ .env")).toEqual([".env"]);
+    expect(extractRedirectTargets("sed --in-place s/a/b/ .env")).toEqual([".env"]);
+    expect(extractRedirectTargets("sed -ri s/a/b/ .env")).toEqual([".env"]);
+    expect(extractRedirectTargets("sed -Ei s/a/b/ .env")).toEqual([".env"]);
+    expect(extractRedirectTargets("bash -c 'echo hi' > log.txt")).toEqual(["log.txt"]);
+    expect(extractRedirectTargets("echo \"bash -c 'echo > .env'\"")).toEqual([]);
+    expect(extractRedirectTargets("ba\"\"sh -c 'echo x > .env'")).toEqual([".env"]);
+    const config = resolve({ profile: "standard", protect: PROTECT });
+    expect(
+      checkToolCall(config, "bash", { command: "echo x > $'.env'" }, "/project").decision,
+    ).toBe("deny");
+    expect(
+      checkToolCall(config, "bash", { command: "find . -exec cp /tmp/x .env \\;" }, "/project")
+        .decision,
+    ).toBe("deny");
   });
 
   it("keeps quoted redirect and pipe text literal when quotes attach mid-word", () => {

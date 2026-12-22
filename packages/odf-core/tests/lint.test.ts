@@ -129,6 +129,12 @@ describe("matchExclude", () => {
     const config = resolve({ profile: "standard", exclude: ["dist/**"] });
     expect(matchExclude(config, "src/main.ts", "/project")).toBeUndefined();
   });
+
+  it("normalizes aliased paths before matching", () => {
+    const config = resolve({ profile: "standard", exclude: ["dist/**"] });
+    expect(matchExclude(config, "././dist/out.js", "/project")).toBe("dist/**");
+    expect(matchExclude(config, "src/../dist/out.js", "/project")).toBe("dist/**");
+  });
 });
 
 describe("lintFile", () => {
