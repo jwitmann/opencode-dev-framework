@@ -131,7 +131,7 @@ const scenarios = {
   S1: () =>
     withDir({ "src/a.ts": "export const a = 1;\n" }, async (dir) => {
       const h = policyHarness({
-        gitStdout: " M src/a.ts\n",
+        gitStdout: " M src/a.ts\0",
         results: new Map(),
         config: greenConfig(),
         trackerFiles: ["src/a.ts"],
@@ -146,7 +146,7 @@ const scenarios = {
   S2: () =>
     withDir({ "src/a.ts": "export const a = 1;\n" }, async (dir) => {
       const h = policyHarness({
-        gitStdout: " M src/a.ts\n",
+        gitStdout: " M src/a.ts\0",
         results: new Map([["false", 1]]),
         config: baseConfig(),
         trackerFiles: ["src/a.ts"],
@@ -163,7 +163,7 @@ const scenarios = {
     withDir({ "src/a.ts": "export const a = 1;\n" }, async (dir) => {
       const results = new Map([["false", 1]]);
       const h = policyHarness({
-        gitStdout: " M src/a.ts\n",
+        gitStdout: " M src/a.ts\0",
         results,
         config: baseConfig(),
         trackerFiles: ["src/a.ts"],
@@ -192,7 +192,7 @@ const scenarios = {
   S4: () =>
     withDir({ "src/a.ts": "export const a = 1;\n" }, async (dir) => {
       const h = policyHarness({
-        gitStdout: " M src/a.ts\n",
+        gitStdout: " M src/a.ts\0",
         results: new Map([["false", 1]]),
         config: baseConfig(),
         trackerFiles: ["src/a.ts"],
@@ -212,7 +212,7 @@ const scenarios = {
     withDir({ "src/a.ts": "export const a = 1;\n" }, async (dir) => {
       const results = new Map([["false", 1]]);
       const stub = stubRun((cmd) => {
-        if (cmd[0] === "git") return { stdout: " M src/a.ts\n", stderr: "", exitCode: 0 };
+        if (cmd[0] === "git") return { stdout: " M src/a.ts\0", stderr: "", exitCode: 0 };
         if (cmd[0] === "false") return { exitCode: results.get("false") ?? 1 };
         return {};
       });
@@ -267,7 +267,7 @@ const scenarios = {
         // Part 1: new file wakes the gate (blocked).
         {
           const h = policyHarness({
-            gitStdout: " M src/a.ts\n",
+            gitStdout: " M src/a.ts\0",
             results: new Map([["false", 1]]),
             config: baseConfig(),
             trackerFiles: ["src/a.ts"],
@@ -304,7 +304,7 @@ const scenarios = {
     withDir({ "src/a.ts": "export const a = 1;\n" }, async (dir) => {
       const entries = [];
       const h = policyHarness({
-        gitStdout: " M src/a.ts\n",
+        gitStdout: " M src/a.ts\0",
         results: new Map(),
         config: resolveConfig({
           profile: "standard",
@@ -357,7 +357,7 @@ const scenarios = {
   S9: () =>
     withDir({ "src/a.ts": "export const a = 1;\n" }, async (dir) => {
       const h = policyHarness({
-        gitStdout: " M src/a.ts\n",
+        gitStdout: " M src/a.ts\0",
         results: new Map(),
         config: resolveConfig({
           profile: "standard",
