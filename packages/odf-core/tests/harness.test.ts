@@ -293,6 +293,30 @@ describe("parseGitStatusPorcelain (via gitChangedFiles)", () => {
     expect(await gitChangedFiles(run, "/project")).toEqual([]);
   });
 
+  it("decodes git C-quoted paths and rename arrows inside filenames", () => {
+    const fixture = [
+      'R  "d/old -> x.txt" -> "d/new -> x.txt"',
+      'R  "a b.txt" -> c.txt',
+      '?? "ta\\tb.txt"',
+      '?? "q\\"uote.txt"',
+      '?? "src/caf\\303\\251.ts"',
+      '?? "literal -> arrow.txt"',
+    ].join("\n");
+    expect(parseGitStatusPorcelain(fixture)).toEqual([
+      "c.txt",
+      "d/new -> x.txt",
+      "literal -> arrow.txt",
+      'q"uote.txt',
+      "src/café.ts",
+      "ta\tb.txt",
+    ]);
+  });
+
+  it("handles CRLF lines, escaped backslashes, and unquoted-old renames", () => {
+    const fixture = ['?? "a\\\\b.txt"', 'R  old.txt -> "new name.txt"', " M src/a.ts"].join("\r\n");
+    expect(parseGitStatusPorcelain(fixture)).toEqual(["a\\b.txt", "new name.txt", "src/a.ts"]);
+  });
+
   it("unions and dedupes tracker and git files", () => {
     expect(mergeChangedFiles(["b.ts", "a.ts"], ["c.ts", "a.ts"])).toEqual(["a.ts", "b.ts", "c.ts"]);
   });

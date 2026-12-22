@@ -412,32 +412,122 @@ export async function uncoveredReviewFiles(
   return findUncoveredFiles(content, coverableChangedFiles(directory, changedFiles));
 }
 
+const GIT_QUOTED_ESCAPES: Readonly<Record<string, number>> = {
+  a: 0x07,
+  b: 0x08,
+  t: 0x09,
+  n: 0x0a,
+  v: 0x0b,
+  f: 0x0c,
+  r: 0x0d,
+  '"': 0x22,
+  "\\": 0x5c,
+};
+
+/**
+ * Read one git C-quoted path starting at `start` (the opening quote).
+ * Octal escapes encode raw UTF-8 bytes, so consecutive byte escapes decode
+ * together; a malformed sequence degrades to U+FFFD for that path.
+ */
+function readGitQuotedPath(input: string, start: number): { path: string; next: number } {
+  let text = "";
+  let bytes: number[] = [];
+  const flushBytes = (): void => {
+    if (bytes.length === 0) return;
+    text += new TextDecoder().decode(Uint8Array.from(bytes));
+    bytes = [];
+  };
+  let i = start + 1;
+  while (i < input.length) {
+    const ch = input[i] ?? "";
+    if (ch === '"') {
+      flushBytes();
+      return { path: text, next: i + 1 };
+    }
+    if (ch === "\\" && i + 1 < input.length) {
+      const escaped = input[i + 1] ?? "";
+      const simple = GIT_QUOTED_ESCAPES[escaped];
+      if (simple !== undefined) {
+        bytes.push(simple);
+        i += 2;
+        continue;
+      }
+      if (/[0-7]/.test(escaped)) {
+        let digits = escaped;
+        let j = i + 2;
+        while (digits.length < 3 && j < input.length && /[0-7]/.test(input[j] ?? "")) {
+          digits += input[j] ?? "";
+          j += 1;
+        }
+        bytes.push(Number.parseInt(digits, 8));
+        i = j;
+        continue;
+      }
+      flushBytes();
+      text += escaped;
+      i += 2;
+      continue;
+    }
+    flushBytes();
+    const codePoint = input.codePointAt(i);
+    const char = codePoint === undefined ? ch : String.fromCodePoint(codePoint);
+    text += char;
+    i += char.length;
+  }
+  flushBytes();
+  return { path: text, next: input.length };
+}
+
+/** Read one path, stopping before the outer rename ` -> ` delimiter. */
+function readGitStatusPath(
+  input: string,
+  start: number,
+): { path: string; next: number } | undefined {
+  if (input[start] === '"') {
+    return readGitQuotedPath(input, start);
+  }
+  const arrow = input.indexOf(" -> ", start);
+  const end = arrow === -1 ? input.length : arrow;
+  const path = input.slice(start, end).trim();
+  return path === "" ? undefined : { path, next: end };
+}
+
+/** Parse a porcelain path field, taking the new side of a rename/copy. */
+function parseGitStatusPath(raw: string): string {
+  const first = readGitStatusPath(raw, 0);
+  if (first === undefined) return "";
+  if (raw.slice(first.next).startsWith(" -> ")) {
+    const second = readGitStatusPath(raw, first.next + 4);
+    return second?.path ?? "";
+  }
+  return first.path;
+}
+
 /**
  * Parse `git status --porcelain=v1` output into repo-relative changed paths.
  * Handles renames (`R  old -> new` — keeps the new path) and dedupes.
  * With `untrackedOnly`, returns just the `??` entries (directories keep
  * their trailing slash for prefix matching) and skips tracked handling.
- * Both branches strip git's surrounding quotes so quoted paths compare
- * equal to the scanner-relative paths findings carry.
+ * Git C-quoted paths are decoded (escapes and UTF-8 octal bytes), and the
+ * rename delimiter is matched outside quotes so ` -> ` inside a filename
+ * survives.
  */
 export function parseGitStatusPorcelain(stdout: string, untrackedOnly = false): string[] {
   const files = new Set<string>();
-  for (const line of stdout.split("\n")) {
+  for (const rawLine of stdout.split("\n")) {
+    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
     if (line.length < 4) continue;
     const status = line.slice(0, 2);
     if (status === "!!") continue; // ignored files are never "changed"
     if (status === "??") {
       // untracked: path starts at column 3
-      const p = line.slice(3).trim().replace(/^"|"$/g, "");
+      const p = parseGitStatusPath(line.slice(3).trim());
       if (p !== "") files.add(p);
       continue;
     }
     if (untrackedOnly) continue;
-    let path = line.slice(3);
-    const arrow = path.indexOf(" -> ");
-    if (arrow !== -1) path = path.slice(arrow + 4);
-    path = path.trim().replace(/^"|"$/g, "");
-    if (path !== "") files.add(path);
+    const p = parseGitStatusPath(line.slice(3).trim());
+    if (p !== "") files.add(p);
   }
   return [...files].sort();
 }
