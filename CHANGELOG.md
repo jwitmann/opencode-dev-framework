@@ -6,6 +6,18 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [v1.30.0] - 2026-12-22
+
+### Fixes
+
+- make redirect-target tokenizer quote-aware and shell-accurate ([`c7bcaca`](https://github.com/jwitmann/opencode-dev-framework/commit/c7bcacaa6e9680886fabc3c35b9b99d1bff1a5b9))
+- decode git-quoted porcelain paths ([`da9e40a`](https://github.com/jwitmann/opencode-dev-framework/commit/da9e40a8dae460630b64e1f4ee69cfbfa0328313))
+- harden guardrail parsing and shared path handling ([`05cfb26`](https://github.com/jwitmann/opencode-dev-framework/commit/05cfb26c56056f075810aa94b70057a0bdd97425))
+
+### Other
+
+- drop PowerShell-specific Pi shell-target parsing ([`322c8b6`](https://github.com/jwitmann/opencode-dev-framework/commit/322c8b62ba6887b679f1b9f407962aa3743a72f5))
+
 ## [v1.29.0] - 2026-12-22
 
 ### Fixes

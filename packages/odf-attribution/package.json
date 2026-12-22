@@ -60,7 +60,7 @@
     "quality-gates"
   ],
   "dependencies": {
-    "opencode-dev-framework": "^1.29.0",
+    "opencode-dev-framework": "^1.30.0",
     "picomatch": "^4.0.5",
     "yaml": "^2.9.0"
   },
