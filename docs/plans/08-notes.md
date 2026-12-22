@@ -761,6 +761,62 @@ promise loop holds. Status 2026-11-27: stays deferred — expensive for
 nothing today. The trigger is host-side: if OpenCode starts shipping
 seams Effect-only, we migrate; otherwise the hand-rolled loop stands.
 
+**Re-checked 2026-12-19 (no code changed) — settled more firmly against
+adoption.** Two updates, one of them decisive.
+
+*Dependency datum correction:* the installed `@opencode/plugin` is 2.4.4 and
+pins `effect@4.1.0` — a stable release, no longer the `4.0.0-rc.112` recorded
+above. `effect` is already deduped into every install through the hard
+`@opencode/plugin` dependency, so "adds a heavy dependency" was never about
+install weight; it is about the direct import contract. Trigger (c) is
+therefore half-satisfied: the library is stable, while the plugin API itself
+stays beta alongside the promise API and canonical examples remain
+promise-style.
+
+*Three-host release cost (the decisive argument):* the payoff — registrations
+and fibers auto-released on reload — lands in the **OpenCode adapter only**,
+while the cost lands in the **shared package published for DSH, Pi, and
+OpenCode**. Six concrete burdens:
+
+1. **Runtime ownership skew.** OpenCode provides `effect` at runtime, so our
+   declared version is advisory there and a host bump can break the adapter
+   with no dependency change on our side (`npm ls` stays clean). DSH and Pi
+   provide nothing, so Effect-typed shared flows would need a self-run
+   `Runtime`/`Scope` on those hosts: one async model, three runtime owners,
+   one of which we do not control.
+2. **Dual idiom in one package.** Wrapping at the adapter boundary
+   (`Effect.tryPromise(() => runHooks(...))`) limits auto-release to the
+   adapter shell and leaves every shared flow hand-rolled — the worst
+   cost/benefit ratio available. Pushing Effect into core instead forces DSH
+   (Cordis lifecycle with its own `ctx.effect` disposers) and Pi
+   (session-owned state) to embed a runtime or `Effect.runPromise` per call,
+   with cancellation semantics that do not line up with Cordis's.
+3. **Test matrix.** Unit tests stub `HostContext` with promises; an Effect
+   adapter adds a runtime harness (`Effect.runPromise`, `Scope`) and changes
+   `teardown.test.ts`'s `setup()` shape. The same loop would be tested twice,
+   in two idioms, and the strain probe above would stop covering the new path
+   without duplication.
+4. **Doctor/verify special cases.** `verify-dist.mjs` imports every built
+   entry in bare Node; an Effect entry imports a module the host normally
+   provides. `dist-health.ts` would need a "requires host-provided module"
+   distinction or report false failures.
+5. **Compatibility matrix grows.** Effect's range becomes part of odf-core's
+   supported surface: a host-side bump can force an odf-core patch release
+   even though no code of ours changed. The promise API keeps host internals
+   behind plain promises, so host bumps rarely leak into our release cadence.
+6. **Docs/contributor tax.** Three host manuals plus `dev/architecture.md`
+   must explain that the OpenCode path is Effect-based while DSH and Pi are
+   not, and every future change to the shared loop must be reasoned about in
+   both idioms.
+
+There is no multithreading or contention upside to weigh against this: both
+entrypoints run in the same server process on one event loop, Effect fibers
+are cooperative, and real parallelism (child processes) is identical in both
+APIs. Conclusion: the remaining trigger is host-side only — OpenCode shipping
+Effect-only seams or deprecating the promise entrypoint. If the promise API
+ever shows strain, re-open with the spike above, but the release-cost argument
+stands regardless of strain and is now the primary reason to stay.
+
 ## v0.2.5 upgrade probe: 2.0.11 → 2.0.26 (Phase 21, 2026-10-09)
 
 Branch `chore/plugin-2.0.26`. `package.json`: `@opencode/plugin ^2.0.11` →
