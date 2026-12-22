@@ -101,6 +101,7 @@ npm run lint:dup
 npm run typecheck
 npm run test
 npm run build
+npm run bench --workspace opencode-dev-framework -- --no-build
 ```
 
 OpenCode loads the plugin via Bun at runtime, but all development and CI on this box use npm/Node. Keep the code Bun-compatible: avoid Node-only APIs and prefer standard ESM imports.

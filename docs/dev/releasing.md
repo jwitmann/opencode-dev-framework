@@ -12,9 +12,9 @@ the tag is pushed.
 
 The package argument defaults to `core`. The script runs the target
 package's full validation suite (`check`, `lint:md`, `lint:dup`,
-`typecheck`, `test`, `build`) plus the root gates, bumps the package
-version via `npm version --workspace`, and commits and tags — but does
-**not** push. Tag namespaces are `v*` for core
+`typecheck`, `test`, `build`, plus `bench` for core) plus the root gates,
+bumps the package version via `npm version --workspace`, and commits and
+tags — but does **not** push. Tag namespaces are `v*` for core
 (`opencode-dev-framework`) and `odf-attribution-v*` for the companion
 (`opencode-dev-framework-attribution`); CI publishes from each namespace
 in its own job. A core release also moves the companion's

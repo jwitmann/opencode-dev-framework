@@ -62,6 +62,11 @@ npm run lint:dup --workspace "$WS"
 npm run typecheck --workspace "$WS"
 npm run test --workspace "$WS"
 npm run build --workspace "$WS"
+if [[ "$WS" == "opencode-dev-framework" ]]; then
+  # CI gates core releases on the bench; run it here against the fresh dist
+  # so a fixture drift fails before the tag, not after the push.
+  npm run bench --workspace "$WS" -- --no-build
+fi
 
 echo ""
 echo "==> Running root gates (whole-repo check, markdown, duplication)..."
