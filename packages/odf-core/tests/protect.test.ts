@@ -288,6 +288,57 @@ describe("helpers", () => {
     expect(extractRedirectTargets("cat out.md")).toEqual([]);
   });
 
+  it("keeps quoted redirect and pipe text literal when quotes attach mid-word", () => {
+    // Regression: read-only git format strings leaked `%n%ci%n%B'` and `=`
+    // into the changed-file journal (DSH session 1aa7d962, 2026-12-22).
+    expect(
+      extractRedirectTargets(
+        "git show --stat --format='%H%n%an <%ae>%n%ci%n%B' 05f9bca2b1 | head -60",
+      ),
+    ).toEqual([]);
+    expect(
+      extractRedirectTargets(
+        "git for-each-ref --format='%(committerdate:short) %(refname:short)' | awk '$1 >= \"2026-11-01\"'",
+      ),
+    ).toEqual([]);
+    expect(extractRedirectTargets("git log -1 --format='%h | tee out.md'")).toEqual([]);
+    expect(extractRedirectTargets("VAR='a > .env' git status")).toEqual([]);
+    // A read-only command is not denied as a write to a protected path.
+    const config = resolve({ profile: "standard", protect: PROTECT });
+    expect(
+      checkToolCall(config, "bash", { command: "git log -1 --format='%H > .env'" }).decision,
+    ).toBe("allow");
+    // Real writes still surface, including quoted targets that contain `>`.
+    expect(extractRedirectTargets("echo hi > 'out file.md'")).toEqual(["out file.md"]);
+    expect(extractRedirectTargets('echo hi > "out > file.md"')).toEqual(["out > file.md"]);
+    expect(extractRedirectTargets("echo hi > out\\ file.md")).toEqual(["out file.md"]);
+  });
+
+  it("treats unquoted newlines as command boundaries", () => {
+    // `tee` operands must not leak into the next line and vice versa.
+    expect(extractRedirectTargets("echo hi | tee out.md\ncat .env")).toEqual(["out.md"]);
+    expect(extractRedirectTargets("cd /tmp\ncp a .env")).toEqual([".env"]);
+    expect(extractRedirectTargets("sed s/x/y/ out.md\nsed -i s/a/b/ in.md")).toEqual(["in.md"]);
+    // The read-only second line is not denied via an invented target.
+    const config = resolve({ profile: "standard", protect: PROTECT });
+    expect(
+      checkToolCall(config, "bash", { command: "echo hi | tee out.md\ncat .env" }).decision,
+    ).toBe("allow");
+  });
+
+  it("keeps glued redirects and wrapped commands recognizable", () => {
+    expect(extractRedirectTargets("(echo x)>.env")).toEqual([".env"]);
+    expect(extractRedirectTargets("echo x;>.env")).toEqual([".env"]);
+    // Backslash-newline continuation disappears instead of becoming a token.
+    expect(extractRedirectTargets("echo x > \\\n  .env")).toEqual([".env"]);
+    expect(extractRedirectTargets("echo hi | \\\n  tee .env")).toEqual([".env"]);
+    // Quoted or escaped command words still execute as commands.
+    expect(extractRedirectTargets("\\cp a .env")).toEqual([".env"]);
+    expect(extractRedirectTargets("\\tee .env")).toEqual([".env"]);
+    expect(extractRedirectTargets('"cp" a .env')).toEqual([".env"]);
+    expect(extractRedirectTargets("c'p' a .env")).toEqual([".env"]);
+  });
+
   it("stands down when the host already denies the tool globally (edit)", () => {
     const config = resolve({ profile: "standard", protect: PROTECT });
     // OpenCode denies all edits; the plugin should not duplicate the block.

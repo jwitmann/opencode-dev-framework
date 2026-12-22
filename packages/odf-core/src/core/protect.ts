@@ -41,8 +41,31 @@ interface ShellToken {
  * stays per-call — it closes over the per-command token array.
  */
 const tokenText = (t: ShellToken): string => t.text;
-const isSeparator = (t: string): boolean => /^(?:&&|\|\||[;|&()!<>]+)$/.test(t);
+const isSeparator = (t: string): boolean => /^(?:&&|\|\||\n|[;|&()!<>]+)$/.test(t);
 const isBareRedirect = (t: string): boolean => /^(?:\d*>>?\|?|&>>?\|?)$/.test(t);
+/**
+ * Two-character operator shapes worth keeping paired. Every other operator
+ * character stands alone so a glued redirect after `)`, `;`, or `|`
+ * (`(echo x)>.env`) still surfaces as its own token.
+ */
+const OPERATOR_PAIRS: ReadonlySet<string> = new Set([
+  "&&",
+  "||",
+  ">>",
+  "<<",
+  ">|",
+  ">&",
+  "<&",
+  "&>",
+  "<>",
+]);
+/**
+ * True for operator tokens only: a quoted word spelled `|` or `>` is prose,
+ * never an operator. Operator tokens are emitted only from unquoted spans by
+ * `tokenizeShell`.
+ */
+const isOperatorToken = (t: ShellToken | undefined): boolean =>
+  t !== undefined && !t.quoted && (isSeparator(t.text) || isBareRedirect(t.text));
 // Wrappers that pass through to the real command: `sudo tee`, `env A=B
 // tee`, `VAR=val tee`, `/usr/bin/tee`. A bare `tee` elsewhere (prose,
 // array contents) is not a command.
@@ -122,14 +145,144 @@ const HEREDOC_RE =
   /(?<!<)<<-?(?!<)[ \t]*(["']?)(\S+)\1[ \t]*\r?\n[\s\S]*?\n[ \t]*\2[ \t]*(?=\r?$|\r?\n)/g;
 
 /**
+ * Length of a backslash-newline line continuation at `i` (0 when none).
+ * The shell removes both characters; keeping them would fabricate a `"\n"`
+ * token and break the word around it.
+ */
+function lineContinuationLength(command: string, i: number): number {
+  if (command[i] !== "\\") return 0;
+  if (command[i + 1] === "\n") return 2;
+  if (command[i + 1] === "\r" && command[i + 2] === "\n") return 3;
+  return 0;
+}
+
+/**
+ * Read one quoted span starting at `start` (the opening quote). Single
+ * quotes are literal until the closing quote; double quotes honor the
+ * escapes that can hide a closing quote (`\"`, `\\`) and drop a
+ * backslash-newline continuation. Unterminated spans run to the end of
+ * the command. ANSI-C `$'…'` quoting is treated as POSIX single quotes
+ * (no `\'` escapes) — accepted as rare.
+ */
+function readQuotedSpan(
+  command: string,
+  start: number,
+  quote: string,
+): { text: string; next: number } {
+  let text = "";
+  let i = start + 1;
+  while (i < command.length) {
+    const ch = command[i] ?? "";
+    if (quote === '"') {
+      const continued = lineContinuationLength(command, i);
+      if (continued > 0) {
+        i += continued;
+        continue;
+      }
+      if (ch === "\\" && i + 1 < command.length) {
+        const escaped = command[i + 1] ?? "";
+        if (escaped === '"' || escaped === "\\") {
+          text += escaped;
+          i += 2;
+          continue;
+        }
+      }
+    }
+    if (ch === quote) {
+      return { text, next: i + 1 };
+    }
+    text += ch;
+    i += 1;
+  }
+  return { text, next: command.length };
+}
+
+/**
+ * Tokenize a shell command for redirect analysis. Quotes may open mid-word
+ * (`--format='%H > x'`), so a quote is literal wherever it appears: quoted
+ * and escaped spans join the surrounding word and never become operators.
+ * Unquoted newlines are command boundaries (a `\n` separator token); known
+ * two-character operators stay paired and other operator characters stand
+ * alone, so glued redirects (`2>file`, `(echo x)>.env`) split into separate
+ * tokens. A backslash-newline continuation is removed like the shell does.
+ */
+function tokenizeShell(command: string): ShellToken[] {
+  const tokens: ShellToken[] = [];
+  let text = "";
+  let quoted = false;
+  let started = false;
+  const flush = (): void => {
+    if (started) {
+      tokens.push({ text, quoted });
+      text = "";
+      quoted = false;
+      started = false;
+    }
+  };
+  let i = 0;
+  while (i < command.length) {
+    const ch = command[i] ?? "";
+    if (ch === "'" || ch === '"') {
+      const span = readQuotedSpan(command, i, ch);
+      text += span.text;
+      quoted = true;
+      started = true;
+      i = span.next;
+      continue;
+    }
+    const continued = lineContinuationLength(command, i);
+    if (continued > 0) {
+      i += continued;
+      continue;
+    }
+    if (ch === "\\" && i + 1 < command.length) {
+      text += command[i + 1] ?? "";
+      quoted = true;
+      started = true;
+      i += 2;
+      continue;
+    }
+    if (ch === "\n" || ch === "\r") {
+      flush();
+      tokens.push({ text: "\n", quoted: false });
+      i += ch === "\r" && command[i + 1] === "\n" ? 2 : 1;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      flush();
+      i += 1;
+      continue;
+    }
+    if (/[;|&()!<>]/.test(ch)) {
+      flush();
+      const pair = ch + (command[i + 1] ?? "");
+      if (OPERATOR_PAIRS.has(pair)) {
+        tokens.push({ text: pair, quoted: false });
+        i += 2;
+        continue;
+      }
+      tokens.push({ text: ch, quoted: false });
+      i += 1;
+      continue;
+    }
+    text += ch;
+    started = true;
+    i += 1;
+  }
+  flush();
+  return tokens;
+}
+
+/**
  * Extract probable file-write targets from a shell command: filenames after
  * output redirections (`>`, `>>`, with optional fd/`&` prefixes, glued or
  * spaced) and operands of `tee` in command position. Heredocs (`<<`) and
  * herestrings (`<<<`) carry input, never a target, so they are ignored.
- * Token-based and deliberately over-collecting within a command tail: that
- * is harmless because callers only act on exact artifact matches, while a
- * false negative would reopen a write path. Quote-aware: quoted spans are
- * operands, never operators.
+ * Token-based and deliberately over-collecting within a command tail: a
+ * false negative would reopen a write path. Quote-aware wherever a quote
+ * appears — including glued mid-word (`--format='%H > x'`) — so quoted
+ * operators never become phantom targets (callers track every target as a
+ * changed file, not just exact artifact matches).
  */
 export function extractRedirectTargets(command: string): string[] {
   const targets: string[] = [];
@@ -138,27 +291,37 @@ export function extractRedirectTargets(command: string): string[] {
   const scannable = command.replace(HEREDOC_RE, "");
   // Operators and separators stay visible as tokens so `tee` is only
   // honored in command position (not inside quoted prose).
-  const tokens: ShellToken[] = [];
-  const tokenRe = /"([^"]*)"|'([^']*)'|&&|\|\||[;|&()!<>]+|[^\s;|&<>()!]+/g;
-  for (let m = tokenRe.exec(scannable); m !== null; m = tokenRe.exec(scannable)) {
-    tokens.push({ text: m[1] ?? m[2] ?? m[0], quoted: m[1] !== undefined || m[2] !== undefined });
-  }
+  const tokens = tokenizeShell(scannable);
   const collectOperands = (from: number): string[] => {
     const operands: string[] = [];
     for (let j = from; j < tokens.length; j++) {
-      const next = tokenText(tokens[j]);
-      if (isSeparator(next) || isBareRedirect(next)) break;
+      const nextToken = tokens[j];
+      if (nextToken === undefined) break;
+      if (isOperatorToken(nextToken)) break;
+      const next = tokenText(nextToken);
       if (!next.startsWith("-") && next !== "") operands.push(next);
     }
     return operands;
   };
+  const hasInPlaceFlag = (from: number): boolean => {
+    for (let j = from; j < tokens.length; j++) {
+      const nextToken = tokens[j];
+      if (nextToken === undefined || isOperatorToken(nextToken)) break;
+      const next = tokenText(nextToken);
+      if (next === "-i" || next === "--in-place" || /^-i./.test(next)) return true;
+    }
+    return false;
+  };
   for (let i = 0; i < tokens.length; i++) {
-    const token = tokenText(tokens[i]);
-    const quoted = tokens[i].quoted;
-    const prev = i === 0 ? "" : tokenText(tokens[i - 1]);
-    // Quoted spans are prose, never operators — but stay eligible as
-    // targets/operands below (e.g. `> "my file"`, `tee "a b"`).
-    const atCommand = !quoted && (i === 0 || isSeparator(prev) || isBareRedirect(prev));
+    const tokenInfo = tokens[i];
+    if (tokenInfo === undefined) continue;
+    const token = tokenText(tokenInfo);
+    const quoted = tokenInfo.quoted;
+    const prevInfo = i === 0 ? undefined : tokens[i - 1];
+    const prev = prevInfo === undefined ? "" : tokenText(prevInfo);
+    // Quoted spans are prose, never operators — but a quoted/escaped word in
+    // command position still executes (e.g. `\cp a .env`, `"tee" out.md`).
+    const atCommand = i === 0 || isOperatorToken(prevInfo);
     const base = cmdBase(token);
     if (base === "tee" && (atCommand || isWrapper(prev))) {
       // `tee` writes every non-flag operand that follows it.
@@ -174,15 +337,7 @@ export function extractRedirectTargets(command: string): string[] {
       if (pick !== undefined) targets.push(pick);
       continue;
     }
-    if (
-      atCommand &&
-      base === "sed" &&
-      tokens.some(
-        (t, k) =>
-          k > i &&
-          (tokenText(t) === "-i" || tokenText(t) === "--in-place" || /^-i./.test(tokenText(t))),
-      )
-    ) {
+    if (atCommand && base === "sed" && hasInPlaceFlag(i + 1)) {
       // First non-flag operand is the script; the rest are files.
       let skippedScript = false;
       for (const next of collectOperands(i + 1)) {
@@ -195,24 +350,9 @@ export function extractRedirectTargets(command: string): string[] {
       continue;
     }
     if (!quoted && isBareRedirect(token)) {
-      const next = tokens[i + 1];
-      const nextText = next === undefined ? "" : tokenText(next);
-      if (nextText !== "" && !isSeparator(nextText)) targets.push(nextText);
-      continue;
-    }
-    // Glued-form backstop: the tokenizer splits every glued operator
-    // (`2>file`, `>file`, `&>>file`) into bare-redirect + next-token, so
-    // this branch only fires on unforeseen token shapes — never on
-    // separators or quoted prose (see guards above). Exclude `<<`/`<<<`.
-    // Quoted spans never act as operators (prose like `->` is not a
-    // redirect), and separator tokens (`>&` in `2>&1`) carry no target —
-    // only real redirections name files.
-    if (!quoted && !isSeparator(token) && token.includes(">") && !token.includes("<")) {
-      const after = token
-        .replace(/^.*?(?:\d*>>?|&>>?)/, "")
-        .replace(/^["']|["']$/g, "")
-        .trim();
-      if (after !== "") targets.push(after);
+      const nextInfo = tokens[i + 1];
+      const nextText = nextInfo === undefined ? "" : tokenText(nextInfo);
+      if (nextText !== "" && !isOperatorToken(nextInfo)) targets.push(nextText);
     }
   }
   return targets;
