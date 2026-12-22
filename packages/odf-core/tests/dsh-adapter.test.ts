@@ -2285,6 +2285,37 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
+  it("gate steer carries the framework-owned notice source kind", async () => {
+    writeConfig(directory, "profile: standard\n");
+    const { ctx, captured } = stubContext();
+    apply(ctx);
+    writeFileSync(join(directory, "work.ts"), "export const y = 2;\n");
+    const postNext = async () => ({ kind: "accept" as const });
+    await captured.post?.(
+      { name: "write", arguments: { file_path: "work.ts" } },
+      { isError: false },
+      postNext,
+    );
+    const agent = { steer: vi.fn(), followup: vi.fn() };
+    await captured.stopping?.({ agent, turn: 1 });
+    const message = agent.steer.mock.calls[0]?.[0] as {
+      content: Array<{ text: string }>;
+      source: { kind: string; form?: string; summary?: string };
+    };
+    expect(message.source.kind).toBe("opencode-dev-framework");
+    expect(message.source.form).toBe("notice");
+    expect(message.source.summary).toBe("Completion gate blocked (block 1/3)");
+    expect(message.content[0].text).toContain("opencode-dev-framework completion gate");
+    // No steer seam: the followup fallback carries the same message source.
+    const fallback = { followup: vi.fn() };
+    await captured.stopping?.({ agent: fallback, turn: 1 });
+    const delivered = fallback.followup.mock.calls[0]?.[0] as {
+      source: { kind: string; form?: string };
+    };
+    expect(delivered.source.kind).toBe("opencode-dev-framework");
+    expect(delivered.source.form).toBe("notice");
+  });
+
   it("failed writes still track (gate sees partial applies)", async () => {
     writeConfig(directory, "profile: standard\n");
     writeFileSync(join(directory, "half.ts"), "export const z = 3;\n");

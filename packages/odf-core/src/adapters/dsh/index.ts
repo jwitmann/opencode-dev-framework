@@ -9,7 +9,8 @@
  *
  * Seams touched: `commands` (slash registration at load) and `subprocess`
  * (lint/format/gate execution). Events (`ctx.on`) and `ctx.logger` are
- * ambient on the verified DSH build (`0.2.2-rc.3`) and need no declaration —
+ * ambient on the verified DSH build (`0.3.0-rc.2`,
+ * `deepseek-harness@3c8592f541`) and need no declaration —
  * re-probe `inject` if a future host tightens seams.
  *
  * Directory: `ODF_WORKDIR` env override, else `process.cwd()`. No throw on
@@ -143,6 +144,16 @@ const ODF_CONSTITUTION_SECTION = "odf-constitution";
 const ODF_CONSTITUTION_ORDER = 550;
 
 /**
+ * Framework identity: the producer-owned `source.kind` for messages DSH
+ * renders as context (collapsed in Chat, hidden in dsh-tui chat) rather
+ * than as human prompts, and the name on structured denial info.
+ */
+const ODF_PLUGIN_ID = "opencode-dev-framework";
+
+/** Host bound on a `notice` source summary (collapsed-row account). */
+const NOTICE_SUMMARY_MAX_CHARS = 120;
+
+/**
  * Formatter attribution for DSH status surfaces: the adapter (not host
  * core) runs format-then-lint in post-execute. One site (the `df-status`
  * command) passes `formatOwner: "adapter"`; the agent-tool status path
@@ -156,8 +167,9 @@ const SUBPROCESS_GRACE_MS = 2000;
 // ---------------------------------------------------------------------------
 // Minimal structural DSH types (no DSH imports — core stays host-agnostic and
 // this adapter stays dependency-free). Shapes verified against
-// `deepseek-harness@39163dd` contracts (`PreToolDecision`/`PostToolDecision`,
-// `Agent` live face, `dsh-commands` registration).
+// `deepseek-harness@3c8592f541` (`0.3.0-rc.2`) contracts
+// (`PreToolDecision`/`PostToolDecision`, `Agent` live face,
+// `dsh-commands` registration).
 // ---------------------------------------------------------------------------
 
 export interface DshCollectedStream {
@@ -196,7 +208,12 @@ export interface DshLogger {
 export interface DshUserMessage {
   role: "user";
   content: Array<{ type: "text"; text: string }>;
-  source: { kind: string };
+  source: {
+    kind: string;
+    /** Host context presentation form (e.g. `notice`, which carries a `summary`). */
+    form?: string;
+    summary?: string;
+  };
   /**
    * Host session-event id. The host commits these messages as
    * user/message session events and its resume validator requires a
@@ -230,7 +247,7 @@ export interface DshToolErrorInfo {
 function odfInfo(
   code: "guard-deny" | "guard-error" | "preflight-deny" | "lint-block" | "child-artifact-deny",
 ): DshToolErrorInfo {
-  return { name: "opencode-dev-framework", code };
+  return { name: ODF_PLUGIN_ID, code };
 }
 
 export type DshPreDecision =
@@ -684,13 +701,32 @@ function toPreDecision(result: GuardResult, askAvailable: boolean): DshPreDecisi
   };
 }
 
-function dshUserMessage(text: string, kind = "user"): DshUserMessage {
+function dshUserMessage(
+  text: string,
+  source: DshUserMessage["source"] = { kind: "user" },
+): DshUserMessage {
   return {
     role: "user",
     content: [{ type: "text", text }],
-    source: { kind },
+    source,
     id: randomUUID(),
   };
+}
+
+/** Bound a `notice` summary to the host's 120-char collapsed-row limit. */
+function boundNoticeSummary(summary: string): string {
+  return summary.length <= NOTICE_SUMMARY_MAX_CHARS
+    ? summary
+    : `${summary.slice(0, NOTICE_SUMMARY_MAX_CHARS - 1)}…`;
+}
+
+/** One-line account for the gate steer's collapsed context row. */
+function gateNoticeSummary(verdict: CompletionVerdict): string {
+  const summary =
+    verdict.decision === "blocked"
+      ? `Completion gate blocked (block ${verdict.blockCount}/${verdict.maxBlocks})`
+      : "Completion gate blocked this turn";
+  return boundNoticeSummary(summary);
 }
 
 /** Warn when an apply_patch envelope carries no recognizable file headers. */
@@ -1766,10 +1802,9 @@ export function apply(ctx: DshContext): () => void {
       }
       if (reports.length > 0) {
         // Routine pass reports ride along as an additional context message.
-        // Plain default kind: DSH renders every injected message visibly —
-        // `source.kind` only changes the badge label, never visibility —
-        // so no kind value hides or collapses anything. Real findings still
-        // fail the call above via `block` feedback.
+        // They keep the default "user" kind (the gate steer is the one
+        // message that uses the framework-owned context kind); real
+        // findings still fail the call above via `block` feedback.
         return {
           ...decision,
           additionalContexts: [
@@ -2222,11 +2257,20 @@ export function apply(ctx: DshContext): () => void {
       // Plain text: DSH renders raw HTML literally, so no `<details>`
       // wrapper — it would show as tag litter. Verbosity is addressed at
       // the source (core review messages), not with markup.
+      // The steer carries the framework-owned source kind so DSH renders
+      // it as a context notice (collapsed in Chat; the quiet analogue of
+      // OpenCode's synthetic continuation) rather than a human prompt;
+      // content and wake behavior are unchanged.
       const steerFull = `${steerText}${specialistLine}`;
       const followup = dshUserMessage(
         steerFull.trim() === ""
           ? "opencode-dev-framework completion gate blocked you from finishing."
           : steerFull,
+        {
+          kind: ODF_PLUGIN_ID,
+          form: "notice",
+          summary: gateNoticeSummary(verdict),
+        },
       );
       try {
         // Single abort check immediately before steering: an abort landing
