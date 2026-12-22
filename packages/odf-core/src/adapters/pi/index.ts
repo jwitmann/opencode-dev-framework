@@ -1302,8 +1302,7 @@ export default function (pi: PiApi): void {
       }
       const paths = extractPiPaths(event.toolName, event.input);
       const command = extractPiCommand(event.toolName, event.input);
-      const shellTargets =
-        command === undefined ? [] : extractPiShellTargets(event.toolName, command);
+      const shellTargets = command === undefined ? [] : extractPiShellTargets(command);
       // Children never write the parent's review artifact. Not a
       // guardrail — it fires under `protect_off` too — so it sits above
       // both pre-flight and the guard tiers, where the specific duty
@@ -1436,8 +1435,7 @@ export default function (pi: PiApi): void {
       // config, never a stale in-memory one. Extraction stays inside
       // the fail-open try so a throwing envelope degrades as before.
       const command = extractPiCommand(event.toolName, event.input);
-      const shellTargets =
-        command === undefined ? [] : extractPiShellTargets(event.toolName, command);
+      const shellTargets = command === undefined ? [] : extractPiShellTargets(command);
       const paths = [...new Set([...extractPiPaths(event.toolName, event.input), ...shellTargets])];
       if (paths.length === 0) {
         return undefined;

@@ -16,7 +16,6 @@ import {
   extractPiCommand,
   extractPiPaths,
   extractPiShellTargets,
-  extractPowerShellTargets,
   hasParentToolCall,
   isPiChildProcess,
   isPiChildSession,
@@ -717,17 +716,10 @@ describe("pi adapter slice 2: pre-flight and guardrails", () => {
     expect(absolute?.block).toBe(true);
   });
 
-  it("denies dangerous shell commands on bash and powershell", async () => {
+  it("denies dangerous shell commands on bash", async () => {
     const dir = isolatedDir("profile: standard\n");
     const bash = await guard(dir, "s-1", toolCallEvent("bash", { command: "rm -rf /tmp/x" }));
     expect(bash?.block).toBe(true);
-    const powershell = await guard(
-      dir,
-      "s-1",
-      toolCallEvent("powershell", { command: "git push origin main" }),
-    );
-    expect(powershell?.block).toBe(true);
-    expect(powershell?.reason ?? "").toContain("git push");
   });
 
   it("warns and allows under advisory, abstains when off", async () => {
@@ -954,42 +946,6 @@ describe("pi adapter slice 2: pre-flight and guardrails", () => {
     expect(allowed).toBeUndefined();
   });
 
-  it("guards PowerShell cmdlet writes, not just redirections", async () => {
-    const dir = isolatedDir("profile: standard\n");
-    // `>` redirection in PowerShell still goes through the shared parser.
-    const redirected = await guard(
-      dir,
-      "s-1",
-      toolCallEvent("powershell", { command: "echo hi > .env" }),
-    );
-    expect(redirected?.block).toBe(true);
-    // Cmdlet writes carry no redirect operator: positional and named.
-    for (const command of [
-      "Set-Content .env 'x'",
-      'Set-Content -Path .env -Value "x"',
-      "Out-File -FilePath .env -InputObject x",
-      '"x" | Out-File .env',
-      "Copy-Item notes.txt .env",
-    ]) {
-      const blocked = await guard(dir, "s-1", toolCallEvent("powershell", { command }));
-      expect(blocked?.block).toBe(true);
-    }
-    // Unprotected cmdlet targets pass, as does a copy whose destination
-    // is unprotected (the source read is not a write).
-    const allowed = await guard(
-      dir,
-      "s-1",
-      toolCallEvent("powershell", { command: "Set-Content notes.txt 'x'" }),
-    );
-    expect(allowed).toBeUndefined();
-    const copyOut = await guard(
-      dir,
-      "s-1",
-      toolCallEvent("powershell", { command: "Copy-Item .env notes.txt" }),
-    );
-    expect(copyOut).toBeUndefined();
-  });
-
   it("denies nested review-artifact writes with explicit parent evidence", async () => {
     const dir = isolatedDir("profile: standard\n");
     const nested = await guard(
@@ -1109,7 +1065,7 @@ describe("pi extract helpers", () => {
     expect(extractPiPaths("write", { path: "" })).toEqual([]);
     expect(extractPiPaths("frobnicate", { path: ".env" })).toEqual([]);
     expect(extractPiCommand("bash", { command: "ls" })).toBe("ls");
-    expect(extractPiCommand("powershell", { command: "ls" })).toBe("ls");
+    expect(extractPiCommand("powershell", { command: "ls" })).toBeUndefined();
     expect(extractPiCommand("write", { path: "a.ts" })).toBeUndefined();
     expect(extractPiCommand("bash", null)).toBeUndefined();
     expect(extractPiCommand("bash", { command: "" })).toBeUndefined();
@@ -1123,24 +1079,9 @@ describe("pi extract helpers", () => {
     expect(hasParentToolCall({ parentToolCallId: 42 })).toBe(false);
   });
 
-  it("extracts PowerShell cmdlet targets and shell-target unions", () => {
-    expect(extractPowerShellTargets("Set-Content .env 'x'")).toEqual([".env"]);
-    expect(extractPowerShellTargets('Set-Content -Path .env -Value "x"')).toEqual([".env"]);
-    expect(extractPowerShellTargets("Out-File -FilePath out.txt -InputObject x")).toEqual([
-      "out.txt",
-    ]);
-    expect(extractPowerShellTargets('"x" | Out-File .env')).toEqual([".env"]);
-    expect(extractPowerShellTargets("Copy-Item a.txt b.txt")).toEqual(["b.txt"]);
-    expect(extractPowerShellTargets("Copy-Item -Destination b.txt -Path a.txt")).toEqual(["b.txt"]);
-    // Quoted cmdlet names are prose, not commands; switches take values.
-    expect(extractPowerShellTargets('echo "Set-Content .env"')).toEqual([]);
-    expect(extractPowerShellTargets("Set-Content -Value x")).toEqual([]);
-    // The union keeps POSIX redirection for both shells and adds cmdlet
-    // operands for PowerShell only.
-    expect(extractPiShellTargets("bash", "echo hi > .env")).toEqual([".env"]);
-    expect(extractPiShellTargets("powershell", "echo hi > .env")).toEqual([".env"]);
-    expect(extractPiShellTargets("powershell", "Set-Content .env 'x'")).toEqual([".env"]);
-    expect(extractPiShellTargets("bash", "Set-Content .env 'x'")).toEqual([]);
+  it("extracts shell redirect targets", () => {
+    expect(extractPiShellTargets("echo hi > .env")).toEqual([".env"]);
+    expect(extractPiShellTargets("Set-Content .env 'x'")).toEqual([]);
   });
 
   it("imports no OpenCode or DSH adapter code", () => {
