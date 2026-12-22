@@ -149,13 +149,20 @@ always passed as an explicit `--model` flag — never the backend default.
    tag is the record: a pushed tag means the loop passed — there is no
    receipts file to maintain.
 
-Last live-checked: `v1.25.0` / `odf-attribution-v0.6.0` candidate tree
-(2026-12-14 — pinned `kimi-code-plan-global/kimi-for-coding`, no
-substitution; the agent gated itself with `dev_framework_verify`, so the
-milestones were review-FAIL → test-FAIL → PASS and `gate-counters`
-recorded the final `pass` only (`13:42:59` local log entry,
-`outcome: pass`, `review: present`). Continuation wiring unchanged by
-that release — `git log v1.24.0..HEAD -- packages/odf-core/src/adapters/opencode/ packages/odf-core/src/core/run-hooks.ts`
+Last live-checked: `v1.30.0` candidate tree `05cfb26`
+(2026-12-22 — pinned `kimi-code-plan-global/kimi-for-coding`, no
+substitution; the release touched `protect.ts`/`harness.ts`, so the
+check was due. The agent gated itself with `dev_framework_verify` and
+observed review/test FAIL → FAIL → PASS (`--standalone` required); the
+only change it made was repairing the generated red `.dev-framework.yml`.
+The previous recorded check was at `v1.25.0` / `odf-attribution-v0.6.0`
+candidate tree (2026-12-14 — pinned
+`kimi-code-plan-global/kimi-for-coding`, no substitution; the agent
+gated itself with `dev_framework_verify`, so the milestones were
+review-FAIL → test-FAIL → PASS and `gate-counters` recorded the final
+`pass` only (`13:42:59` local log entry, `outcome: pass`,
+`review: present`). Continuation wiring unchanged by that release —
+`git log v1.24.0..HEAD -- packages/odf-core/src/adapters/opencode/ packages/odf-core/src/core/run-hooks.ts`
 is empty. The previous full block sequence was proven at `v1.23.0`
 (2026-12-13, `opencode-go/muse-ember-1.1-free` substituted for the
 quota-blocked pinned model, `--standalone` required). The next live
