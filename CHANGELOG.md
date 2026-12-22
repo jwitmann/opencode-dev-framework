@@ -6,6 +6,17 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [v1.29.0] - 2026-12-22
+
+### Fixes
+
+- render gate steer as framework context, pin 0.3.0-rc.2 ([`f34a7fc`](https://github.com/jwitmann/opencode-dev-framework/commit/f34a7fc7e7f67b1fc000b4c7cc1f084dc54c86f3))
+
+### Documentation
+
+- record gate-steer context presentation ([`78fc238`](https://github.com/jwitmann/opencode-dev-framework/commit/78fc238691e5fe972de21e9ff796477d89847c4d))
+- record Effect adoption re-check ([`c15e925`](https://github.com/jwitmann/opencode-dev-framework/commit/c15e925e39d56d4fbd6a7423e82702256cf67db6))
+
 ## [v1.28.0] - 2026-12-16
 
 ### Features
