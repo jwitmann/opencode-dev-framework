@@ -6,6 +6,16 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [v1.30.2] - 2026-12-23
+
+### Fixes
+
+- stop Pi, DSH, and test temp-directory leaks ([`cc7ee26`](https://github.com/jwitmann/opencode-dev-framework/commit/cc7ee26d5ae9941b3330187f5b8779982e1ea6e0))
+
+### Documentation
+
+- refresh AGENTS.md layout tree paths and drop stale version pins ([`d15b88c`](https://github.com/jwitmann/opencode-dev-framework/commit/d15b88c02670be22fb4be9c26b724523539409b5))
+
 ## [v1.30.1] - 2026-12-22
 
 ### Fixes
