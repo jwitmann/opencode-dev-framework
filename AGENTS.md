@@ -184,11 +184,11 @@ opencode-dev-framework/          # npm-workspaces monorepo (plan 42)
 │   │   │       ├── index.ts    # default extension factory + Pi registration
 │   │   │       └── extract.ts  # Pi-envelope → core guard inputs (pure)
 │   │   ├── tui.tsx             # TUI plugin (Plugin.define via @opencode/plugin/tui, slot+keymap.layer)
-│   │   ├── bin/df              # df init / profile / status / version CLI
+│   │   ├── bin/df              # df init / profile / status / doctor / version / install-dsh CLI
 │   │   ├── templates/          # Project scaffolding templates (.opencode/ inside)
 │   │   ├── rules/              # Bundled constitution (numbered, loaded sorted)
 │   │   └── tests/              # Core unit tests
-│   └── package.json            # name `opencode-dev-framework`, version 1.21.0
+│   └── package.json            # name `opencode-dev-framework` (version lives in package.json and v* tags)
 ├── packages/odf-attribution/      # Attribution companion (published as `opencode-dev-framework-attribution`)
 │   ├── src/
 │   │   ├── index.ts            # Hookless plugin entry (registers translators)
@@ -198,11 +198,14 @@ opencode-dev-framework/          # npm-workspaces monorepo (plan 42)
 │   │   ├── adapters/           # Host registration adapters (dsh, pi)
 │   │   └── init/               # Producer init flows (semgrep/tsc/eslint/manual) + shared skeleton
 │   ├── tests/                  # Translator + seam + build-artifact smoke tests
-│   ├── docs/                   # Semgrep recipe + worked baseline session
-│   └── package.json            # name `opencode-dev-framework-attribution`, version 0.3.0
+│   ├── docs/                   # Producer recipe + Semgrep gate and error-enforcement docs
+│   └── package.json            # name `opencode-dev-framework-attribution` (version lives in package.json and odf-attribution-v* tags)
 ├── examples/               # Example project configs (repo root, not shipped)
-│   └── go-service/
-├── docs/plans/             # Implementation plans
+│   ├── go-service/
+│   ├── node-service/
+│   ├── python-service/
+│   └── hardening/
+├── docs/plans/             # Numbered implementation plans (00–53) and living notes
 │   ├── 00-restart-brief.md
 │   ├── 01-master-plan.md
 │   ├── 02-architecture.md
@@ -211,7 +214,8 @@ opencode-dev-framework/          # npm-workspaces monorepo (plan 42)
 │   ├── 05-implementation-checklist.md
 │   ├── 06-testing-strategy.md
 │   ├── 07-publishing.md
-│   └── 08-notes.md
+│   ├── 08-notes.md         # Living notes and incident log
+│   └── …                   # Plans 09–53
 ├── package.json
 ├── tsconfig.base.json
 └── README.md
