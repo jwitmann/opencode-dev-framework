@@ -149,25 +149,48 @@ always passed as an explicit `--model` flag — never the backend default.
    tag is the record: a pushed tag means the loop passed — there is no
    receipts file to maintain.
 
-Last live-checked: `v1.30.0` candidate tree `05cfb26`
-(2026-12-22 — pinned `kimi-code-plan-global/kimi-for-coding`, no
-substitution; the release touched `protect.ts`/`harness.ts`, so the
-check was due. The agent gated itself with `dev_framework_verify` and
-observed review/test FAIL → FAIL → PASS (`--standalone` required); the
-only change it made was repairing the generated red `.dev-framework.yml`.
-The previous recorded check was at `v1.25.0` / `odf-attribution-v0.6.0`
-candidate tree (2026-12-14 — pinned
-`kimi-code-plan-global/kimi-for-coding`, no substitution; the agent
-gated itself with `dev_framework_verify`, so the milestones were
-review-FAIL → test-FAIL → PASS and `gate-counters` recorded the final
-`pass` only (`13:42:59` local log entry, `outcome: pass`,
-`review: present`). Continuation wiring unchanged by that release —
-`git log v1.24.0..HEAD -- packages/odf-core/src/adapters/opencode/ packages/odf-core/src/core/run-hooks.ts`
-is empty. The previous full block sequence was proven at `v1.23.0`
-(2026-12-13, `opencode-go/muse-ember-1.1-free` substituted for the
-quota-blocked pinned model, `--standalone` required). The next live
-check is due when loop code changes or after three skipped releases,
-whichever comes first.
+Last live-checked: `v1.30.2` candidate tree `d15b88c` (2026-12-23,
+OpenCode `v2.6.7`, pinned `kimi-code-plan-global/kimi-for-coding`, no
+substitution; `runtime-status.ts` changed since `v1.30.0`, so the
+loop-code trigger applied). Ran the exact printed `opencode run
+--standalone --model kimi-code-plan-global/kimi-for-coding --agent build`
+command in `/tmp/odf-live-check` (session log
+`/tmp/opencode/live-check-v1.30.2.log`). The agent gated itself with
+`dev_framework_verify` and observed review+test FAIL → test FAIL →
+PASS (rewrote `.dev-framework/review.md` fresh after editing
+`.dev-framework.yml` and before the passing call; its only config edit
+was `test: "false"` → `test: "true"`). `gate-counters` recorded the
+final `pass` (`2026-12-23T15:17:45.819Z`, session
+`ses_d5c862494ffeWKijgsTIFg0SiX`, `review: "present"`) in
+`~/.local/share/opencode-dev-framework/opencode-dev-framework.log`.
+Idle continuation and skipped milestones were not re-proven (self-gated
+run, per step 4 above); sufficient here because continuation wiring is
+unchanged since `v1.30.0` (`git diff v1.30.0..d15b88c` on `gate.ts`,
+`harness.ts`, `run-hooks.ts` under `packages/odf-core/src/core/` and
+`adapters/opencode/index.ts` under `packages/odf-core/src/` is empty).
+
+Previous recorded checks:
+
+- `v1.30.0` candidate `05cfb26` (2026-12-22 — pinned
+  `kimi-code-plan-global/kimi-for-coding`, no substitution; release
+  touched `protect.ts`/`harness.ts`, so the check was due. Agent gated
+  itself with `dev_framework_verify` and observed review/test FAIL →
+  FAIL → PASS (`--standalone` required); its only change was repairing
+  the generated red `.dev-framework.yml`).
+- `v1.25.0` / `odf-attribution-v0.6.0` candidate (2026-12-14 — pinned
+  `kimi-code-plan-global/kimi-for-coding`, no substitution; agent gated
+  itself with `dev_framework_verify`, milestones review-FAIL → test-FAIL
+  → PASS, `gate-counters` recorded the final `pass` only (`13:42:59`
+  local log entry, `outcome: pass`, `review: present`). Continuation
+  wiring unchanged by that release (`git log v1.24.0..HEAD --` on
+  `packages/odf-core/src/adapters/opencode/` and
+  `packages/odf-core/src/core/run-hooks.ts` is empty).
+- `v1.23.0` (2026-12-13): the previous full block sequence was proven
+  with `opencode-go/muse-ember-1.1-free` substituted for the
+  quota-blocked pinned model (`--standalone` required).
+
+The next live check is due when loop code changes or after three skipped
+releases, whichever comes first.
 
 A run that does not complete the loop fails the release: fix the product
 first, then re-run the check. A red condition the agent cannot satisfy
