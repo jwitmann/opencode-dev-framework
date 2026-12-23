@@ -41,7 +41,13 @@ describe("df-init-* registration is unconditional (all adapters)", () => {
     directory = mkdtempSync(join(tmpdir(), "df-init-registration-"));
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    // Dynamic import after setup()'s vi.resetModules() resolves the same
+    // runtime-status module instance (and pendingSnapshots map) the
+    // adapters dynamically imported; a static import would drain a
+    // pre-reset module copy whose pending set is always empty.
+    const { drainRuntimeStatusWrites } = await import("../src/core/runtime-status.js");
+    await drainRuntimeStatusWrites();
     rmSync(directory, { recursive: true, force: true });
   });
 
@@ -159,7 +165,7 @@ describe("df-init-* registration is unconditional (all adapters)", () => {
         },
         on: () => () => {},
       };
-      const dispose = (apply as (context: unknown) => () => void)(ctx as never);
+      const dispose = (apply as (context: unknown) => () => Promise<void>)(ctx as never);
       const find = (name: string) => {
         const def = registered.find((entry) => entry.name === name);
         if (def === undefined) throw new Error(`command not registered: ${name}`);
@@ -175,7 +181,7 @@ describe("df-init-* registration is unconditional (all adapters)", () => {
 
     it("registers all four df-init-* commands with an empty flow registry", async () => {
       const { registered, dispose } = await setup();
-      dispose();
+      await dispose();
       expect(registered.map((def) => def.name)).toContain("df-init");
       for (const producer of PRODUCERS) {
         expect(registered.map((def) => def.name)).toContain(initName(producer));
@@ -190,7 +196,7 @@ describe("df-init-* registration is unconditional (all adapters)", () => {
         agent: { followup },
         rawInput: "",
       });
-      dispose();
+      await dispose();
       expect(decision.kind).toBe("success");
       expect(followup).toHaveBeenCalledTimes(1);
       expect(JSON.stringify(followup.mock.calls[0]?.[0] ?? "")).toContain("STUB-RAN-semgrep");
@@ -204,7 +210,7 @@ describe("df-init-* registration is unconditional (all adapters)", () => {
         agent: { followup },
         rawInput: "",
       });
-      dispose();
+      await dispose();
       expect(decision.kind).toBe("success");
       expect(followup).toHaveBeenCalledTimes(1);
       const text = JSON.stringify(followup.mock.calls[0]?.[0] ?? "");

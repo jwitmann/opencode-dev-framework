@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import plugin from "../src/adapters/opencode/index";
 import { clearConfigCache } from "../src/core/config";
+import { drainRuntimeStatusWrites } from "../src/core/runtime-status";
 
 // Hermetic stub: no child process ever spawns from this file. `setup()`
 // hardwires the real spawner (src/index.ts `run: runCommand`), so without
@@ -39,8 +40,9 @@ describe("issue #1: teardown must not brick tool calls", () => {
     writeFileSync(join(directory, ".opencode-dev-framework.yml"), "profile: standard\n");
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     clearConfigCache();
+    await drainRuntimeStatusWrites();
     rmSync(directory, { recursive: true, force: true });
     vi.restoreAllMocks();
   });

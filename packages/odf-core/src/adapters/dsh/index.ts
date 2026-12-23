@@ -100,7 +100,7 @@ import {
   setFallbackLog,
   stampRuntimeStatus,
 } from "../../core/run-hooks.js";
-import { readRuntimeStatus } from "../../core/runtime-status.js";
+import { drainRuntimeStatusWrites, readRuntimeStatus } from "../../core/runtime-status.js";
 import {
   canonicalReviewConfig,
   computeSpecialistSignature,
@@ -1130,15 +1130,17 @@ function enteringMessageText(message: unknown): string | null {
  * broken config keeps the previous live generation (the early return
  * touches nothing): a failed reload must not kill live gates.
  *
- * Returns a dispose closure (synchronous mirror of the OpenCode setup
- * teardown: nothing to await or unregister, only the ownership guard):
- * `ctx.on` returns void, so listeners cannot be unregistered — every
+ * Returns a dispose closure: synchronous ownership/section cleanup
+ * (`ctx.on` returns void, so listeners cannot be unregistered — every
  * listener instead no-ops when it is no longer the live generation
  * (`getActiveState() !== state` → pass through), and dispose clears the
- * singleton only when it is still ours (reload race). Call it on host
- * teardown/HMR re-apply so a stale generation never double-enforces.
+ * singleton only when it is still ours), then awaits
+ * `drainRuntimeStatusWrites` before resolving so removing the project
+ * directory never races a landing snapshot write (mirrors OpenCode
+ * dispose and Pi `session_shutdown`). Call it on host teardown/HMR
+ * re-apply so a stale generation never double-enforces.
  */
-export function apply(ctx: DshContext): () => void {
+export function apply(ctx: DshContext): () => Promise<void> {
   const directory = resolveDshDirectory();
   let log: LogFn = getFallbackLog();
   try {
@@ -1159,7 +1161,9 @@ export function apply(ctx: DshContext): () => void {
       "error",
       `loadConfig(${directory}) failed: ${(error as Error)?.message ?? error} — ODF gates disabled`,
     );
-    return () => {};
+    return async () => {
+      await drainRuntimeStatusWrites(directory);
+    };
   }
   const run = runOverSubprocess(ctx, directory);
   const blockCounts = new Map<string, number>();
@@ -3046,7 +3050,7 @@ export function apply(ctx: DshContext): () => void {
   // admitted generation; a turn-stopping gate that settles after teardown
   // drops its stamp, spawn, and steer at the post-gate generation re-check
   // instead.
-  return () => {
+  return async () => {
     try {
       disposeConstitutionSection?.();
     } catch {
@@ -3055,5 +3059,10 @@ export function apply(ctx: DshContext): () => void {
     if (getActiveState() === state) {
       setActiveState(null);
     }
+    // Drain in-flight runtime snapshot writes (the mount stamp is
+    // fire-and-forget) so callers removing the project dir after awaiting
+    // dispose never race a landing mkdir/writeFile. Sync callers that do
+    // not await still get immediate ownership/section cleanup above.
+    await drainRuntimeStatusWrites(state.directory);
   };
 }

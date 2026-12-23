@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -18,26 +18,6 @@ const HEADER = [
   "",
 ].join("\n");
 
-function makeProfile(patchBody: string | null, manifest?: unknown): string {
-  const home = mkdtempSync(join(tmpdir(), "odf-install-dsh-"));
-  const dir = join(home, "profiles", "probe");
-  mkdirSync(dir, { recursive: true });
-  if (patchBody !== null) {
-    writeFileSync(join(dir, "cordis.patch.yml"), patchBody, "utf8");
-  }
-  writeFileSync(
-    join(dir, "package.json"),
-    JSON.stringify(
-      manifest ?? {
-        name: "dsh-profile-probe",
-        dependencies: { "opencode-dev-framework": "^1.0.0" },
-      },
-    ),
-    "utf8",
-  );
-  return home;
-}
-
 function dumpWithRegistry(): { stdout: string; stderr: string; exitCode: number } {
   return {
     stdout: "- id: dsh-tui-agent-preset-registry\n  name: '@deepseek-ai/dsh-agent-preset-registry'",
@@ -55,6 +35,28 @@ function dumpWithoutRegistry(): { stdout: string; stderr: string; exitCode: numb
 }
 
 describe("install-dsh", () => {
+  const tempHomes: string[] = [];
+  function makeProfile(patchBody: string | null, manifest?: unknown): string {
+    const home = mkdtempSync(join(tmpdir(), "odf-install-dsh-"));
+    tempHomes.push(home);
+    const dir = join(home, "profiles", "probe");
+    mkdirSync(dir, { recursive: true });
+    if (patchBody !== null) {
+      writeFileSync(join(dir, "cordis.patch.yml"), patchBody, "utf8");
+    }
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify(
+        manifest ?? {
+          name: "dsh-profile-probe",
+          dependencies: { "opencode-dev-framework": "^1.0.0" },
+        },
+      ),
+      "utf8",
+    );
+    return home;
+  }
+
   it("appends a managed block, preserving user comments and entries", async () => {
     const foreign = '- id: llm-pi-ai\n  name: "@deepseek-ai/dsh-llm-pi-ai"\n';
     const home = makeProfile(`${HEADER}${foreign}`);
@@ -167,6 +169,7 @@ describe("install-dsh", () => {
 
   it("errors on a missing profile directory", async () => {
     const home = mkdtempSync(join(tmpdir(), "odf-install-dsh-empty-"));
+    tempHomes.push(home);
     await expect(
       installDshProfile({ profile: "nope", dshHome: home, run: vi.fn() }),
     ).rejects.toThrow(/profile directory not found/);
@@ -203,6 +206,9 @@ describe("install-dsh", () => {
   });
 
   afterEach(() => {
+    for (const home of tempHomes.splice(0)) {
+      rmSync(home, { recursive: true, force: true });
+    }
     vi.restoreAllMocks();
   });
 });

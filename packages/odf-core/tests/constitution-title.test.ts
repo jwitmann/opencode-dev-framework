@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import plugin from "../src/adapters/opencode/index";
 import { clearConfigCache } from "../src/core/config";
+import { drainRuntimeStatusWrites } from "../src/core/runtime-status";
 
 describe("constitution injection on title hook (Phase 22)", () => {
   let directory: string;
@@ -14,8 +15,9 @@ describe("constitution injection on title hook (Phase 22)", () => {
     writeFileSync(join(directory, ".opencode-dev-framework.yml"), "profile: standard\n");
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     clearConfigCache();
+    await drainRuntimeStatusWrites();
     rmSync(directory, { recursive: true, force: true });
     vi.restoreAllMocks();
   });

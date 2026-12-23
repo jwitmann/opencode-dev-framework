@@ -178,20 +178,19 @@ export function isPiChildProcess(env: NodeJS.ProcessEnv = process.env): boolean 
 export const PI_CHILD_SESSION_PREFIX = "odf-reviewer-";
 
 /**
- * Marker file the dispatcher drops in each reviewer child's session
- * dir (role propagation that survives process boundaries without an
- * env channel). The child reads its own session dir, so no cross-
- * session state is shared.
+ * Optional marker file for manual/legacy session-dir children (read as
+ * a role fallback only when a non-empty session dir is present).
+ * Dispatched reviewers run `--no-session` with no session dir and carry
+ * their role in the session-id prefix instead.
  */
 export const PI_CHILD_MARKER_FILE = "odf-reviewer-child.json";
 
 /**
- * Whether a session id names a dispatched reviewer child (the second
- * role-propagation channel next to `isPiChildProcess`). The dispatcher
- * spawns children with `--session-id odf-reviewer-<kind>-…` in an
- * isolated session dir, so the child reads its own marked identity —
- * no environment passing required (the `ctx.exec` transport has no
- * env channel).
+ * Whether a session id names a dispatched reviewer child (primary role
+ * channel next to `isPiChildProcess`). The dispatcher spawns children
+ * with `--no-session --session-id odf-reviewer-<kind>-…`, so the child
+ * reads its own session id — no environment passing or marker file
+ * required (the `ctx.exec` transport has no env channel).
  */
 export function isPiChildSession(sessionId: string): boolean {
   return sessionId.startsWith(PI_CHILD_SESSION_PREFIX);

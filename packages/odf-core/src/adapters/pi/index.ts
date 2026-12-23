@@ -35,7 +35,6 @@
  */
 
 import { existsSync, promises as fsPromises } from "node:fs";
-import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import {
   getInitFlow,
@@ -2046,13 +2045,13 @@ export default function (pi: PiApi): void {
 
   /**
    * Full child-identity resolution: env flag (manual/debug override),
-   * then the dispatched session-id prefix, then the role-marker file
-   * the dispatcher drops in each reviewer child's own session dir.
-   * The marker is the only channel that survives process boundaries
-   * (the exec transport has no env), so it is the load-bearing backup
-   * when the host mangles the session id. Absent everything reads as
-   * top-level: a degraded identity still gates rather than silently
-   * standing down. Never throws.
+   * then the dispatched session-id prefix, then an optional role-marker
+   * file when the host reports a non-empty session dir (manual/legacy
+   * session-dir children; dispatched reviewers run `--no-session` so
+   * `getSessionDir()` is empty and the session-id prefix carries the role
+   * across the process boundary). Absent everything reads as top-level:
+   * a degraded identity still gates rather than silently standing down.
+   * Never throws.
    */
   async function resolvePiChild(ctx: PiExtensionContext): Promise<boolean> {
     try {
@@ -2104,7 +2103,7 @@ export default function (pi: PiApi): void {
     return null;
   }
 
-  /** Monotonic child-session stem (avoids reusing one directory twice). */
+  /** Monotonic child-session counter (keeps spawned session ids unique). */
   let childCounter = 0;
 
   /** Degraded-identity dispatch generations: every unknown-session call differs. */
@@ -2112,12 +2111,14 @@ export default function (pi: PiApi): void {
 
   /**
    * Run one read-only reviewer as an isolated `pi` subprocess (JSON
-   * mode, ephemeral session in a disposable dir, read/search tools
-   * only) and return its folded finding line. Never throws: every
-   * failure mode — missing model already excluded by the caller,
-   * spawn error, timeout/abort, nonzero exit, unparseable output —
+   * mode, `--no-session` in-memory session — never persisted to disk —
+   * read/search tools only) and return its folded finding line. Never
+   * throws: every failure mode — missing model already excluded by the
+   * caller, spawn error, timeout/abort, nonzero exit, unparseable output —
    * becomes a loud status line so the parent still continues instead
-   * of wedging on a reviewer.
+   * of wedging on a reviewer. Because no session dir or marker file is
+   * ever created, a killed/timed-out child or a crashed parent cannot
+   * leak `odf-pi-child-*` directories into the OS temp dir.
    */
   async function spawnSpecialist(input: {
     state: HookState;
@@ -2140,36 +2141,6 @@ export default function (pi: PiApi): void {
       input;
     const stamp = `${Date.now().toString(36)}-${process.pid.toString(36)}-${childCounter++}`;
     const childSessionId = `${PI_CHILD_SESSION_PREFIX}${kind}-${stamp}`;
-    const childSessionDir = join(tmpdir(), `odf-pi-child-${stamp}`);
-    // Disposable session dir (plan 33 WP-15): every settled path removes
-    // it — success and settled failures alike. The killed path deliberately
-    // skips cleanup: the adapter-side watchdog may have fired while the
-    // host-owned child is still alive, and removing a live child's dir is
-    // never worth the reclaimed temp space.
-    const cleanupChildDir = async (): Promise<void> => {
-      try {
-        await fsPromises.rm(childSessionDir, { recursive: true, force: true });
-      } catch {
-        // Disposable by design; the OS temp cleaner reclaims strays.
-      }
-    };
-    // Role marker for the child to recognize itself with (see
-    // `resolvePiChild`): the session id is the primary channel, this
-    // file the backup for hosts that mangle it. Best-effort — a
-    // missing marker only loses the backup, never blocks the review.
-    try {
-      await fsPromises.mkdir(childSessionDir, { recursive: true });
-      await fsPromises.writeFile(
-        join(childSessionDir, PI_CHILD_MARKER_FILE),
-        JSON.stringify({ version: 1, parentSession: sessionId, kind, depth: 1 }),
-        "utf8",
-      );
-    } catch (error) {
-      await safeLog(state, "warn", `specialist session dir unavailable: ${String(error)}`, {
-        sessionID: sessionId,
-        kind,
-      });
-    }
     const prompt =
       `${brief}\n\nYou are an ODF specialist reviewer child process ` +
       `(child session ${childSessionId}, parent session ${sessionId}). ` +
@@ -2185,8 +2156,7 @@ export default function (pi: PiApi): void {
       "--mode",
       "json",
       "-p",
-      "--session-dir",
-      childSessionDir,
+      "--no-session",
       "--session-id",
       childSessionId,
       "--model",
@@ -2223,8 +2193,6 @@ export default function (pi: PiApi): void {
       await safeLog(state, "warn", `specialist spawn failed (${kind}): ${String(error)}`, {
         sessionID: sessionId,
       });
-      // No child started, but the session dir was already created.
-      await cleanupChildDir();
       return {
         line: `- [${kind}] unavailable (spawn failed): perform this review inline.`,
         ok: false,
@@ -2237,12 +2205,9 @@ export default function (pi: PiApi): void {
       await safeLog(state, "warn", `specialist timed out or aborted (${kind})`, {
         sessionID: sessionId,
       });
-      // Deliberately no cleanup (plan 33 review hardening): a kill proves
-      // neither death nor whose arm won. The watchdog may have fired while
-      // the host-owned child is still alive, and a host transport may
-      // ignore the abort signal entirely — removing a live child's session
-      // dir is never worth the reclaimed temp space. OS temp reclamation
-      // is the backstop; the killed-keeps-dir test pins this choice.
+      // `--no-session` keeps the child's session in memory only: even when
+      // a watchdog races a still-live host child, there is no session dir
+      // on disk to leak or to pull out from under it.
       return {
         line: `- [${kind}] unavailable (timed out or aborted): perform this review inline.`,
         ok: false,
@@ -2254,7 +2219,6 @@ export default function (pi: PiApi): void {
         sessionID: sessionId,
         stderr: detail,
       });
-      await cleanupChildDir();
       return {
         line: `- [${kind}] unavailable (exit ${result.code}${detail !== "" ? `: ${detail}` : ""}): perform this review inline.`,
         ok: false,
@@ -2267,15 +2231,12 @@ export default function (pi: PiApi): void {
         sessionID: sessionId,
         stdout: excerpt,
       });
-      await cleanupChildDir();
       return {
         line: `- [${kind}] finished with no parseable findings: perform this review inline.`,
         ok: false,
       };
     }
-    const folded = `- [${kind}] ${capFinding(findings)}`;
-    await cleanupChildDir();
-    return { line: folded, ok: true };
+    return { line: `- [${kind}] ${capFinding(findings)}`, ok: true };
   }
 
   /**

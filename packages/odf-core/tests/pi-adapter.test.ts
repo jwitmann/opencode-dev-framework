@@ -51,7 +51,7 @@ import { clearConfigCache } from "../src/core/config";
 import { type LintOutcome, lintBlockLines } from "../src/core/lint";
 import { loadConstitution } from "../src/core/rules";
 import { getActiveState, reloadConfigIfChanged, setActiveState } from "../src/core/run-hooks";
-import { readRuntimeStatus } from "../src/core/runtime-status";
+import { drainRuntimeStatusWrites, readRuntimeStatus } from "../src/core/runtime-status";
 
 const coreFallbackCalls = vi.hoisted(() => [] as string[][]);
 
@@ -328,7 +328,10 @@ describe("pi adapter slice 1: lifecycle, constitution, duties", () => {
     extraDirs = [];
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    // Drain fire-and-forget snapshot writes BEFORE removing temp dirs so a
+    // late mkdir/writeFile cannot recreate a deleted fixture on disk.
+    await drainRuntimeStatusWrites();
     for (const dir of [directory, ...extraDirs]) {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -460,6 +463,7 @@ describe("pi adapter slice 1: lifecycle, constitution, duties", () => {
       await handlers.before_agent_start?.(offEvent, ctx);
       expect(offEvent.systemPromptOptions.sections).toEqual({});
     } finally {
+      await drainRuntimeStatusWrites();
       rmSync(offDir, { recursive: true, force: true });
     }
 
@@ -471,6 +475,7 @@ describe("pi adapter slice 1: lifecycle, constitution, duties", () => {
       await handlers.before_agent_start?.(advEvent, ctx);
       expect(typeof advEvent.systemPromptOptions.sections[PI_CONSTITUTION_SECTION]).toBe("string");
     } finally {
+      await drainRuntimeStatusWrites();
       rmSync(advDir, { recursive: true, force: true });
     }
   });
@@ -598,6 +603,7 @@ describe("pi adapter slice 1: lifecycle, constitution, duties", () => {
       await handlers.before_agent_start?.(recovered, ctxA);
       expect(PI_CONSTITUTION_SECTION in recovered.systemPromptOptions.sections).toBe(true);
     } finally {
+      await drainRuntimeStatusWrites();
       rmSync(dirB, { recursive: true, force: true });
     }
   });
@@ -639,7 +645,8 @@ describe("pi adapter slice 2: pre-flight and guardrails", () => {
     extraDirs = [];
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await drainRuntimeStatusWrites();
     for (const dir of extraDirs) {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -1101,7 +1108,8 @@ describe("pi adapter slice 3: tracking and post-edit format/lint", () => {
     extraDirs = [];
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await drainRuntimeStatusWrites();
     for (const dir of extraDirs) {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -1730,7 +1738,8 @@ describe("pi adapter slice 4: settlement gate", () => {
     extraDirs = [];
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await drainRuntimeStatusWrites();
     for (const dir of extraDirs) {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -2213,7 +2222,8 @@ describe("pi adapter slice 5: tools and human commands", () => {
     extraDirs = [];
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await drainRuntimeStatusWrites();
     for (const dir of extraDirs) {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -2902,7 +2912,8 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
     extraDirs = [];
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await drainRuntimeStatusWrites();
     for (const dir of extraDirs) {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -2929,6 +2940,7 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
     } finally {
       if (prev === undefined) delete process.env.TMPDIR;
       else process.env.TMPDIR = prev;
+      await drainRuntimeStatusWrites();
       rmSync(root, { recursive: true, force: true });
     }
   }
@@ -3056,6 +3068,10 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
         `^${PI_CHILD_SESSION_PREFIX}(pattern-guardian|style-enforcer|code-reviewer)-`,
       );
       expect(String(call.args[idIndex + 1])).toMatch(idPattern);
+      expect(isPiChildSession(String(call.args[idIndex + 1]))).toBe(true);
+      // Ephemeral in-memory session: never persisted to a temp dir.
+      expect(call.args).toContain("--no-session");
+      expect(call.args).not.toContain("--session-dir");
       // Wall-clock budget travels with every spawn; the combined
       // settlement signal (plan 33 WP-13.2) is live, not pre-aborted.
       expect(call.options?.cwd).toBe(dir);
@@ -3238,53 +3254,58 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
     expect(spawned.filter((call) => call.args.includes("--mode"))).toHaveLength(6);
   });
 
-  it("cleans the scratch dir on settled nonzero/unparseable failures (plan 33 WP-15)", async () => {
+  it("passes --no-session and creates no scratch dir on any outcome", async () => {
     await withPrivateTmpDir(async () => {
       const before = new Set(readdirSync(tmpdir()));
-      const leaked = () =>
+      const childScratchDirs = () =>
         readdirSync(tmpdir()).filter(
           (name) => name.startsWith("odf-pi-child-") && !before.has(name),
         );
-      // Nonzero exit: the child reaped, so its disposable dir goes too.
-      const failingDir = isolatedDir("profile: standard\n");
-      const failing = await mountSlice6(failingDir, "s-1", {
-        model: { provider: "kimi-coding", id: "kimi-for-coding" },
-        piResult: { stdout: "", stderr: "boom", code: 1, killed: false },
-      });
-      trackFile("a.ts", failingDir);
-      expect((await failing.settle(settleEvent()))?.continue).toBe(true);
-      expect(leaked()).toEqual([]);
-      // Unparseable output: settled (nothing to wait for), so clean too.
-      const garbledDir = isolatedDir("profile: standard\n");
-      const garbled = await mountSlice6(garbledDir, "s-1", {
-        model: { provider: "kimi-coding", id: "kimi-for-coding" },
-        piResult: { stdout: "not json\n", stderr: "", code: 0, killed: false },
-      });
-      trackFile("a.ts", garbledDir);
-      expect((await garbled.settle(settleEvent()))?.continue).toBe(true);
-      expect(leaked()).toEqual([]);
-    });
-  });
-
-  it("keeps the scratch dir on killed runs (watchdog may outrun a live child)", async () => {
-    await withPrivateTmpDir(async () => {
-      const before = new Set(readdirSync(tmpdir()));
-      const dir = isolatedDir("profile: standard\n");
-      const harness = await mountSlice6(dir, "s-1", {
-        model: { provider: "kimi-coding", id: "kimi-for-coding" },
-        piResult: { stdout: "", stderr: "", code: 0, killed: true },
-      });
-      trackFile("a.ts", dir);
-      await harness.settle(settleEvent());
-      const leaked = readdirSync(tmpdir()).filter(
-        (name) => name.startsWith("odf-pi-child-") && !before.has(name),
-      );
-      // Pinned constraint: a kill may be the watchdog firing while the
-      // host-owned child is still alive — never remove a live child's dir.
-      expect(leaked).toHaveLength(3);
-      for (const name of leaked) {
-        rmSync(join(tmpdir(), name), { recursive: true, force: true });
+      const cases: Array<{
+        label: string;
+        result?: { stdout: string; stderr: string; code: number; killed: boolean };
+        throws?: Error;
+      }> = [
+        {
+          label: "success",
+          result: { stdout: piJsonStdout(["clean review"]), stderr: "", code: 0, killed: false },
+        },
+        {
+          label: "nonzero exit",
+          result: { stdout: "", stderr: "boom", code: 1, killed: false },
+        },
+        {
+          label: "unparseable output",
+          result: { stdout: "not json\n", stderr: "", code: 0, killed: false },
+        },
+        {
+          label: "killed/timeout (previously leaked 3 dirs per block)",
+          result: { stdout: "", stderr: "", code: 0, killed: true },
+        },
+        { label: "spawn throw", throws: new Error("spawn pi ENOENT") },
+      ];
+      for (const entry of cases) {
+        const dir = isolatedDir("profile: standard\n");
+        const harness = await mountSlice6(dir, "s-1", {
+          model: { provider: "kimi-coding", id: "kimi-for-coding" },
+          ...(entry.result !== undefined ? { piResult: entry.result } : {}),
+          ...(entry.throws !== undefined ? { piThrows: entry.throws } : {}),
+        });
+        trackFile("a.ts", dir);
+        expect((await harness.settle(settleEvent()))?.continue, entry.label).toBe(true);
+        expect(childScratchDirs(), entry.label).toEqual([]);
+        // --no-session keeps Pi's session in memory; the session-id prefix
+        // carries child identity without any on-disk marker file.
+        const calls = harness.spawned.filter((call) => call.args.includes("--mode"));
+        expect(calls, entry.label).toHaveLength(3);
+        for (const call of calls) {
+          expect(call.args, entry.label).toContain("--no-session");
+          expect(call.args, entry.label).not.toContain("--session-dir");
+          const id = String(call.args[call.args.indexOf("--session-id") + 1]);
+          expect(isPiChildSession(id), entry.label).toBe(true);
+        }
       }
+      expect(childScratchDirs()).toEqual([]);
     });
   });
 
@@ -3848,6 +3869,7 @@ describe("pi adapter slice 6: specialist subprocess dispatch", () => {
       };
       expect(String(denial.content[0]?.text ?? "")).toContain("report findings back as text");
     } finally {
+      await drainRuntimeStatusWrites();
       rmSync(markerDir, { recursive: true, force: true });
     }
   });
@@ -3861,7 +3883,8 @@ describe("pi adapter: exec transport (Pi 1.7 layout)", () => {
     extraDirs = [];
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await drainRuntimeStatusWrites();
     for (const dir of extraDirs) {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -3970,7 +3993,8 @@ describe("pi session isolation and ownership", () => {
     extraDirs = [];
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await drainRuntimeStatusWrites();
     for (const dir of extraDirs) {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -4519,7 +4543,8 @@ describe("pi adapter slice 7: verified goal (/df-goal)", () => {
     directory = mkdtempSync(join(tmpdir(), "odf-pi-goal-"));
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await drainRuntimeStatusWrites();
     rmSync(directory, { recursive: true, force: true });
     clearConfigCache();
     setActiveState(null);
@@ -4777,6 +4802,7 @@ describe("pi adapter slice 7: verified goal (/df-goal)", () => {
         ),
       ).toBe(false);
     } finally {
+      await drainRuntimeStatusWrites();
       rmSync(dir2, { recursive: true, force: true });
     }
   });

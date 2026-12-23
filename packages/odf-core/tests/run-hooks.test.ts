@@ -14,7 +14,7 @@ import {
   runPerEditLint,
   stampRuntimeStatus,
 } from "../src/core/run-hooks";
-import { readRuntimeStatus } from "../src/core/runtime-status";
+import { drainRuntimeStatusWrites, readRuntimeStatus } from "../src/core/runtime-status";
 import { snapshotEnforceable } from "../src/core/weakening";
 
 /**
@@ -75,7 +75,8 @@ describe("ensurePrecommitProbed", () => {
     directory = mkdtempSync(join(tmpdir(), "odf-probe-"));
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await drainRuntimeStatusWrites();
     rmSync(directory, { recursive: true, force: true });
     vi.restoreAllMocks();
   });
@@ -191,7 +192,8 @@ describe("stampRuntimeStatus ordering (plan 33 WP-09.3)", () => {
     directory = mkdtempSync(join(tmpdir(), "odf-stamp-"));
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await drainRuntimeStatusWrites();
     rmSync(directory, { recursive: true, force: true });
   });
 

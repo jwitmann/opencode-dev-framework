@@ -2334,6 +2334,9 @@ Conditional/measure-first dispositions (go/no-go):
 - WP-14 killed-path scratch dirs: documented choice — a kill proves neither
   death nor winner (watchdog may outrun a live child; host may ignore
   abort), so settled-failure cleanup skips the killed path by design.
+  **Superseded 2026-12-23:** Pi reviewer dispatch now passes `--no-session`
+  instead of `--session-dir`, so no scratch dir or `.jsonl` transcript is
+  ever created on disk on any path (killed or settled).
 - WP-05 direct-command docs: verified — `docs/user/configuration.md`
   carries the portability limits (entrypoint/POSIX/layout/verify-your-path).
 
@@ -2355,6 +2358,10 @@ event). A re-apply with a broken config keeps the previous live
 generation — the early return touches nothing, and the load-failure path
 returns a no-op closure. Three fail-sensitive pins (dispose pins plus a
 mid-gate generation-replacement pin) fail without the change.
+**Superseded in part 2026-12-23:** dispose now returns `Promise<void>`
+and awaits `drainRuntimeStatusWrites` after the synchronous cleanup,
+and the load-failure closure also drains (see the 2026-12-23 temp-leak
+section below).
 
 ## Ops: rebuild-while-serving races plugin load (2026-12-11)
 
@@ -2513,6 +2520,85 @@ path (second way to do a thing), invites severity-shopping to keep
 green, and spends the notice channel's credibility. Producer
 severities belong in producer flags (`--error` today), never ODF
 config. Stays dead unless a concrete case overcomes all of that.
+
+## Temp directory leak incident — `odf-*` / `df-*` accumulation in `/tmp` (2026-12-23)
+
+A user reported wiping ~69 GB of temp directories named `odf-dsh-*`,
+`odf-pi-*`, `df-*`, and `odf-pi-child-*` (with hundreds of thousands of
+entries still left in `/tmp` afterward, breaking `ls /tmp/*` with
+`Argument list too long`). None of these prefixes belong to OpenCode;
+all three sources were ODF:
+
+1. **Snapshot resurrection race in unit tests (~430k tiny dirs):**
+   `stampRuntimeStatus` is fire-and-forget (`checkTemplateUpdates` scan
+   then `writeRuntimeStatus` `mkdir(recursive)` + `writeFile`). Test
+   suites that removed their `mkdtemp` project dir in `afterEach` or
+   `finally` without awaiting `drainRuntimeStatusWrites()` or plugin
+   dispose deleted the dir, then the in-flight write recreated
+   `<dir>/.dev-framework/` and wrote `runtime-status.json` (~230 bytes
+   of JSON, ~12 KB ext4 block allocation per dir). Commit `a2b8e54`
+   (2026-12-15) fixed suites that `await cleanup()` in `afterEach`;
+   suites using bare `rmSync` kept leaking (`pi-adapter.test.ts`,
+   `dsh-adapter.test.ts`, `child-sessions.test.ts`, and
+   `init-commands-registration.test.ts`).
+2. **Runtime Pi reviewer scratch dirs on killed runs:**
+   `spawnSpecialist` created one `tmpdir()/odf-pi-child-*` per reviewer
+   child (3 per review-block, holding real `.jsonl` session transcripts)
+   and passed it as `--session-dir`, deliberately keeping it on
+   `result.killed` (WP-14) — and any parent crash/exit mid-dispatch also
+   leaked them. Fixed by passing `--no-session` (in-memory
+   `SessionManager` with explicit `--session-id` prefix identity) and
+   removing scratch-dir creation, marker writing, and retention
+   branches entirely.
+3. **Plain never-removed test temp dirs:**
+   `child-sessions.test.ts` `df-child-log-*` (log dir never
+   tracked/removed), `install-dsh.test.ts` `odf-install-dsh-*` and
+   `odf-install-dsh-empty-*` (no `rmSync` at all), and
+   `dsh-adapter.test.ts` `odf-child-guard-*` (describe-scope dir with no
+   `afterAll`).
+
+Fixes landed: every suite named above now removes every directory it
+creates, and stamping suites `await drainRuntimeStatusWrites()` before
+removing (`dsh-adapter` `afterAll` included). `writeRuntimeStatusInner`
+stats `directory` before `mkdir` and skips writing if the root no longer
+exists (never resurrects a deleted project dir even if a caller forgot
+to drain); DSH `apply()` dispose now returns `Promise<void>` and awaits
+`drainRuntimeStatusWrites` (ownership/section cleanup stays synchronous
+before the first `await`, matching OpenCode and Pi teardown drains).
+
+Bounded / non-`/tmp` paths checked during the audit (not leaks, listed so
+future audits don't re-suspect them):
+
+- `logger.ts` default log is under XDG/`~/.local/share` (5 MB cap + 1
+  backup = ≤10 MB; `tmpdir()` fallback only when `homedir()` is null).
+- `.dev-framework/backup/` keeps a single replaced update backup.
+- `.dev-framework/gate-output/<run>/` tails (≤8 KB/step) prune runs
+  older than 1 h on each failing-step capture — pruning runs only on
+  failure capture, so the last failing batch (<1 h worth of failures,
+  project-local and gitignored) remains until the next failing capture.
+- `scripts/mutation-check.sh` caches a fixed Stryker install at
+  `/tmp/stryker-pkgs` (one-time `node_modules`, `cleanTempDir: true`).
+- `scripts/live-check-setup.sh` creates one manual git worktree at
+  `/tmp/odf-live-check` and refuses to overwrite; removal is the manual
+  `git worktree remove --force` step printed by the script.
+- `/tmp/semgrep-*`, `/tmp/semgrep-tr-rules-*`, and Semgrep MCP
+  `semgrep_scan_*`/`semgrep_ast_*` are **Semgrep's own** temp files, not
+  ODF scanner outputs (attribution reads producer stdout in memory and
+  never writes scanner files). Verified 2026-12-23 in installed Semgrep
+  1.189.0 (pipx venv `~/.local/pipx/venvs/semgrep/`, under
+  `lib/python3.13/site-packages/semgrep/`):
+  `rule_lang.py:745-746` and `dependency_aware_rule.py:474-475` call
+  `os.remove` in `finally`, and `mcp/server.py` calls `shutil.rmtree` in
+  `finally` at `:913-916`, `:974-977`, `:1110-1113`, and `:1158-1161`, so
+  normal exits and `SIGINT` clean them. They are orphaned only when
+  Semgrep dies by `SIGTERM`/`SIGKILL` mid-run (Python's default `SIGTERM`
+  skips `finally`; e.g. a gate timeout `SIGTERM` from `core/host.ts` or
+  an OOM kill). Left as Semgrep's contract — user decision 2026-12-23
+  ("nothing we can do" on Semgrep itself; `host.ts` timeout signaling
+  unchanged).
+
+Already-leaked directories from before the fix are not auto-deleted by
+ODF; cleaning old `/tmp` leftovers is a user-run cleanup command.
 
 ## References
 

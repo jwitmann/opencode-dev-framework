@@ -81,7 +81,7 @@ files.
 | Completion gate | `agent_before_settle` + one `custom_message` entry, `continue: true` | **Bounded continuation**: a red verdict appends one `odf-completion-gate` entry (`display: false`) and requests exactly one more provider request; PASS or stand-down adds nothing. Other extensions' entries and continuation proposals are preserved. Never gates on `agent_end`; aborted runs skip the boundary. Live: missing-review block continued the turn — three specialist children ran, findings folded, agent wrote the review, PASS. Budget: `max_blocks: 1` with an always-red check stood down loudly after one block; the agent correctly refused to weaken the gate to pass it. |
 | Warn tier | allow + warn log on every hook | Advisory never blocks by construction. Live: `.env` append allowed under `profile: advisory`, gate reported problems without blocking. Warn log lines state the write was allowed with a warning; only deny lines say "blocked". |
 | Kill switch | profile `off` skips everything; `protect_off` stands down guardrails only | Live: under `off`, handlers abstained (startup/shutdown logs only; commands/tools stay registered). Pre-flight, lint, and the gate still fire under `protect_off`. |
-| Specialist dispatch | reviewer subprocesses at review-blocks | On review-blocks (review missing/stale; commands green or deferred-unknown) the adapter spawns one isolated `pi --mode json` child per kind (`pattern-guardian`, `style-enforcer`, `code-reviewer`) with `--tools` restricted to `read,grep,find,ls`, a session-id + marker role file, an explicit model, and a timeout watchdog; their closing text folds into the continuation exactly once per gate signature. Deferred blocks carry the unknown-command-status caveat into the continuation. Gate-blocks (red tree) dispatch nothing. Live: all three ran, cleanup removed their scratch dirs, one `[should-fix]` (leftover probe comments) resolved by rebuttal with evidence, gate PASS. No model, spawn failure, timeout, or nonzero exit degrades to inline review, loudly. Aborted rounds do not consume the content-aware reuse key; a later live block dispatches fresh reviewers. |
+| Specialist dispatch | reviewer subprocesses at review-blocks | On review-blocks (review missing/stale; commands green or deferred-unknown) the adapter spawns one isolated `pi --mode json` child per kind (`pattern-guardian`, `style-enforcer`, `code-reviewer`) with `--no-session` (in-memory session, never persisted to disk — no session dir, `.jsonl` transcript, or scratch dir to leak on timeout/kill), `--session-id` prefixed `odf-reviewer-…` (carries child role identity across the process boundary so children never run gate tools, without a marker file), `--tools` restricted to `read,grep,find,ls`, an explicit model, and a timeout watchdog; their closing text folds into the continuation exactly once per gate signature. Deferred blocks carry the unknown-command-status caveat into the continuation. Gate-blocks (red tree) dispatch nothing. Live on Pi 1.7.0 (prior `--session-dir` scratch-dir build): all three ran, cleanup removed their scratch dirs, one `[should-fix]` (leftover probe comments) resolved by rebuttal with evidence, gate PASS. `--no-session` verified 2026-12-23 against local `pi-harness` (`@earendil-works/pi-coding-agent` 1.11.0, commit `d9f5a45b3`: `packages/coding-agent/src/cli/args.ts`, `packages/coding-agent/src/main.ts` `SessionManager.inMemory` with `id: parsed.sessionId`, and `packages/coding-agent/src/core/session-manager.ts` `sessionDir = ""` when `persist` is false) and unit tests (`pi-adapter.test.ts` asserts `--no-session` and zero `odf-pi-child-*` dirs across success/nonzero/unparseable/killed/spawn-throw); a live Pi matrix run on the `--no-session` build is still owed. No model, spawn failure, timeout, or nonzero exit degrades to inline review, loudly. Aborted rounds do not consume the content-aware reuse key; a later live block dispatches fresh reviewers. |
 | Unchanged tree / abort | settle skip | No changed files → gate skips without running checks. Aborted runs never reach the boundary. Live-proven both. |
 
 The [adapter comparison](enforcement.md#harness-differences) lives alongside
@@ -123,7 +123,8 @@ following covers Pi registration and rendering only.
   invocation outright. See [verified goals](verified-goals.md#pi-status)
   and [Plan 30](../plans/30-pi-goal-integration.md).
 - **Child sessions**: the settlement gate skips Pi child sessions
-  (session-id + marker role evidence); children owe no review duty,
+  (session-id prefix for dispatched children; env flag or marker file
+  for manual/legacy runs); children owe no review duty,
   cannot invoke gate tools, and cannot write the parent's review
   artifact (deny + redirect, unit-pinned).
 
@@ -190,4 +191,6 @@ nothing user-real touched. Sessions `01a226fc…` (R1), `01a226fe…` (R-B),
 11. Package install, list, load, `update --extensions`, and removal in a
     disposable home; new processes pick up the current build.
 12. Specialist subprocess dispatch (three read-only children, findings
-    folded once, scratch dirs cleaned, PASS).
+    folded once, PASS — recorded on the prior scratch-dir build; current
+    dispatch uses `--no-session` and creates no scratch dirs, see the
+    table above).

@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { extractDshCommand, extractDshPaths } from "../src/adapters/dsh/extract";
 import {
   apply,
@@ -32,6 +32,7 @@ import {
   guardErrorDecision,
 } from "../src/core/protect";
 import { getActiveState, reloadConfigIfChanged } from "../src/core/run-hooks";
+import { drainRuntimeStatusWrites, trackSnapshotTask } from "../src/core/runtime-status.js";
 
 const artifactReadCounts = vi.hoisted(() => ({ count: 0 }));
 
@@ -453,13 +454,14 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     process.env.ODF_WORKDIR = directory;
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     if (savedEnv === undefined) {
       delete process.env.ODF_WORKDIR;
     } else {
       process.env.ODF_WORKDIR = savedEnv;
     }
     clearConfigCache();
+    await drainRuntimeStatusWrites();
     rmSync(directory, { recursive: true, force: true });
   });
 
@@ -500,7 +502,10 @@ describe("DSH adapter (plan 25 slice 4)", () => {
         allowNext,
       );
       expect(live.kind).toBe("deny");
-      dispose();
+      const disposed = dispose();
+      // Sync half still runs immediately for non-awaiting callers.
+      expect(getActiveState()).toBeNull();
+      await disposed;
       // Every listener passes through instead of enforcing with dead state.
       const pre = await captured.pre(
         { name: "bash", arguments: { command: "rm -rf /tmp/x" } },
@@ -520,6 +525,32 @@ describe("DSH adapter (plan 25 slice 4)", () => {
       expect(step).toEqual({ kind: "enter", messages: [] });
       await captured.stopping?.({ agent: {}, turn: 1 });
       expect(spawned).toEqual([]);
+    });
+
+    it("dispose drains in-flight snapshot writes before resolving", async () => {
+      writeConfig(directory, "profile: standard\n");
+      const { ctx } = stubContext();
+      const dispose = apply(ctx);
+      // Track a held task on the same per-directory map drainRuntimeStatusWrites
+      // awaits, then prove dispose stays pending until we release it.
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      trackSnapshotTask(directory, held);
+      let disposeDone = false;
+      const disposing = Promise.resolve(dispose()).then(() => {
+        disposeDone = true;
+      });
+      try {
+        // Flush microtasks up to dispose's drain await (no fixed sleep).
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(disposeDone).toBe(false);
+      } finally {
+        release();
+        await disposing;
+      }
+      expect(disposeDone).toBe(true);
     });
 
     it("re-apply supersedes: old listeners pass through, new listeners enforce", async () => {
@@ -3222,13 +3253,14 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
     process.env.ODF_WORKDIR = directory;
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     if (savedEnv === undefined) {
       delete process.env.ODF_WORKDIR;
     } else {
       process.env.ODF_WORKDIR = savedEnv;
     }
     clearConfigCache();
+    await drainRuntimeStatusWrites();
     rmSync(directory, { recursive: true, force: true });
   });
 
@@ -4312,6 +4344,11 @@ describe("child tool guard (hardening: investigation-only by construction)", () 
     } else {
       process.env.ODF_WORKDIR = savedEnv;
     }
+  });
+
+  afterAll(async () => {
+    await drainRuntimeStatusWrites(directory);
+    rmSync(directory, { recursive: true, force: true });
   });
 
   function childExec() {

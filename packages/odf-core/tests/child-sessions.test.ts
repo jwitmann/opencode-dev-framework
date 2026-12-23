@@ -241,6 +241,7 @@ describe("isReviewArtifact", () => {
 
 describe("child sessions never touch the parent review artifact", () => {
   let directory: string;
+  let logDir: string;
   let logFile: string;
   let priorLogFile: string | undefined;
 
@@ -249,15 +250,18 @@ describe("child sessions never touch the parent review artifact", () => {
     resetRegistry();
     directory = mkdtempSync(join(tmpdir(), "df-child-"));
     writeFileSync(join(directory, ".opencode-dev-framework.yml"), "profile: standard\n");
-    logFile = join(mkdtempSync(join(tmpdir(), "df-child-log-")), "test.log");
+    logDir = mkdtempSync(join(tmpdir(), "df-child-log-"));
+    logFile = join(logDir, "test.log");
     priorLogFile = process.env.OPENCODE_DEV_FRAMEWORK_LOG_FILE;
     process.env.OPENCODE_DEV_FRAMEWORK_LOG_FILE = logFile;
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     clearConfigCache();
     resetRegistry();
+    await drainRuntimeStatusWrites();
     rmSync(directory, { recursive: true, force: true });
+    rmSync(logDir, { recursive: true, force: true });
     if (priorLogFile === undefined) {
       delete process.env.OPENCODE_DEV_FRAMEWORK_LOG_FILE;
     } else {

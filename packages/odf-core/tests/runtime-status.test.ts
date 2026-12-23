@@ -1,8 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderRuntimeStatus, renderRuntimeStatusLine } from "../src/core/format-status";
+import { stampRuntimeStatus } from "../src/core/run-hooks";
 import {
   claimSnapshotGeneration,
   drainRuntimeStatusWrites,
@@ -44,14 +45,32 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 
+/** Bounded wait so a cross-directory blocking regression fails fast and still runs `finally`. */
+async function bounded<T>(work: Promise<T>, ms = 2000): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`timed out after ${ms}ms`)), ms);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 describe("runtime status snapshot", () => {
   let dir: string;
 
   beforeEach(() => {
+    fileWrites.gate = null;
     dir = mkdtempSync(join(tmpdir(), "df-runtime-"));
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    fileWrites.gate = null;
+    await drainRuntimeStatusWrites();
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -274,8 +293,9 @@ describe("runtime status snapshot", () => {
   it("serializes per directory without blocking other directories", async () => {
     fileWrites.count = 0;
     const other = mkdtempSync(join(tmpdir(), "df-runtime-other-"));
+    let release: () => void = () => {};
+    let gated: Promise<void> = Promise.resolve();
     try {
-      let release!: () => void;
       const held = new Promise<void>((resolve) => {
         release = resolve;
       });
@@ -287,7 +307,7 @@ describe("runtime status snapshot", () => {
         }
       };
       const partial = { idleHookVia: "experimental.idle", continuation: "armed" } as const;
-      const gated = writeRuntimeStatus(dir, partial, claimSnapshotGeneration(dir));
+      gated = writeRuntimeStatus(dir, partial, claimSnapshotGeneration(dir));
       // The gated write has started once its file write is attempted.
       const started = Date.now();
       while (fileWrites.count === 0) {
@@ -296,22 +316,28 @@ describe("runtime status snapshot", () => {
         }
         await new Promise((resolve) => setTimeout(resolve, 5));
       }
-      await writeRuntimeStatus(other, partial, claimSnapshotGeneration(other));
+      await bounded(writeRuntimeStatus(other, partial, claimSnapshotGeneration(other)));
       expect((await readRuntimeStatus(other))?.continuation).toBe("armed");
       release();
       await gated;
       expect((await readRuntimeStatus(dir))?.continuation).toBe("armed");
     } finally {
+      // Always release parked writes BEFORE drain or rmSync: an unreleased
+      // promise stays in pendingSnapshots and would hang afterEach drain.
+      release();
       fileWrites.gate = null;
+      await Promise.allSettled([gated]);
       rmSync(other, { recursive: true, force: true });
     }
   });
 
   it("drainRuntimeStatusWrites waits for in-flight writes, scoped per directory", async () => {
     const other = mkdtempSync(join(tmpdir(), "df-runtime-drain-"));
+    let release: () => void = () => {};
+    let pending: Promise<void> = Promise.resolve();
+    let draining: Promise<void> = Promise.resolve();
     try {
       fileWrites.count = 0;
-      let release!: () => void;
       const held = new Promise<void>((resolve) => {
         release = resolve;
       });
@@ -324,7 +350,7 @@ describe("runtime status snapshot", () => {
         }
       };
       const partial = { idleHookVia: "experimental.idle", continuation: "armed" } as const;
-      const pending = writeRuntimeStatus(dir, partial, claimSnapshotGeneration(dir));
+      pending = writeRuntimeStatus(dir, partial, claimSnapshotGeneration(dir));
       // The write has started once its file write is attempted.
       const started = Date.now();
       while (fileWrites.count === 0) {
@@ -334,7 +360,7 @@ describe("runtime status snapshot", () => {
         await new Promise((resolve) => setTimeout(resolve, 5));
       }
       let drained = false;
-      const draining = drainRuntimeStatusWrites(dir).then(() => {
+      draining = drainRuntimeStatusWrites(dir).then(() => {
         drained = true;
       });
       for (let i = 0; i < 10 && !drained; i++) {
@@ -342,16 +368,18 @@ describe("runtime status snapshot", () => {
       }
       expect(drained).toBe(false);
       // Other directories drain independently while this one is held.
-      await writeRuntimeStatus(other, partial, claimSnapshotGeneration(other));
+      await bounded(writeRuntimeStatus(other, partial, claimSnapshotGeneration(other)));
       expect((await readRuntimeStatus(other))?.continuation).toBe("armed");
-      await drainRuntimeStatusWrites(other);
+      await bounded(drainRuntimeStatusWrites(other));
       release();
       await draining;
       expect(drained).toBe(true);
       await pending;
       expect((await readRuntimeStatus(dir))?.continuation).toBe("armed");
     } finally {
+      release();
       fileWrites.gate = null;
+      await Promise.allSettled([pending, draining]);
       rmSync(other, { recursive: true, force: true });
     }
   });
@@ -359,6 +387,23 @@ describe("runtime status snapshot", () => {
   it("drainRuntimeStatusWrites resolves immediately when nothing is outstanding", async () => {
     await drainRuntimeStatusWrites(dir);
     await drainRuntimeStatusWrites();
+  });
+
+  it("writeRuntimeStatus never recreates a deleted project directory", async () => {
+    const gone = mkdtempSync(join(tmpdir(), "df-runtime-gone-"));
+    rmSync(gone, { recursive: true, force: true });
+    const writesBefore = fileWrites.count;
+    await writeRuntimeStatus(gone, { idleHookVia: "experimental.idle", continuation: "armed" });
+    expect(fileWrites.count).toBe(writesBefore);
+    expect(existsSync(gone)).toBe(false);
+  });
+
+  it("stampRuntimeStatus removed before its write lands never resurrects the directory", async () => {
+    const gone = mkdtempSync(join(tmpdir(), "df-runtime-removed-"));
+    stampRuntimeStatus(gone, "experimental.idle", "armed");
+    rmSync(gone, { recursive: true, force: true });
+    await drainRuntimeStatusWrites(gone);
+    expect(existsSync(gone)).toBe(false);
   });
 });
 

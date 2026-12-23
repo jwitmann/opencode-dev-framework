@@ -1740,3 +1740,52 @@ per ODF convention — executability stays the trial's job. Four new
 `detect.test.ts` contracts, all red-proven by stash; per-file
 formatter/linter-binary rows (ktlint, tflint, stylua…) deliberately
 out of scope — that is per-extension territory, not project detection.
+
+## Phase 66 — Temp directory leak fixes (DONE 2026-12-23)
+
+User report of ~4M leaked test dirs (`odf-*`, `df-*`, `df-child-log-*`,
+`odf-pi-child-*` and `pi-sessions`) filling `/tmp` and the system disk.
+Root causes verified against source and Pi v1.11.0/v1.8.0 sources;
+`semgrep-*` files confirmed to be Semgrep 1.189.0's own `tempfile.NamedTemporaryFile`
+cleanup on normal exit (left behind only when SIGKILLed mid-scan — out
+of ODF scope per user).
+
+- [x] 66.1 Pi specialist sessions in memory (`adapters/pi/index.ts`):
+  dispatch passes `--no-session` instead of `--session-dir <scratch>`
+  plus a marker file and `cleanupChildDir` (`finally` was skipped on SIGKILL, and
+  tests that don't invoke disposal left dirs too). Child identity now
+  comes from `--session-id` with `PI_CHILD_SESSION_PREFIX` (canonical
+  UUID stays under 36 chars); `PI_CHILD_MARKER_FILE` fallback retained
+  for non-empty session dirs only. Verified against Pi 1.11.0 `d9f5a45b3`
+  and v1.8.0 sources (`--no-session` creates in-memory session manager,
+  writes no session files); live Pi dispatch run still owed (noted in
+  `docs/user/pi.md` and `docs/plans/08-notes.md`).
+- [x] 66.2 Snapshot write never resurrects a deleted project root
+  (`core/runtime-status.ts`): `writeRuntimeStatusInner` `stat`s the
+  directory before `mkdir(..., { recursive: true })` and skips when the
+  root is gone or not a directory. Closed the narrow race where a
+  fire-and-forget `stampRuntimeStatus` passed the async `stat` check,
+  then test cleanup `rmSync`ed the dir, then `mkdir(recursive)` recreated
+  it with a `.dev-framework/` child after `afterEach`.
+- [x] 66.3 DSH dispose drains runtime status writes (`adapters/dsh/index.ts`):
+  `apply()` dispose returns `Promise<void>` (including broken-config
+  early return), runs synchronous section/ownership cleanup first, then
+  awaits `drainRuntimeStatusWrites` — matching OpenCode dispose and Pi
+  `session_shutdown`.
+- [x] 66.4 Test cleanups and regression tests: every temp-dir `afterEach`
+  and `try/finally` that previously `rmSync`ed without draining now
+  awaits `drainRuntimeStatusWrites()` first (`pi-adapter`, `dsh-adapter`
+  incl. `odf-child-guard` `afterAll` and `try/finally` dispose, `child-sessions`
+  `logDir` cleanup, `constitution-title`, `teardown`, `run-hooks`,
+  `runtime-status`); `init-commands-registration` drains via dynamic
+  import after `vi.resetModules()` so it hits the module instance the
+  adapters used, and `await`s DSH disposers; `install-dsh` tracks all
+  `mkdtemp` homes in `tempHomes` cleaned in `afterEach`. New fail-before
+  tests: 2 non-resurrection cases in `runtime-status.test.ts`, Pi
+  `--no-session` / zero `odf-pi-child-*` across all 5 dispatch outcomes,
+  deterministic DSH dispose-drain test (using `trackSnapshotTask` and
+  `setImmediate`). Failure-cascade guards in held-gate tests (`release()`
+  and `allSettled` in `finally`, plus `bounded` waits). Full `npm run test`
+  (1,869 tests) leaves 0 new `odf-*`/`df-*` names in `/tmp`. Four-reviewer
+  battery clean (`pattern-guardian`, `style-enforcer`, `code-reviewer`
+  final GROUNDED, `test-grounder` GROUNDED).

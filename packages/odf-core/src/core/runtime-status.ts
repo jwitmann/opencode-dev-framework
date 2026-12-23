@@ -9,7 +9,7 @@
  * "not reported yet".
  */
 
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -264,6 +264,14 @@ async function writeRuntimeStatusInner(
         ...partial,
         updatedAt: new Date().toISOString(),
       };
+      // Never resurrect a deleted project directory (a removed temp fixture
+      // while a fire-and-forget stamp was mid-scan, or a deleted project):
+      // `mkdir(recursive)` on a removed root would recreate it and strand a
+      // fresh runtime-status.json with nothing left to clean it. ENOENT lands
+      // in the best-effort catch below.
+      if (!(await stat(directory)).isDirectory()) {
+        return;
+      }
       await mkdir(join(directory, RUNTIME_STATUS_DIR), { recursive: true });
       await writeFile(snapshotPath(directory), `${JSON.stringify(status, null, 2)}\n`, "utf8");
     } catch {
