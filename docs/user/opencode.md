@@ -169,12 +169,18 @@ than displaying a modal:
   boundary the plugin admits a synthetic continuation in the same execution
   on failure inside `gate.max_blocks`; the event net covers the boundaries
   the hook skips. The user can always close the session — treat the gate as
-  the strongest available enforcement, not an unbreakable lock. A pre-terminal
-  vote hook is proposed upstream
+  the strongest available enforcement, not an unbreakable lock. Upstream
+  declined a separate pre-terminal vote hook on OpenCode
   ([`anomalyco/opencode#60461`](https://github.com/anomalyco/opencode/issues/60461),
-  implemented by PR
-  [`anomalyco/opencode#54487`](https://github.com/anomalyco/opencode/pull/54487),
-  both open). The **pre-flight** gate, by contrast, is a genuine hard block on
+  closed as not planned 2026-12-24; PR
+  [`anomalyco/opencode#54487`](https://github.com/anomalyco/opencode/pull/54487)
+  closed), so `experimental.idle` + bounded `synthetic` continuation is the
+  OpenCode mechanism. Because continuation goes through the session inbox,
+  a user Stop or steer during a gate evaluation can race an admitted
+  continuation (tracked upstream in
+  [`anomalyco/opencode#62050`](https://github.com/anomalyco/opencode/issues/62050));
+  on DSH and Pi the gate blocks pre-terminal inside the host turn lifecycle.
+  The **pre-flight** gate, by contrast, is a genuine hard block on
   every build: it denies edit tools before the edit lands. As a backstop,
   the completion gate blocks finishing with changed files until the
   artifact exists.

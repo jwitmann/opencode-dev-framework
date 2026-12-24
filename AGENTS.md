@@ -151,6 +151,12 @@ OpenCode loads the plugin via Bun at runtime, but all development and CI on this
   tools in `tool.execute.before` before the edit lands.
 - Don't add heavy dependencies without discussing.
 - Don't commit `dist/`, `node_modules/`, or lockfiles unless intentionally releasing.
+- **Never engage `anomalyco/opencode` upstream.** Do not open issues, open
+  or update PRs (from any fork), post comments/replies, request reopens,
+  add reactions, or cross-link from anywhere that pings them (user decision
+  2026-12-24). Do not revive `experimental.stopping` (#60461 / #54487).
+  Reading public issues/PRs/source for diagnosis is fine; never write to
+  them. Only an explicit instruction from the user in chat overrides this.
 - **Never push to remote.** Commit changes locally only. Pushing releases or changes is a deliberate user action, not an agent action.
 
 ## Project layout

@@ -1,7 +1,16 @@
 # Handover: `experimental.stopping` fork PR (from framework dogfood)
 
-Upstream PR: <https://github.com/anomalyco/opencode/pull/54487>
-(`anomalyco/opencode#54487`, open, targeting `dev`).
+> **CLOSED — DO NOT ACT ON THIS HANDOVER (2026-12-24).** Historical record only.
+> Upstream PR [#54487](https://github.com/anomalyco/opencode/pull/54487) is closed
+> (closed 2026-11-11 by `automated-pr-cleanup`), and tracking issue
+> [#60461](https://github.com/anomalyco/opencode/issues/60461) was closed as
+> not-planned by a maintainer on 2026-12-24. Per `AGENTS.md`, agents must never
+> engage `anomalyco/opencode` upstream (no PRs, issues, comments, reopens, or
+> cross-links). Do not push this branch, open a replacement PR, or post receipts
+> upstream.
+
+Upstream PR (historical): <https://github.com/anomalyco/opencode/pull/54487>
+(`anomalyco/opencode#54487`, closed, was targeting `dev`).
 
 Consumer-side validation is DONE and released. This note hands everything
 the fork session needs to write the upstream PR for

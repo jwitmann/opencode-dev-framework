@@ -1990,11 +1990,26 @@ format/lint/md/typecheck/build clean.
 
 ## Upstream watchlist — all five verified open (2026-11-06)
 
+> **Update 2026-12-24 (supersedes `stopping` item below):**
+> [#60461](https://github.com/anomalyco/opencode/issues/60461) was closed as
+> not-planned by maintainer `neriousy` on 2026-12-24 ("keeping the follow-up
+> gaps tracked on #62050 ... and #60860"; `experimental.idle` + plugin-owned
+> counter is the endorsed pattern). PR
+> [#54487](https://github.com/anomalyco/opencode/pull/54487) was already closed
+> by `automated-pr-cleanup` on 2026-11-11. Plan 13 Phase 3 and handover 11 are
+> cancelled/closed. Standing user rule (2026-12-24): zero engagement with
+> `anomalyco/opencode` upstream — no new issues, PRs, comments, reopens, or
+> cross-links (see `AGENTS.md`). Even if #62050 and #60860 land, OpenCode
+> continuation stays an inbox row rather than a hook return value / turn-close
+> predicate, so the exact pre-terminal gate contract remains a DSH/Pi property.
+> Remaining entries below are the 2026-11-06 record, read passively only.
+
 - `stopping` ([#60461](https://github.com/anomalyco/opencode/issues/60461),
   own V2 request 2026-10-30, carries over #16626 + PR #54487) — real
   pre-stop veto (`shouldContinue` vote, runner-owned budget of 2
   continuations/turn) replaces the idle→synthetic continuation hack.
-  Bot-acknowledged, open, unassigned.
+  Bot-acknowledged, open, unassigned. **[CLOSED not-planned 2026-12-24 — dead,
+  do not pursue.]**
 - Settled-continuity
   ([#61884](https://github.com/anomalyco/opencode/issues/61884), mv2sa,
   opened today) — durable execution lineage for plugins (stable

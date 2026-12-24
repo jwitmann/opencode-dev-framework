@@ -1,20 +1,22 @@
 # Verified goals: native `/goal` + deterministic completion contracts
 
 > **Status:** SHIPPED — Phases 0–2 implemented, dogfooded, and
-> committed (2026-10-30). Phase 3 (stopping consumer) is parked on the
-> `#54487` trigger; Phases 4–5 are follow-ups by design. Receipts in
+> committed (2026-10-30). Phase 3 (stopping consumer) is **CANCELLED**
+> (2026-12-24: `#60461` closed as not-planned by upstream maintainers and PR
+> `#54487` closed; never revive it or engage `anomalyco/opencode` upstream —
+> see `AGENTS.md`); Phases 4–5 are follow-ups by design. Receipts in
 > §6.5 and `docs/plans/08-notes.md`; release checklist in §9.
 >
-> **Date:** 2026-10-30.
+> **Date:** 2026-10-30 (Phase 3 status updated 2026-12-24).
 >
 > **Session handoff:** Work in `~/opencode-dev-framework`, on a suitable local
 > branch. Read `AGENTS.md`, `docs/plans/00-restart-brief.md`,
-> `docs/plans/10-experimental-stopping-dogfood.md`,
-> `docs/plans/11-fork-pr-handover.md`, and
+> `docs/plans/10-experimental-stopping-dogfood.md` (historical),
+> `docs/plans/11-fork-pr-handover.md` (closed handover — do not act on it), and
 > `docs/plans/12-idle-hook-cutover.md` before implementing. OpenCode upstream is
-> read-only ground truth for this work; our open stopping PR
+> read-only ground truth for this work. Former stopping PR
 > [`anomalyco/opencode#54487`](https://github.com/anomalyco/opencode/pull/54487)
-> is a second, explicitly versioned compatibility target, not mainline behavior.
+> is closed and is **not** a compatibility target.
 > Commit locally when a phase is complete; never push without an explicit user
 > request.
 
@@ -665,7 +667,12 @@ Tasks:
 7. Document that native `/goal` and the framework can both continue a session
    and can disagree about completion.
 
-### Phase 3 — Optional `#54487` stopping-consumer track
+### Phase 3 — Optional `#54487` stopping-consumer track (CANCELLED 2026-12-24)
+
+**Cancelled — do not implement or revive.** Upstream closed
+[`#60461`](https://github.com/anomalyco/opencode/issues/60461) as not-planned on
+2026-12-24 and PR `#54487` is closed; agents never engage `anomalyco/opencode`
+upstream (`AGENTS.md`). Remainder of this section is historical.
 
 This phase is not a prerequisite for the mainline wrapper. It is required before
 claiming support for the stronger pre-`Complete()` path on our PR core.
