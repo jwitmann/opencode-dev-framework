@@ -19,6 +19,10 @@ Those details, along with registration and host-only setup behavior, live in the
 - `df-profile <off|advisory|standard|strict>` — switch the active profile
   immediately and write it to the project config. Invalid names are rejected.
 - `df-verify` — run the full completion gate on demand and report PASS/FAIL.
+  Always executes the checks live (never replays a cached pass); when run
+  inside a live session state, its clean pass can be reused by the immediately
+  following automatic idle gate while file contents, gate config, and review
+  state stay unchanged (plan 55).
   This is side-effect-free with respect to retry state: it never admits a
   continuation or changes the block count. A stopped run reports FAIL
   (cancelled) instead of running detached; where the host exposes no

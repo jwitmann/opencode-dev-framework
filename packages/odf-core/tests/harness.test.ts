@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Finding, findingKey } from "../src/core/attribution";
 import { createBlockStore, createStuckSnapshotStore } from "../src/core/block-store";
+import { sessionVerifyCache } from "../src/core/commands";
 import { resolveConfig } from "../src/core/config";
 import { createChangedFileTracker } from "../src/core/gate";
 import {
@@ -2659,6 +2660,238 @@ describe("passCache", () => {
     expect(second.summary).toBe(first.summary);
     // The second inspection spawned nothing but the (cheap) git discovery.
     expect(nonGitCalls(calls)).toHaveLength(1);
+  });
+
+  describe("verifyGate pass-cache write-through (plan 55)", () => {
+    const idleRun = async (
+      run: RunCommand,
+      config: ReturnType<typeof cacheableConfig>,
+      tracker: ReturnType<typeof createChangedFileTracker>,
+      passCache: PassCache,
+      baseline?: EnforceableSnapshot,
+    ) => {
+      const { log } = stubLog();
+      return evaluateCompletion({
+        run,
+        config,
+        directory: dir,
+        sessionID: "s1",
+        tracker,
+        blockCounts: createBlockStore(undefined),
+        stuckSnapshots: createStuckSnapshotStore(undefined),
+        passCache,
+        log,
+        ...(baseline !== undefined ? { baseline } : {}),
+      });
+    };
+
+    it("always runs manual verify live twice while banking the clean pass", async () => {
+      const { verifyGate } = await import("../src/core/commands.js");
+      const config = cacheableConfig();
+      const { calls, run } = stubRun(GITLESS_PASS);
+      const tracker = createChangedFileTracker();
+      tracker.add("a.ts", dir);
+      const passCache = createPassCache();
+      const cacheArgs = sessionVerifyCache({ passCache, tracker });
+
+      const first = await verifyGate(
+        run,
+        dir,
+        config,
+        tracker.getChangedFiles(),
+        [],
+        undefined,
+        cacheArgs,
+      );
+      expect(first.verdict).toBe("PASS");
+      expect(first.report.steps.length).toBeGreaterThan(0);
+      expect(passCache.key).not.toBeNull();
+
+      const second = await verifyGate(
+        run,
+        dir,
+        config,
+        tracker.getChangedFiles(),
+        [],
+        undefined,
+        cacheArgs,
+      );
+      expect(second.verdict).toBe("PASS");
+      expect(second.report.steps.length).toBeGreaterThan(0);
+      expect(nonGitCalls(calls)).toHaveLength(2);
+    });
+
+    it("lets a following idle evaluation reuse the manual clean pass", async () => {
+      const { verifyGate } = await import("../src/core/commands.js");
+      const config = cacheableConfig();
+      const { calls, run } = stubRun(GITLESS_PASS);
+      const tracker = createChangedFileTracker();
+      tracker.add("a.ts", dir);
+      const passCache = createPassCache();
+      const cacheArgs = sessionVerifyCache({ passCache, tracker });
+
+      await verifyGate(run, dir, config, tracker.getChangedFiles(), [], undefined, cacheArgs);
+      expect(nonGitCalls(calls)).toHaveLength(1);
+
+      const verdict = await idleRun(run, config, tracker, passCache);
+      expect(verdict.decision).toBe("pass");
+      expect(nonGitCalls(calls)).toHaveLength(1);
+    });
+
+    it("re-runs idle commands live after an edit following the manual pass", async () => {
+      const { verifyGate } = await import("../src/core/commands.js");
+      const config = cacheableConfig();
+      const { calls, run } = stubRun(GITLESS_PASS);
+      const tracker = createChangedFileTracker();
+      tracker.add("a.ts", dir);
+      const passCache = createPassCache();
+
+      await verifyGate(
+        run,
+        dir,
+        config,
+        tracker.getChangedFiles(),
+        [],
+        undefined,
+        sessionVerifyCache({ passCache, tracker }),
+      );
+      expect(nonGitCalls(calls)).toHaveLength(1);
+
+      await writeFile(join(dir, "a.ts"), "const x = 99; // edited after verify\n");
+      const verdict = await idleRun(run, config, tracker, passCache);
+      expect(verdict.decision).toBe("pass");
+      expect(nonGitCalls(calls)).toHaveLength(2);
+    });
+
+    it("never lets an existing cached idle pass skip a manual verify", async () => {
+      const { verifyGate } = await import("../src/core/commands.js");
+      const config = cacheableConfig();
+      const { calls, run } = stubRun(GITLESS_PASS);
+      const tracker = createChangedFileTracker();
+      tracker.add("a.ts", dir);
+      const passCache = createPassCache();
+
+      // Seed via inspectCompletion (stores passCache without clearing tracker,
+      // unlike evaluateCompletion whose PASS cleanup removes passed files).
+      const seeded = await inspectCompletion({
+        run,
+        config,
+        directory: dir,
+        trackerFiles: tracker.getChangedFiles(),
+        passCache,
+      });
+      expect(seeded.ok).toBe(true);
+      expect(passCache.key).not.toBeNull();
+      expect(nonGitCalls(calls)).toHaveLength(1);
+
+      const manual = await verifyGate(
+        run,
+        dir,
+        config,
+        tracker.getChangedFiles(),
+        [],
+        undefined,
+        sessionVerifyCache({ passCache, tracker }),
+      );
+      expect(manual.verdict).toBe("PASS");
+      expect(manual.report.steps.length).toBeGreaterThan(0);
+      expect(nonGitCalls(calls)).toHaveLength(2);
+    });
+
+    it("banks no pass when manual verify fails and clears any prior entry", async () => {
+      const { verifyGate } = await import("../src/core/commands.js");
+      const config = cacheableConfig();
+      const clean = stubRun(GITLESS_PASS);
+      const tracker = createChangedFileTracker();
+      tracker.add("a.ts", dir);
+      const passCache = createPassCache();
+      const cacheArgs = sessionVerifyCache({ passCache, tracker });
+
+      await verifyGate(clean.run, dir, config, tracker.getChangedFiles(), [], undefined, cacheArgs);
+      expect(passCache.key).not.toBeNull();
+
+      const failing = stubRun((cmd) => (cmd[0] === "git" ? NO_GIT() : { exitCode: 1 }));
+      const failed = await verifyGate(
+        failing.run,
+        dir,
+        config,
+        tracker.getChangedFiles(),
+        [],
+        undefined,
+        cacheArgs,
+      );
+      expect(failed.verdict).toBe("FAIL");
+      expect(passCache.key).toBeNull();
+      expect(passCache.summary).toBeNull();
+
+      const after = await idleRun(clean.run, config, tracker, passCache);
+      expect(after.decision).toBe("pass");
+      // One initial manual pass + one idle live pass after the failed verify.
+      expect(nonGitCalls(clean.calls)).toHaveLength(2);
+    });
+
+    it("restores a pre-existing passCache entry on a cancelled manual verify", async () => {
+      const { verifyGate } = await import("../src/core/commands.js");
+      const config = cacheableConfig();
+      const { calls, run } = stubRun(GITLESS_PASS);
+      const tracker = createChangedFileTracker();
+      tracker.add("a.ts", dir);
+      const passCache = createPassCache();
+      const cacheArgs = sessionVerifyCache({ passCache, tracker });
+
+      await verifyGate(run, dir, config, tracker.getChangedFiles(), [], undefined, cacheArgs);
+      const before = { key: passCache.key, summary: passCache.summary };
+      expect(before.key).not.toBeNull();
+
+      const controller = new AbortController();
+      controller.abort();
+      const cancelled = await verifyGate(
+        run,
+        dir,
+        config,
+        tracker.getChangedFiles(),
+        [],
+        controller.signal,
+        cacheArgs,
+      );
+      expect(cancelled.inspection.cancelled).toBe(true);
+      expect(passCache).toEqual(before);
+      expect(nonGitCalls(calls)).toHaveLength(1);
+    });
+
+    it("idle gate refuses a manually banked pass when the profile was weakened", async () => {
+      const { verifyGate } = await import("../src/core/commands.js");
+      const { snapshotEnforceable } = await import("../src/core/weakening.js");
+      const gate = { run_typecheck: false, require_review: false, block_on_failure: true };
+      const strictConfig = resolve({ profile: "strict", commands: { test: "npm test" }, gate });
+      const weakConfig = resolve({ profile: "advisory", commands: { test: "npm test" }, gate });
+      const { calls, run } = stubRun(GITLESS_PASS);
+      const tracker = createChangedFileTracker();
+      tracker.add("a.ts", dir);
+      const passCache = createPassCache();
+
+      await verifyGate(
+        run,
+        dir,
+        strictConfig,
+        tracker.getChangedFiles(),
+        [],
+        undefined,
+        sessionVerifyCache({ passCache, tracker }),
+      );
+      expect(nonGitCalls(calls)).toHaveLength(1);
+      expect(passCache.key).not.toBeNull();
+
+      const verdict = await idleRun(
+        run,
+        weakConfig,
+        tracker,
+        passCache,
+        snapshotEnforceable(strictConfig),
+      );
+      expect(verdict.decision).toBe("blocked");
+      expect(nonGitCalls(calls).length).toBeGreaterThan(1);
+    });
   });
 
   it("re-runs after a tracked file's content changes", async () => {

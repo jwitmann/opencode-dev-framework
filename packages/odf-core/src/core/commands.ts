@@ -3,8 +3,8 @@ import { z } from "zod";
 import { invalidateGlobMatchers, splitCommand } from "./command-utils.js";
 import { existingConfigPath, loadConfig } from "./config.js";
 import type { GateReport } from "./gate.js";
-import { type CompletionInspection, inspectCompletion } from "./harness.js";
-import type { RunCommand } from "./host.js";
+import { type CompletionInspection, inspectCompletion, type PassCache } from "./harness.js";
+import { isAbortedSignal, type RunCommand } from "./host.js";
 import {
   BaselineCommandError,
   printBaseline,
@@ -46,15 +46,45 @@ export interface VerifyResult {
 }
 
 /**
+ * Live session cache + tracker callbacks for manual verify write-through.
+ * Precondition (not encoded in `passCacheKey`): `passCache` and the tracker's
+ * root `directory` and `sessionIgnores` must belong to the same project root
+ * and ignore set passed to this `verifyGate` call (`sessionVerifyCache`
+ * satisfies this when given the matching holder).
+ */
+export interface VerifySessionCache {
+  passCache: PassCache;
+  getTrackerFiles: () => string[];
+  getTrackerGeneration: () => number;
+}
+
+/** Bind a live session state's pass cache and tracker for manual verify. */
+export function sessionVerifyCache(state: {
+  passCache: PassCache;
+  tracker: { getChangedFiles(): string[]; getGeneration(): number };
+}): VerifySessionCache {
+  return {
+    passCache: state.passCache,
+    getTrackerFiles: () => state.tracker.getChangedFiles(),
+    getTrackerGeneration: () => state.tracker.getGeneration(),
+  };
+}
+
+/**
  * Run manual verification for a project: the same full completion contract
  * as the idle gate (gate commands plus review state), without any retry
- * policy. No session-state side effects: this function receives only a
- * read-only changed-file snapshot and has no handle on the tracker, the
- * block store, or session input. Git discovery is included so a verify with
- * an empty tracker still sees worktree changes. A failed run may write each
- * step's bounded output tail under `.dev-framework/gate-output/<run>/` (best
- * effort, filesystem only, never an input to the verdict) so the summary
- * names where the failure text is.
+ * policy. Gate commands ALWAYS run live — this function never replays a
+ * cached pass, so `report` always describes this run's executed steps.
+ * Without `sessionCache` it has no session-state side effects: it receives
+ * only a read-only changed-file snapshot and has no handle on the tracker,
+ * the block store, or session input. With `sessionCache` (plan 55) it touches
+ * ONLY that pass cache: a stable, genuinely clean live pass is banked for the
+ * automatic idle gate to reuse, while live failures/clears follow
+ * `inspectCompletion`'s existing pass-cache rules. Git discovery is included
+ * so a verify with an empty tracker still sees worktree changes. A failed
+ * run may write each step's bounded output tail under
+ * `.dev-framework/gate-output/<run>/` (best effort, filesystem only, never an
+ * input to the verdict) so the summary names where the failure text is.
  *
  * When `config` is omitted the project config is loaded from disk.
  * `changedFiles` is normally the server's live tracker snapshot (empty for
@@ -71,19 +101,40 @@ export async function verifyGate(
   changedFiles: string[] = [],
   sessionIgnores: readonly string[] = [],
   signal?: AbortSignal,
+  sessionCache?: VerifySessionCache,
 ): Promise<VerifyResult> {
   const cfg = config ?? loadConfig(directory);
+  const passCacheBefore = sessionCache
+    ? { key: sessionCache.passCache.key, summary: sessionCache.passCache.summary }
+    : undefined;
   const inspection = await inspectCompletion({
     run,
     config: cfg,
     directory,
     trackerFiles: changedFiles,
     sessionIgnores,
-    // Fresh limiter per manual verify (bounds its own lint burst); no pass
-    // cache — an explicit verify always inspects the live tree.
+    // Fresh limiter per manual verify (bounds its own lint burst). Write-only
+    // cache wiring: explicit verify always inspects the live tree, never
+    // replays `passCache`, but its clean pass may be reused by the idle gate.
     lintLimiter: createLintLimiter(),
+    ...(sessionCache !== undefined
+      ? {
+          passCache: sessionCache.passCache,
+          passCacheWriteOnly: true,
+          getTrackerFiles: sessionCache.getTrackerFiles,
+          getTrackerGeneration: sessionCache.getTrackerGeneration,
+        }
+      : {}),
     ...(signal !== undefined ? { signal } : {}),
   });
+  if (
+    sessionCache !== undefined &&
+    passCacheBefore !== undefined &&
+    (inspection.cancelled === true || isAbortedSignal(signal))
+  ) {
+    sessionCache.passCache.key = passCacheBefore.key;
+    sessionCache.passCache.summary = passCacheBefore.summary;
+  }
   const verdict: VerifyResult["verdict"] = inspection.ok ? "PASS" : "FAIL";
   const summary = `DEV_FRAMEWORK_VERDICT: ${verdict}\n${inspection.summary}`;
   return { report: inspection.report, inspection, verdict, summary };

@@ -865,6 +865,13 @@ export interface InspectionDeps {
    */
   passCache?: PassCache;
   /**
+   * Write-through mode for `passCache` (manual `verifyGate` only, plan 55):
+   * never take the fast-path replay — always execute the live gate — while
+   * keeping post-run revalidation and the normal clean-pass store/clear
+   * rules. The automatic idle gate leaves this unset and reads the cache.
+   */
+  passCacheWriteOnly?: boolean;
+  /**
    * Session-start enforceable snapshot (plan 17 §2). When present, a
    * mid-session duty reduction fails the inspection (`ok: false`) with
    * the reductions listed in `weakenings` and leading the summary.
@@ -1668,6 +1675,7 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
   const cachedKey = deps.passCache?.key;
   const cachedSummary = deps.passCache?.summary;
   if (
+    deps.passCacheWriteOnly !== true &&
     cachedKey !== undefined &&
     cachedKey !== null &&
     cachedSummary !== undefined &&

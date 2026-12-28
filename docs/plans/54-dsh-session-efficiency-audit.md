@@ -122,6 +122,9 @@ Capture the concrete DSH inefficiencies and improvement candidates found by insp
 
 - Fingerprint coverage must match what the gate's commands can read. If project tests read external/generated fixtures outside tracked + untracked paths, memoization could miss an input change. Scoping the cache to within a single session and including gate env/config mitigates most of this — decide whether the extra complexity is worth it vs prompt-only nudge.
 
+**Decision (2026-12-28): resolved by `docs/plans/55-verify-cache-write-through.md` (APPROVED).**
+Option 1 above (memoizing/replaying PASS inside `dev_framework_verify`) was **rejected** on correctness grounds: an explicit verification tool must always run live commands and return real executed steps, and the shared cache fingerprint cannot cover external services, environment, or flaky tests. Also rejected was Option A from the design discussion (cache-hit-by-default with a `fresh` flag) and adding `reviewFirst`/`failureMemo` to manual verify. Chosen **B′ write-through**: `dev_framework_verify` (and `/df-verify` when a live session state exists) always executes the full gate live and never reads `passCache`, but writes a clean, stable PASS into the session's existing `passCache` so the immediately following automatic turn-stopping gate can reuse it on an unchanged content fingerprint. Prompt changes to `40-delegation`/`goal.ts` were left untouched.
+
 ---
 
 ## 5. Sandbox `allowed-once` escalation loops and `plugin_manager` over-permission

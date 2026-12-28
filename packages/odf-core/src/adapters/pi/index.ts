@@ -52,6 +52,7 @@ import {
   parseIgnoreArgs,
   parseIgnoreToolInput,
   runBaselineCommand,
+  sessionVerifyCache,
   verifyGate,
 } from "../../core/commands.js";
 import { clearConfigCache, configMtimeMs, loadConfig } from "../../core/config.js";
@@ -2696,6 +2697,7 @@ export default function (pi: PiApi): void {
           holder?.tracker.getChangedFiles() ?? [],
           holder?.sessionIgnores ?? [],
           ctx.signal,
+          holder !== null ? sessionVerifyCache(holder) : undefined,
         );
         await showText(ctx, result.summary);
       } catch (error) {
@@ -3116,6 +3118,7 @@ export default function (pi: PiApi): void {
         holder?.tracker.getChangedFiles() ?? [],
         holder?.sessionIgnores ?? [],
         signal,
+        holder !== null ? sessionVerifyCache(holder) : undefined,
       );
       return textResult(summary);
     },

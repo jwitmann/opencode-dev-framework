@@ -37,6 +37,7 @@ import {
   parseIgnoreArgs,
   parseIgnoreToolInput,
   runBaselineCommand,
+  sessionVerifyCache,
   verifyGate,
 } from "../../core/commands.js";
 import { clearConfigCache, configMtimeMs, loadConfig } from "../../core/config.js";
@@ -2476,6 +2477,7 @@ export function apply(ctx: DshContext): () => Promise<void> {
           state.tracker.getChangedFiles(),
           state.sessionIgnores,
           invocation.signal,
+          sessionVerifyCache(state),
         );
         return { kind: "success", text: result.summary };
       } catch (error) {
@@ -2795,6 +2797,7 @@ export function apply(ctx: DshContext): () => Promise<void> {
         changed,
         holder?.sessionIgnores ?? [],
         signal,
+        holder ? sessionVerifyCache(holder) : undefined,
       );
       return summary;
     },

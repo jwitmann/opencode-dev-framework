@@ -1117,7 +1117,7 @@ const plugin = Plugin.define({
             additionalProperties: false,
           },
           async execute(input: unknown, context?: { signal?: AbortSignal }) {
-            const { verifyGate } = await import("../../core/commands.js");
+            const { sessionVerifyCache, verifyGate } = await import("../../core/commands.js");
             const args = input as { directory?: string };
             const targetDir = args.directory ?? directory;
             const liveState = getActiveState();
@@ -1139,6 +1139,7 @@ const plugin = Plugin.define({
               changed,
               holder?.sessionIgnores ?? [],
               context?.signal,
+              holder ? sessionVerifyCache(holder) : undefined,
             );
             return { content: summary };
           },

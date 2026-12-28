@@ -1789,3 +1789,22 @@ of ODF scope per user).
   (1,869 tests) leaves 0 new `odf-*`/`df-*` names in `/tmp`. Four-reviewer
   battery clean (`pattern-guardian`, `style-enforcer`, `code-reviewer`
   final GROUNDED, `test-grounder` GROUNDED).
+
+## Phase 67 — Manual verify write-through pass cache (plan 55, DONE 2026-12-28)
+
+Plan: `docs/plans/55-verify-cache-write-through.md` (B′ option from plan 54 §4).
+
+- [x] 67.1 `InspectionDeps.passCacheWriteOnly` skips only the idle cache-hit
+  fast path in `inspectCompletion` while keeping fingerprint computation,
+  post-run revalidation, and clean-pass store/clear rules.
+- [x] 67.2 `verifyGate` optional 7th arg `sessionCache` (+ `sessionVerifyCache`
+  helper): manual verify always runs gate commands live and never replays
+  `passCache`; banks only a stable clean live pass for `evaluateCompletion`
+  to reuse, clears on live failure per existing rules, and restores prior
+  `passCache` on abort/cancel. Wired on DSH command + tool, OpenCode tool,
+  and Pi command + tool when a live session holder matches; `tui.tsx` and
+  unflagged callers unchanged.
+- [x] 67.3 Tests in `tests/harness.test.ts` (`describe("passCache")`): 7 cases
+  (5 red before implementation; 2 negative-control guards — edit invalidation
+  and profile weakening — with an explicit non-null banked-key assertion on
+  the weakening case so it proves a populated cache entry was refused).
