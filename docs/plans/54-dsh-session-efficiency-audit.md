@@ -1,0 +1,192 @@
+# 54 — DSH session efficiency audit and candidate improvements
+
+**Kind:** thinking/direction plan. **Status:** PROPOSAL (discussion draft, 2026-12-28; nothing here is approved for implementation yet).
+
+## Purpose and scope
+
+Capture the concrete DSH inefficiencies and improvement candidates found by inspecting recent local DSH session transcripts, so we can discuss which (if any) to act on and where each fix belongs. This document is **not** an implementation plan; items below stay options until explicitly approved.
+
+**Explicitly excluded:** the reasoning-effort suggestion (#6 from the in-chat readout). The user ruled it irrelevant on 2026-12-28 and it is intentionally omitted from the candidates.
+
+### Evidence base and verification provenance
+
+- **Source corpus:** `/home/jerome/.dsh/sessions/*/*/session.v4.jsonl.zstd` — decompressed and parsed directly (event-level JSONL), not sampled via keyword search.
+- **Sample:** all 85 session transcripts active between 2026-12-24 and 2026-12-28: 25 root sessions (`delegationDepth: 0`) and 60 depth-1 subagent sessions (`delegationDepth: 1`), ~4,750 tool calls across the corpus (3,754 in root sessions).
+- **Versions at observation time (checked 2026-12-28):**
+  - DSH CLI on this box: `0.4.0-rc.1` (`dsh --version`). The Dec 24–28 window straddles the 2026-12-27 upgrade from `0.3.0-rc.2` to `0.4.0-rc.1`; findings about DSH host behavior may therefore mix the two releases and would benefit from a quick post-upgrade-only re-check before host changes.
+  - Installed `dsh-compaction-vcc`: `2.0.1` (`/home/jerome/.dsh/profiles/dsh-tui/node_modules/dsh-compaction-vcc/package.json`).
+  - This repo at audit time: commit `08570ea`.
+- **Profile config referenced:** `/home/jerome/.dsh/profiles/dsh-tui/cordis.patch.yml` (`contextWindow: 1048576` for `k3.2-flash`, host `compaction-vcc` layer, per-preset `compaction` groups at `thresholdRatio: 0.4`, ODF managed block loading `packages/odf-core/dist/adapters/dsh/index.js`).
+- **Existing contracts respected:**
+  - `.vcc-brain/specs/dsh-completion-gate.md` — routine post-execute reports intentionally keep `source.kind: user`.
+  - Standing user rule (private brain instructions): UI presentation may follow OpenCode, features never regress to OpenCode; never drop/gate off DSH's extra capabilities.
+
+---
+
+## 1. Auto-compaction on subagent/terminal turns + nested checkpoint bloat
+
+**Candidate owners:** `dsh-compaction-vcc` (compiler/trigger), DSH profile presets, possibly DSH host compaction wiring.
+
+**Evidence:**
+
+- **Prevalence:** 18 of 25 root sessions had `compaction/start` (45 events total in roots); 38 of 60 depth-1 subagent sessions compacted (41 events; 35 compacted exactly once). Subagent sessions average ~1.5 turns, ~9 steps, and 6.7 minutes wall time.
+- **Timing:** median `compaction/summary` lands **65 ms after `turn/end`**. Compaction summaries carry the `自动压缩` label, which `dsh-compaction-vcc/src/region.js:348` emits whenever `sourceCommandId === undefined` (non-`/compact` path). The `compaction/start` markers in the samples inspected had `turn: null` (standalone region compaction rather than a turn-owned compaction).
+- **Unused outputs:** in **30 of 83** matched compaction summaries, **zero subsequent `assistant/message` events** exist anywhere later in that session's log (23 of 39 subagent compactions, 7 of 44 root compactions). Roughly **1.1 MB** of checkpoint text was written for those 30 cases with no later model call in the same session log consuming it. Caveat: a later resume into a *new* seeded session would not appear as an assistant message in the old log, so "never consumed in that file" is not proof of zero resume value.
+- **Threshold mismatch:** the profile's `thresholdRatio: 0.4` on a 1,048,576-token context window implies ~419k tokens before pressure compaction. Yet sampled compactions fired around ~50k–160k model `totalTokens` with `turn: null` markers. **They are not threshold-pressure compactions, so raising `thresholdRatio` alone will not stop them.**
+- **Checkpoint size and nesting:** 83 checkpoint user messages (`source.kind` / text prefix `This is an automatically generated checkpoint`) had mean **78.4 KB**, median **25.4 KB**, and max **547.2 KB**. **30 of 83** contained nested `<compacted-checkpoint>` / repeated checkpoint-header text, i.e. prior checkpoints being compiled into later checkpoints. One sample compressed 2 nodes (~1,842 tokens) into ~1,796 tokens — ~46 tokens saved while appending a ~6.7 KB checkpoint + RECALL guide message.
+- **Counterpoint (what works):** when a checkpoint is consumed, context shrinks well. Comparing the last `assistant/message` `totalTokens` before compaction with the first one after, context decreased in **50 of 54** pairs (median delta **−51,116 tokens**). The engine is not broken at compaction; the trigger timing and recursive inclusion are the issue.
+
+**Options to discuss:**
+
+1. **Compiler fix in `dsh-compaction-vcc`:** exclude prior checkpoint wrappers/boilerplate from the compilable span (replace with the existing `[checkpoint N]` marker reference, which the plugin already emits for elided checkpoints). Add a minimum-net-savings guard so tiny spans (~46-token savings) don't generate multi-KB checkpoint wrappers.
+2. **Preset/profile fix:** disable automatic compaction (or omit the `compaction` group) in `odf-reviewer` and other short-lived read-only subagent presets. Reviewers doing ~9 read-only steps against a 1M-token window do not accumulate enough history to justify end-of-run compaction.
+3. **Host/plugin trigger trace (before changing knobs):** locate the exact below-threshold caller producing `turn: null` compactions ~65 ms after `turn/end` (candidate places to inspect: preset `compaction` listeners on `agent/pre-step`, session settlement / `session/end-seed` paths — 21 of 55 `session/end-seed` events immediately follow `compaction/end`). Gate that path for subagent runs and terminal turns.
+
+**Open questions:**
+
+- Where does the standalone (`turn: null`, `sourceCommandId` undefined) compaction originate in DSH `0.4.0-rc.1` or `dsh-compaction-vcc`? Confirming this is a prerequisite to choosing a config knob over a code patch.
+- Do we ever resume compacted child sessions via new seeded sessions? That decides whether end-of-child compaction is ever valuable.
+
+---
+
+## 2. Overlapping review loops and subagent fan-out
+
+**Candidate owners:** ODF DSH adapter (`packages/odf-core/src/adapters/dsh/index.ts`), ODF constitution templates (`rules/40-delegation.md`, skills).
+
+**Evidence:**
+
+- **60 depth-1 sessions came from only 10 parent sessions** (average 6 per parent; max 10).
+- Two flavors ran:
+  - **44** generic `standard`-preset subagents launched by the lead via the `subagent` tool, with prompt text carrying inline YAML (`mode: subagent`, `permissions: deny` on edit tools) — read-only behavior enforced by prompt instruction rather than the specialist preset.
+  - **16** `odf-reviewer` preset children auto-dispatched by ODF's DSH adapter at review-blocks.
+  - **4 of the 10 parents ran both flavors** on the same general review duty.
+- **Runtimes and waiting:** child wall spans averaged **6.7 min** (max **78.5 min**). One parent (`31a64168`) had 4 children summing to **313 child-minutes**. The lead made **77 `wait_agent` calls** totaling **~21.2 minutes** of blocking wait (mean 16.5s, max 2.5 min).
+- Context from `.vcc-brain/guides/dsh-0.4-alpha1-watch.md`: on DSH `0.4.0-rc.4+`, `dsh-tool-subagent` dropped `outputSchema`; ODF reviewers run without it and return text findings via `startActivation`, which reduces structured-result guarantees.
+
+**Options to discuss:**
+
+1. **Expose auto-dispatch receipts to the lead (ODF DSH adapter):** when the adapter dispatches `pattern-guardian`, `style-enforcer`, or `code-reviewer` at review-blocks, include their names, session IDs, and target diff hash in the review feedback / roster so the lead tracks those receipts instead of spawning a duplicate manual battery. (Matches the "Background delegation receipts" rule in `40-delegation`.)
+2. **Diff-hash memoization of review dispatch:** skip dispatching specialist child sessions when the tracked diff content hash is unchanged from a review battery already run in this session; report the prior findings plus freshness note instead. Prevents fan-out loops while the lead tweaks unrelated files or waits on a review.
+3. **Route lead-initiated reviewers through the reviewer preset:** if the lead still delegates reviewers itself, prefer the `odf-reviewer` preset (hard preset permissions) over generic `standard` with prompt-level YAML denies. Requires checking what tool surface/prompt ODF's dispatch injects vs what the lead passes to `subagent`.
+4. **Single owner rule in constitution:** clarify in `rules/40-delegation.md` whether DSH lead sessions should delegate review specialists manually at all when DSH auto-dispatch is active, or only fill gaps reported missing from the auto battery.
+
+**Open questions:**
+
+- Is auto-dispatch firing reliably enough on DSH that manual `subagent` reviews are pure redundancy, or is the lead manually spawning reviewers *because* auto-dispatch output arrives only inside blocking feedback and lacks structured detail? Worth inspecting 2–3 specific parent transcripts before picking.
+
+---
+
+## 3. Review-freshness self-staling via `.vcc-brain/` updates
+
+**Candidate owner:** ODF core (`review.ts` / `gate.ts` freshness check, `config.ts` if adding an option) plus `rules/40-delegation.md` ordering.
+
+**Evidence:**
+
+- **17 of 25 root sessions** hit ODF completion-gate blocks; the most repeated failure mode was a substantive review artifact reported as stale.
+- In the parsed gate-block `user/message` texts containing `Not mentioned:`, **`.vcc-brain/index/index.md` was named 16 times**, alongside other `.vcc-brain/` files (`.vcc-brain/catalog.md`, `.vcc-brain/specs/...`) and ordinary product files (`.gitignore`, `cmd/animerss/main.go`, `go.mod`, etc.).
+- **Mechanism:** VCC Brain's tenets instruct the agent to update the Brain as part of finishing, and ODF tells the agent to write `review.md` fresh for this session's changes. The agent writes `review.md`, then updates `.vcc-brain/index/index.md` or `catalog.md`, mutating the working tree after the review snapshot. On the next stop attempt, plan 52's content-identity freshness sees uncovered new/changed paths and blocks.
+
+**Options to discuss:**
+
+1. **Instruction ordering only (lowest mechanism risk, not hard-enforced):** in `rules/30-testing-discipline.md` / `rules/40-delegation.md`, state explicitly: perform all Brain/memory and doc updates **before** writing `review.md` and running the final review pass; after `review.md` is written, touch nothing else. Cheap to ship, still relies on model compliance.
+2. **Config-driven review exclusion (`review.exclude` or reusing an existing ignore setting if one exists):** allow excluding `.vcc-brain/` from "must be named in review.md" coverage. Constraint: per ODF philosophy (project's declared duties, opt-in/inert by default), make any path exclusion explicit in config rather than silently hardcoding `.vcc-brain/` for all users — or scope default handling carefully.
+3. **Narrow brain-only freshness carve-out:** distinguish changes to `.vcc-brain/**` *after* a fresh review from changes to product/source files — i.e. keep freshness invalidation for product code, never ignore source changes just because a Brain file also changed. Needs careful spec wording against `docs/plans/52-content-identity-review-freshness.md` so it cannot hide product edits.
+
+**Open questions:**
+
+- Should Brain edits be excluded from *coverage mentions* only, or from *freshness invalidation* entirely? (Excluding from mention-checking while still requiring freshness timestamp/content identity to cover Brain changes would not fix this failure mode.)
+
+---
+
+## 4. Repeated `dev_framework_verify` runs on unchanged trees
+
+**Candidate owners:** ODF `dev_framework_verify` tool implementation (`packages/odf-core/src/core/commands.ts` / adapter tool wrapper) and constitution wording.
+
+**Evidence:**
+
+- `dev_framework_verify` was called **112 times across 18 sessions** (one session called it **27 times**, another 15).
+- Per-call duration (paired `tool/call` → `tool/result` timestamps): mean **23.7s**, median **8.7s**, max **300.4s** — roughly **44 minutes** of cumulative tool wall time across those 112 calls.
+- **15 calls** executed with **no intervening `edit`, `write`, or `apply_patch` tool calls** since the previous `dev_framework_verify` call in the same session.
+- Each call runs the full project verification contract (typecheck, all tests, lint/changed-file checks, review checks), and DSH's automatic `agent/turn-stopping` gate then runs the same duties again at stop time.
+- Prompt incentive: the bundled `/df-goal` guidance in `40-delegation` says a `dev_framework_verify` FAIL is a verdict and never to declare a plan met without a tool-result PASS, which encourages models to poll `dev_framework_verify` mid-turn after incremental or even doc-only steps.
+
+**Options to discuss:**
+
+1. **Content-fingerprint memoization inside `dev_framework_verify` (best leverage, keeps safety):**
+   - Compute an exact content hash over every input the gate verdict depends on: all tracked modified/added files, untracked non-ignored files (excluding `.dev-framework/` state), and gate config files.
+   - If the fingerprint matches the last completed `dev_framework_verify` run in this project/session, return that result immediately labeled `CACHED (unchanged since <time>)`, preserving PASS or FAIL verbatim.
+   - If fingerprint computation fails or is incomplete, **do not cache or return cached** — run the real commands (consistent with the rule that correctness prevails and budgets never manufacture passes). Never turn a cached FAIL into a pass, and never memoize past an actual edit.
+2. **Prompt adjustment:** soften/clarify `40-delegation` so agents run `dev_framework_verify` once after finishing a batch (or rely on `turn-stopping`), rather than repeatedly mid-batch or after doc-only edits.
+
+**Open questions:**
+
+- Fingerprint coverage must match what the gate's commands can read. If project tests read external/generated fixtures outside tracked + untracked paths, memoization could miss an input change. Scoping the cache to within a single session and including gate env/config mitigates most of this — decide whether the extra complexity is worth it vs prompt-only nudge.
+
+---
+
+## 5. Sandbox `allowed-once` escalation loops and `plugin_manager` over-permission
+
+**Candidate owners:** user DSH profile / session sandbox policy, DSH `plugin_manager` tool policy (host or plugin layer).
+
+**Evidence:**
+
+- **72 `approval/asked` events** concentrated in 8 sessions. Pairing with decisions showed outcomes dominated by `allowed-once`.
+- Breakdown by tool/reason prefix:
+  - **57 sandbox escalations to `danger-full-access`:** 38 `bash`, 18 `write`, 1 `edit`.
+  - **`plugin_manager` (15 total):** 4 `list_plugins`, 2 `list_bundles`, 5 `install_bundle`, and 4 other `plugin_manager` calls. Per the tool's own contract, *every* `plugin_manager` action — including read-only `list_plugins` / `list_bundles` — requires `danger-full-access` or per-call approval.
+- Genuine user message in this corpus explicitly asking for relief: *"can we do soemthing about the sandbox? some config to allow some folder ?"*
+- `plugin_manager` `list_*` payloads also appeared in the largest tool results: ~44 KB and ~50 KB JSON outputs (near the ~50 KB tool-result truncation ceiling), risking clipped catalogs and extra calls to re-fetch subsets.
+
+**Options to discuss:**
+
+1. **Persistent writable directories for recurring cross-repo work (profile/session policy):** add narrowly scoped sibling project paths to the workspace-write writable set (e.g. `~/dsh-compaction-vcc`, `~/operator-memory`, `~/pi-harness` — whichever directories we actually co-edit regularly).
+   - **Caution:** avoid broadly adding `~/.dsh` as a writable sandbox directory — it contains `.credentials.yaml` and profile state. If DSH profile edits are the common source of `bash`/`write` escalations, consider narrower subpaths (`~/.dsh/profiles/dsh-tui/`) or keep escalating those deliberately. This is a security/usability tradeoff to decide explicitly, not an automatic tweak.
+2. **`plugin_manager` read-only tier (DSH plugin/tool improvement):** allow `list_plugins` and `list_bundles` under read-only / standard workspace permissions (matching the `dsh-doc` skill's own guidance that read-only lookups stay available within tool permissions), reserving `danger-full-access` for install/remove/enable mutations and build-script approvals. Also paginate or trim `list_bundles` payloads below truncation limits.
+
+---
+
+## 6. Secondary: bash-heavy file reading and oversized tool outputs
+
+**Candidate owners:** DSH tool ergonomics (`grep` on minified files / output budgets), agent workspace instructions (habit).
+
+**Evidence:**
+
+- Root sessions made **1,832 `bash` calls vs 548 `read` and 162 `grep` calls**.
+- Of root bash commands, **~61% contained pipes**, **~1,240 contained `cat`/`sed`/`head`/`tail`**, and **~785 contained `grep`/`rg`** — despite workspace rules (AGENTS.md / constitution `30-testing-discipline`) instructing dedicated `grep`/`read` tools and warning about pipe exit codes.
+- Tool-result character volume: `bash` **~7.35 MB**, `read` **~6.1 MB**, `grep` **~1.1 MB**. Results exceeding 30,000 chars: **36 bash, 28 read, 9 grep, 2 plugin_manager** (plus 5 `web_fetch` and 2 `vcc-brain-recall-session`). Several cluster near ~49.9k chars — single-line minified JS bundle chunks, large grep hits on `cordis.patch.yml` (43 KB result with only 30–222 matches), and 50 KB `plugin_manager` JSON.
+- **Fair explanation for part of it:** DSH's installed packages ship large single-line minified bundles under `lib/bundle/chunks/*.js`. A line-based `read` returns the whole line (one giant line), so `bash` substring extraction becomes attractive when investigating DSH internals.
+
+**Options to discuss:**
+
+- **DSH `grep` / `read` ergonomics:** support column/context-character windows around matches for minified lines, and per-result byte summaries (head + key matches + omitted byte count) so agents don't pull 50 KB blobs into recent context.
+- **Workspace habit nudge:** keep reminding to prefer `grep`/`read` for source text (saves context and avoids pipeline exit-code masking), without banning bash for genuinely binary/minified/log-decompression tasks.
+
+---
+
+## Checked and cleared: ODF post-execute pass reports
+
+This was investigated as a suspected context-bloat source and **cleared as a model-context problem**:
+
+- Filtering strictly to fresh `user/message` events (`source.kind === "user"`, text starting with `[odf post-execute]`) yielded **368 messages totaling ~38 KB** — mean **106 chars**, median **102 chars**, zero duplicate "passed for" lines inside the same message. (Earlier larger numbers were an artifact of compaction checkpoints quoting historical `[odf post-execute]` text inside 195 KB checkpoint messages.)
+- The large majority ride inside an already-open tool-loop turn; only a small minority (22 in the broader substring count) landed after a tool-less assistant message or outside an open turn.
+- **Standing rule still applies:** per `.vcc-brain/specs/dsh-completion-gate.md` and the user's prior decision, these reports intentionally keep `source.kind: user` and must **not** be removed or suppressed. The only acceptable improvement is **DSH TUI presentation**: optionally folding/collapsing `[odf post-execute]` pass rows in chat display while keeping the underlying message and model visibility intact.
+
+---
+
+## Where each piece of work would live (summary map)
+
+| Item | ODF repo | DSH profile (`cordis.patch.yml`) | `dsh-compaction-vcc` repo | DSH host / TUI |
+|---|---|---|---|---|
+| 1. Compaction trigger/nesting | — | Preset compaction disable for reviewers | Compiler dedupe/nesting + min-savings guard | Trace `turn: null` below-threshold trigger |
+| 2. Duplicate review fan-out | DSH adapter receipts, diff-hash dedupe, `40-delegation` | — | — | — |
+| 3. Brain edits staling review | Freshness/coverage option + rule ordering | — | — | — |
+| 4. Redundant `dev_framework_verify` | Fingerprint memoization + prompt nudge | — | — | — |
+| 5. Sandbox & plugin approvals | — | Narrow persistent writable dirs | — | `plugin_manager` read-only tier + smaller JSON |
+| 6. Bash / big tool outputs | (light prompt reminder already present) | — | — | `grep` char-context, byte-budget summaries |
+| Cleared: post-execute reports | (do not remove) | — | — | TUI-only folding (optional) |
+
+## Suggested discussion order
+
+1. **Decide scope of ambition:** quick profile-only tweaks (§1 preset compaction off for reviewers, §5 narrower writable folders) vs ODF code changes (§2, §3, §4) vs external plugin/DSH patches (§1 `dsh-compaction-vcc` compiler, §5/§6 DSH tool behavior).
+2. **ODF invariants to settle before any code:** for §3, how to avoid weakening review freshness on real product code; for §4, what inputs a `dev_framework_verify` cache fingerprint must cover (or whether prompt-only is preferable).
+3. **Evidence follow-ups (cheap, read-only):** trace the exact `turn: null` auto-compaction caller and re-run the trigger/approval counts on sessions created strictly after the 2026-12-27 upgrade to DSH `0.4.0-rc.1` to separate `0.3.0-rc.2` behavior from current `0.4.0-rc.1` behavior.
