@@ -118,6 +118,7 @@ OpenCode loads the plugin via Bun at runtime, but all development and CI on this
 
 ### Do
 
+- Update `.vcc-brain/` (index, catalog, specs), `docs/plans/05-implementation-checklist.md`, and other memory/plan notes **before** writing `.dev-framework/review.md` and running the final review battery or `dev_framework_verify`. After `review.md` is written, do not touch tracked memory files, so content-identity freshness does not stale a fresh review. (`.vcc-brain/**` is also in `gate.ignore` locally; this ordering keeps `review.md` accurate for non-ignored notes too.)
 - Run `npm run test` after any code change.
 - Run `npm run build` and verify `dist/` is produced.
 - Update tests when adding or changing behavior.

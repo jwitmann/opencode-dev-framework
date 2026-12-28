@@ -70,15 +70,35 @@ Capture the concrete DSH inefficiencies and improvement candidates found by insp
 3. **Route lead-initiated reviewers through the reviewer preset:** if the lead still delegates reviewers itself, prefer the `odf-reviewer` preset (hard preset permissions) over generic `standard` with prompt-level YAML denies. Requires checking what tool surface/prompt ODF's dispatch injects vs what the lead passes to `subagent`.
 4. **Single owner rule in constitution:** clarify in `rules/40-delegation.md` whether DSH lead sessions should delegate review specialists manually at all when DSH auto-dispatch is active, or only fill gaps reported missing from the auto battery.
 
-**Open questions:**
+**Investigation findings (2026-12-28, read-only code + transcript trace — supersedes the open question below):**
 
-- Is auto-dispatch firing reliably enough on DSH that manual `subagent` reviews are pure redundancy, or is the lead manually spawning reviewers *because* auto-dispatch output arrives only inside blocking feedback and lacks structured detail? Worth inspecting 2–3 specific parent transcripts before picking.
+1. **Manual and auto-dispatch are both triggered by conflicting duties, and mostly on different passes:**
+   - ODF DSH auto-dispatch (`src/adapters/dsh/index.ts:2168-2253`) fires **only on a turn-stopping review-block** (`reason === "review"`, standard/strict, non-docs-only scope), spawning up to 3 children (`pattern-guardian`, `style-enforcer`, `code-reviewer`) labeled `odf specialist review (<kind>)` with the `odf-reviewer` preset.
+   - In the recent transcripts (parents `008b4d44`, `f3645210`, `b2dce981`, `cde893f7`), most manual `subagent` calls happened on *new* diffs during `40-delegation` step 3–4 cadence ("after a batch of edits" / "before declaring done") or `peer-review` skill step 2 (`.dsh/skills/peer-review/SKILL.md:44-46`: *"Delegate each as a subagent"*), which contradict the harness note in `40-delegation.md:11-16` telling DSH leads to expect adapter dispatch. The model follows `peer-review` / cadence first; a subsequent post-review edit (often `.vcc-brain/` notes) then stales `review.md` and hits the review-block, which fires a *second* ODF battery.
+   - **Why manual batteries land on `standard` preset with inline YAML:** the DSH `subagent` tool schema has **no `agentPreset` parameter** (only `description`, `name`, `prompt`, `provider`, `model`, `reasoning_effort`), so a lead delegating via `subagent` cannot select `odf-reviewer` and hand-writes prompt-level read-only YAML instead.
+2. **Auto-dispatch is fire-and-forget on timing, with delayed/redundant feedback folding:**
+   - `startActivation` returns immediately (`delivery: "parent"`, `dsh/index.ts:1461-1471`); ODF **immediately steers** the lead (`Specialist review dispatched (...): their completion notices will arrive shortly — incorporate their findings...`, lines 2248-2251) **without waiting** for child results.
+   - In parent `f3645210` the lead edited `.dev-framework/review.md` (including battery rows) **15.5s and 27.1s after** the ODF children spawned — long before the ~6-minute child reviews could finish.
+   - ODF also collects `SPECIALIST_NOTICE_RE` completions into `specialistFindings` and folds them into a steer **only on a subsequent gate block** (`index.ts:1867-1903`, `2147-2153`). Across all non-checkpoint transcripts in the Dec 24–28 window, `Specialist review dispatched (` steers appeared **6 times (4 sessions)** but `Specialist findings (incorporate...):` folded steers appeared only **2 times (2 sessions)**. (Findings do still arrive natively in the lead's context via `Background subagent <name> finished ... Its closing message:` user messages — so the secondary fold mostly re-injects or misses, and contributes to repeated stale-review re-blocks.)
+3. **Some auto-dispatches were wasted on bogus literal `$T`/`$DEST` tracker paths:**
+   - `cde893f7` block 1 triggered ODF dispatch over changed files `$DEST/bun-cache`, `$DEST/project`, `$T/package.json`, etc., and ODF's specialist returned *"N/A: zero product or repository code changes"*.
+   - Cause: post-execute tracking adds `extractRedirectTargets(command)` (`index.ts:1659-1687`) straight to `state.tracker` **without rejecting `$VAR/...` shell-variable tokens**. Redirects to `$T/...` are recorded as literal tracker filenames, remain unreviewed by name forever, and cause repeated stale-review blocks (and repeated ODF auto-dispatch on subsequent review blocks until scope signature reuse or diff changes).
+
+**Open questions (remaining after trace):**
+
+- Whether on DSH manual pre-gate `subagent` review batteries should be discouraged in favor of inline review (reserving subagent batteries for ODF auto-dispatch) — vs disabling ODF auto-dispatch once a lead-run battery is recorded in a fresh review artifact. Note `subagent` tool schema cannot currently select `odf-reviewer`.
 
 ---
 
 ## 3. Review-freshness self-staling via `.vcc-brain/` updates
 
-**Candidate owner:** ODF core (`review.ts` / `gate.ts` freshness check, `config.ts` if adding an option) plus `rules/40-delegation.md` ordering.
+**Status (2026-12-28):** resolved locally in this repo via **1A + 1B**, with no ODF product-code change and no new config keys:
+
+- **1A (config):** `.dev-framework.yml` adds `gate.ignore: [".vcc-brain/**"]` — an existing `config.gate.ignore` setting applied by `filterGateIgnored` before gate discovery and review coverage (`harness.ts:564-575, 1516-1534`). Per-edit lint checks top-level `config.exclude` (`lint.ts:121`), not `gate.ignore`, and `commands.lint` covers only `.ts`/`.tsx` anyway; whole-tree `lint:md` acceptance still checks `.vcc-brain/*.md` on any batch with non-ignored changes. Accepted trade-off: a `.vcc-brain`-only batch looks unchanged under `skip_unchanged` and skips gate-run `lint:md` (run `lint:md` manually on brain-only batches).
+- **1B (ordering):** standing rule in `AGENTS.md` (`### Do`) and `.vcc-brain/vcc-brain.md` to update Brain/plan notes **before** writing `review.md` and running the final review battery / verify.
+- No `.vcc-brain` hardcoding added to ODF code (respects the no-domain-rules rule); `review.exclude` and narrow freshness carve-outs below were **declined** for local use.
+
+**Original candidate owner (superseded for local fix):** ODF core (`review.ts` / `gate.ts` freshness check, `config.ts` if adding an option) plus `rules/40-delegation.md` ordering.
 
 **Evidence:**
 
