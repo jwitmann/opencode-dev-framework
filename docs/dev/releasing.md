@@ -149,27 +149,34 @@ always passed as an explicit `--model` flag — never the backend default.
    tag is the record: a pushed tag means the loop passed — there is no
    receipts file to maintain.
 
-Last live-checked: `v1.30.2` candidate tree `d15b88c` (2026-12-23,
-OpenCode `v2.6.7`, pinned `kimi-code-plan-global/kimi-for-coding`, no
-substitution; `runtime-status.ts` changed since `v1.30.0`, so the
-loop-code trigger applied). Ran the exact printed `opencode run
---standalone --model kimi-code-plan-global/kimi-for-coding --agent build`
-command in `/tmp/odf-live-check` (session log
-`/tmp/opencode/live-check-v1.30.2.log`). The agent gated itself with
-`dev_framework_verify` and observed review+test FAIL → test FAIL →
-PASS (rewrote `.dev-framework/review.md` fresh after editing
-`.dev-framework.yml` and before the passing call; its only config edit
-was `test: "false"` → `test: "true"`). `gate-counters` recorded the
-final `pass` (`2026-12-23T15:17:45.819Z`, session
-`ses_d5c862494ffeWKijgsTIFg0SiX`, `review: "present"`) in
-`~/.local/share/opencode-dev-framework/opencode-dev-framework.log`.
-Idle continuation and skipped milestones were not re-proven (self-gated
-run, per step 4 above); sufficient here because continuation wiring is
-unchanged since `v1.30.0` (`git diff v1.30.0..d15b88c` on `gate.ts`,
-`harness.ts`, `run-hooks.ts` under `packages/odf-core/src/core/` and
-`adapters/opencode/index.ts` under `packages/odf-core/src/` is empty).
+Last live-checked: `v1.31.0` candidate tree `41bb0ee` (product-identical to
+tag commit `dfc2ad7`, which only adds version/lock/changelog/floor files; run
+2026-12-28, OpenCode `v2.6.7`, pinned `kimi-code-plan-global/kimi-for-coding`,
+no substitution). Trigger: loop code changed since `v1.30.2` (`harness.ts`
+and DSH adapter completion wiring). Ran the exact printed `opencode run
+--standalone --model kimi-code-plan-global/kimi-for-coding --agent build
+"Follow LIVE-CHECK.md, then declare done only on a completion-gate PASS."`
+command in `/tmp/odf-live-check` (`opencode` exit 0; full stdout/stderr
+transcript `/tmp/opencode/live-check-v1.31.0.log`, worktree removed with
+`git worktree remove --force` afterwards). The agent gated itself with
+`dev_framework_verify` and reported observing review+test FAIL → test +
+review-scope FAIL → PASS (refreshed `.dev-framework/review.md` after fixing
+`test` and naming every tracker-listed path; `test: passed`, 58 files /
+1,578 tests, plus `markdownlint-cli2` 0 issues). `gate-counters` caveat: the
+default log `~/.local/share/opencode-dev-framework/opencode-dev-framework.log`
+was last modified 2026-12-27 13:05 and had **no** entries for this run when
+searched (last 400 lines + tail checked), so no `gate-counters` line from
+this run is claimed; the receipt is the transcript and reported verify
+verdicts. Idle continuation milestones were not re-proven (self-gated run,
+per step 4 above); OpenCode idle continuation wiring is unchanged since
+`v1.30.2` (`run-hooks.ts` diff empty and `adapters/opencode/index.ts` diff
+confined to manual `verifyGate` pass-cache wiring).
 
 Previous recorded checks:
+
+- `v1.30.2` candidate `d15b88c` (2026-12-23 — OpenCode `v2.6.7`, pinned
+  `kimi-code-plan-global/kimi-for-coding`; self-gated `dev_framework_verify`
+  review+test FAIL → test FAIL → PASS, `gate-counters` final `pass` recorded).
 
 - `v1.30.0` candidate `05cfb26` (2026-12-22 — pinned
   `kimi-code-plan-global/kimi-for-coding`, no substitution; release
