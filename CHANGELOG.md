@@ -6,6 +6,27 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [v1.31.0] - 2026-12-28
+
+### Features
+
+- bank manual verify clean passes into idle pass cache ([`651bf97`](https://github.com/jwitmann/opencode-dev-framework/commit/651bf97fcb772d4a21d11e51d7ff05664a371a72))
+- fold DSH review-block specialists synchronously and unify battery ownership ([`7838a32`](https://github.com/jwitmann/opencode-dev-framework/commit/7838a324a86522371be96557ea4f967d9d382a10))
+
+### Fixes
+
+- reject unexpanded shell-variable paths in changed-file tracker ([`8d6c120`](https://github.com/jwitmann/opencode-dev-framework/commit/8d6c1209d00bb1d63a47ecc7e32bbb40afd07cd8))
+- use per-kind DSH specialist fallback briefs and tag child session ids ([`ba99e94`](https://github.com/jwitmann/opencode-dev-framework/commit/ba99e9472d0fe7320aca7e1add8639600c613855))
+
+### Documentation
+
+- record v1.30.2 live check ([`284dc12`](https://github.com/jwitmann/opencode-dev-framework/commit/284dc1229fe32b4472f8123c27fbcde7e309d64d))
+- record OpenCode upstream non-engagement rule and close stopping track ([`08570ea`](https://github.com/jwitmann/opencode-dev-framework/commit/08570ea2a0c8e9b2634836dd13aec8de6b8a23ca))
+- add DSH session efficiency audit proposal ([`3765dc6`](https://github.com/jwitmann/opencode-dev-framework/commit/3765dc6fd17d8a24a9586d9decc52041c30a5b98))
+- correct sandbox and compaction options in DSH audit proposal ([`614a4da`](https://github.com/jwitmann/opencode-dev-framework/commit/614a4da58911796f6c28001b25e243d860718e43))
+- apply local brain gate-ignore policy and record review fan-out trace ([`d1b98d5`](https://github.com/jwitmann/opencode-dev-framework/commit/d1b98d580ca5505e70c14f9b720674a4fc1e4274))
+- reconcile plan 54-56 status and record gate tail truncation note ([`41bb0ee`](https://github.com/jwitmann/opencode-dev-framework/commit/41bb0ee3883261c50dd5879794b17ea901b6b07e))
+
 ## [v1.30.2] - 2026-12-23
 
 ### Fixes
