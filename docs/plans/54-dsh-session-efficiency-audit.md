@@ -39,12 +39,12 @@ Capture the concrete DSH inefficiencies and improvement candidates found by insp
 **Options to discuss:**
 
 1. **Compiler fix in `dsh-compaction-vcc`:** exclude prior checkpoint wrappers/boilerplate from the compilable span (replace with the existing `[checkpoint N]` marker reference, which the plugin already emits for elided checkpoints). Add a minimum-net-savings guard so tiny spans (~46-token savings) don't generate multi-KB checkpoint wrappers.
-2. **Preset/profile fix:** disable automatic compaction (or omit the `compaction` group) in `odf-reviewer` and other short-lived read-only subagent presets. Reviewers doing ~9 read-only steps against a 1M-token window do not accumulate enough history to justify end-of-run compaction.
-3. **Host/plugin trigger trace (before changing knobs):** locate the exact below-threshold caller producing `turn: null` compactions ~65 ms after `turn/end` (candidate places to inspect: preset `compaction` listeners on `agent/pre-step`, session settlement / `session/end-seed` paths — 21 of 55 `session/end-seed` events immediately follow `compaction/end`). Gate that path for subagent runs and terminal turns.
+2. ~~Preset/profile `auto: false` on `odf-reviewer`~~ — **withdrawn after code trace (2026-12-28):** ODF's `reviewerPresetDefinition()` (`packages/odf-core/src/adapters/dsh/index.ts:939-963`) mounts only FS-read and search tools (no `compaction` plugin at all), yet `odf-reviewer` children logged 11 compactions. Also `dsh-compaction-vcc` `auto: false` (`src/index.js:707-716`) only unregisters `agent/pre-step` pressure and `agent/request-finish` overflow listeners — it does **not** gate `compactNow`. And manual edits inside the generated `vcc-presets` block get rewritten by `sync-vcc-preset.mjs` (lines 83-87).
+3. **Trace the TUI `compact` action caller (read-only, prerequisite):** verified so far — `turn: null` markers (`region.js:199-203`) come only from `compactNow` (`index.js:959-966`, `owner: null`), which bypasses `thresholdTokens` and `auto`. `compactNow` was called with `sourceCommandId === undefined` (producing the misleading `自动压缩` label) from TUI's `createManualCompaction` (`@deepseek-harness-tui/dsh-tui/lib/bundle/chunks/extensions-WQIDLCQW.js:2977`, exposed as `channel.actions.compact`), whereas host `/compact` `command/run` fired only 9 times vs 83 compactions. Still unknown: which TUI action caller / keybind / external hook invokes `channel.actions.compact` ~65 ms after `turn/end` (and on subagent sessions). Do not touch `auto` until that caller is known, since disabling `auto` on host `compaction-vcc` would turn off real root-session pressure/overflow protection while leaving `compactNow` untouched.
 
 **Open questions:**
 
-- Where does the standalone (`turn: null`, `sourceCommandId` undefined) compaction originate in DSH `0.4.0-rc.1` or `dsh-compaction-vcc`? Confirming this is a prerequisite to choosing a config knob over a code patch.
+- Which caller invokes TUI `channel.actions.compact` without a `sourceCommandId` after `turn/end`? That decides whether a TUI setting or plugin hook is the right lever.
 - Do we ever resume compacted child sessions via new seeded sessions? That decides whether end-of-child compaction is ever valuable.
 
 ---
@@ -139,8 +139,9 @@ Capture the concrete DSH inefficiencies and improvement candidates found by insp
 
 **Options to discuss:**
 
-1. **Persistent writable directories for recurring cross-repo work (profile/session policy):** add narrowly scoped sibling project paths to the workspace-write writable set (e.g. `~/dsh-compaction-vcc`, `~/operator-memory`, `~/pi-harness` — whichever directories we actually co-edit regularly).
-   - **Caution:** avoid broadly adding `~/.dsh` as a writable sandbox directory — it contains `.credentials.yaml` and profile state. If DSH profile edits are the common source of `bash`/`write` escalations, consider narrower subpaths (`~/.dsh/profiles/dsh-tui/`) or keep escalating those deliberately. This is a security/usability tradeoff to decide explicitly, not an automatic tweak.
+1. **Do NOT add cross-repo project folders to global `additionalWritableRoots` (user rejected 2026-12-28).** `sandbox-policy` config `additionalWritableRoots` is a single profile-wide list appended for every Session on that profile (`dsh-sandbox-policy/lib/index.js:178-188`), so listing `~/operator-memory` or `~/dsh-compaction-vcc` there would permanently let sessions in unrelated repos write into them. For cross-repo handoffs, either keep per-call escalation (the boundary working as intended) or do the work in a session rooted in the target repo.
+   - **Correct built-in mechanism for multi-folder writable scope — Workspace Environments:** DSH `0.4.0-rc.1` already grants extra writable directories per-session, not per-profile, via `sandboxPolicy.registerWritableRoot(session, directory)` (disposable Cordis effect, one live `Session` only; runtime-only, re-registered as turns start) from `dsh-session-environment` following the Workspace's environment resources (`dsh-workspace` README: `environments.setResources(project.defaultEnvironmentId, [...])`; new resources apply to following Sessions on their next turn). At TUI launch, `DSH_TUI_EXTRA_WORKSPACES` accepts a **JSON array of directory strings** (e.g. `DSH_TUI_EXTRA_WORKSPACES='["/path/a","/path/b"]'`) and syncs them as extra resources of that launch workspace (`dsh-tui/lib/bundle/dsh-adapter/plugin.js`, parser `parseWorkspaceExtraDirectories` in `chunk-XYWX4O2O.js`). Web's Edit workspace dialog also calls `setResources`. Note: adding a second *repo* to a workspace environment still intentionally grants write access to it **for sessions of that workspace** — use it deliberately per project, never for unrelated repos.
+   - **Optional global runtime-only root (non-repo):** `~/.local/share/opencode` caused repeated `bash` escalations because OpenCode CLI probes write logs/session storage there. Adding only that shared tool-state dir to `additionalWritableRoots` is defensible if OpenCode probes are frequent; caveat: `~/.local/share/opencode` may also hold `auth.json`, so sandboxed processes in every workspace could overwrite it. Never whitelist `~/.dsh` broadly (contains `.credentials.yaml`).
 2. **`plugin_manager` read-only tier (DSH plugin/tool improvement):** allow `list_plugins` and `list_bundles` under read-only / standard workspace permissions (matching the `dsh-doc` skill's own guidance that read-only lookups stay available within tool permissions), reserving `danger-full-access` for install/remove/enable mutations and build-script approvals. Also paginate or trim `list_bundles` payloads below truncation limits.
 
 ---
@@ -177,11 +178,11 @@ This was investigated as a suspected context-bloat source and **cleared as a mod
 
 | Item | ODF repo | DSH profile (`cordis.patch.yml`) | `dsh-compaction-vcc` repo | DSH host / TUI |
 |---|---|---|---|---|
-| 1. Compaction trigger/nesting | — | Preset compaction disable for reviewers | Compiler dedupe/nesting + min-savings guard | Trace `turn: null` below-threshold trigger |
+| 1. Compaction trigger/nesting | — | None until caller traced (`auto` stays on) | Compiler dedupe/nesting + min-savings guard | Trace `compactNow` caller in TUI `channel.actions.compact` |
 | 2. Duplicate review fan-out | DSH adapter receipts, diff-hash dedupe, `40-delegation` | — | — | — |
 | 3. Brain edits staling review | Freshness/coverage option + rule ordering | — | — | — |
 | 4. Redundant `dev_framework_verify` | Fingerprint memoization + prompt nudge | — | — | — |
-| 5. Sandbox & plugin approvals | — | Narrow persistent writable dirs | — | `plugin_manager` read-only tier + smaller JSON |
+| 5. Sandbox & plugin approvals | — | Keep cross-repo dirs out of global `additionalWritableRoots`; use per-workspace environments (`DSH_TUI_EXTRA_WORKSPACES`) if needed | — | `plugin_manager` read-only tier + smaller JSON |
 | 6. Bash / big tool outputs | (light prompt reminder already present) | — | — | `grep` char-context, byte-budget summaries |
 | Cleared: post-execute reports | (do not remove) | — | — | TUI-only folding (optional) |
 
