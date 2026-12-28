@@ -2615,6 +2615,10 @@ future audits don't re-suspect them):
 Already-leaked directories from before the fix are not auto-deleted by
 ODF; cleaning old `/tmp` leftovers is a user-run cleanup command.
 
+## Gate-output 8 KB tail vs Pi test `stderr` spam (observed 2026-12-28, DSH `0.4.0-rc.1`)
+
+During a `dev_framework_verify` run, `test` reported `failed (exit 1)` (step log `.dev-framework/gate-output/065388c9/test-9f86d081.log`) while `markdown` failed on an MD032 blank-line nit in `review.md`. The saved test tail (`[… (truncated) — showing the last 8000 characters]`) contained **only** `tests/pi-adapter.test.ts` `stderr` `[odf] debug ...` lines and lost Vitest's `FAIL` / summary block (emitted to stdout or earlier in stream), so the specific failing test could not be identified from the capture. An immediate standalone `npm run test` rerun exited 0 with **1,578/1,578** core and **312/312** attribution passing (`/tmp/direct-test.log`), i.e. a one-off unreproduced failure. Standing lesson: when a failed gate step's saved tail is flooded by stderr debug lines and `test` re-run passes cleanly, report the specific failure as unobserved rather than guessing a cause; a future diagnostic improvement could keep stdout and stderr tails separately bounded (or cap stderr debug volume in gate runs) so Vitest's failure summary cannot be crowded out.
+
 ## References
 
 - OpenCode plugin docs: <https://opencode.ai/docs/plugins>

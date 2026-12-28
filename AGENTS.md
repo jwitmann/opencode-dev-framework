@@ -212,7 +212,7 @@ opencode-dev-framework/          # npm-workspaces monorepo (plan 42)
 │   ├── node-service/
 │   ├── python-service/
 │   └── hardening/
-├── docs/plans/             # Numbered implementation plans (00–53) and living notes
+├── docs/plans/             # Numbered implementation plans (00–56) and living notes
 │   ├── 00-restart-brief.md
 │   ├── 01-master-plan.md
 │   ├── 02-architecture.md
@@ -222,7 +222,7 @@ opencode-dev-framework/          # npm-workspaces monorepo (plan 42)
 │   ├── 06-testing-strategy.md
 │   ├── 07-publishing.md
 │   ├── 08-notes.md         # Living notes and incident log
-│   └── …                   # Plans 09–53
+│   └── …                   # Plans 09–56
 ├── package.json
 ├── tsconfig.base.json
 └── README.md

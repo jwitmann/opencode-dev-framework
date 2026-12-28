@@ -1,6 +1,6 @@
 # 54 — DSH session efficiency audit and candidate improvements
 
-**Kind:** thinking/direction plan. **Status:** PROPOSAL (discussion draft, 2026-12-28; nothing here is approved for implementation yet).
+**Kind:** thinking/direction plan. **Status:** PROPOSAL (discussion draft, 2026-12-28; several items subsequently decided or implemented — see the status map at the end of this file rather than treating every item as still open).
 
 ## Purpose and scope
 
@@ -168,7 +168,7 @@ Option 1 above (memoizing/replaying PASS inside `dev_framework_verify`) was **re
 1. **Do NOT add cross-repo project folders to global `additionalWritableRoots` (user rejected 2026-12-28).** `sandbox-policy` config `additionalWritableRoots` is a single profile-wide list appended for every Session on that profile (`dsh-sandbox-policy/lib/index.js:178-188`), so listing `~/operator-memory` or `~/dsh-compaction-vcc` there would permanently let sessions in unrelated repos write into them. For cross-repo handoffs, either keep per-call escalation (the boundary working as intended) or do the work in a session rooted in the target repo.
    - **Correct built-in mechanism for multi-folder writable scope — Workspace Environments:** DSH `0.4.0-rc.1` already grants extra writable directories per-session, not per-profile, via `sandboxPolicy.registerWritableRoot(session, directory)` (disposable Cordis effect, one live `Session` only; runtime-only, re-registered as turns start) from `dsh-session-environment` following the Workspace's environment resources (`dsh-workspace` README: `environments.setResources(project.defaultEnvironmentId, [...])`; new resources apply to following Sessions on their next turn). At TUI launch, `DSH_TUI_EXTRA_WORKSPACES` accepts a **JSON array of directory strings** (e.g. `DSH_TUI_EXTRA_WORKSPACES='["/path/a","/path/b"]'`) and syncs them as extra resources of that launch workspace (`dsh-tui/lib/bundle/dsh-adapter/plugin.js`, parser `parseWorkspaceExtraDirectories` in `chunk-XYWX4O2O.js`). Web's Edit workspace dialog also calls `setResources`. Note: adding a second *repo* to a workspace environment still intentionally grants write access to it **for sessions of that workspace** — use it deliberately per project, never for unrelated repos.
    - **Optional global runtime-only root (non-repo):** `~/.local/share/opencode` caused repeated `bash` escalations because OpenCode CLI probes write logs/session storage there. Adding only that shared tool-state dir to `additionalWritableRoots` is defensible if OpenCode probes are frequent; caveat: `~/.local/share/opencode` may also hold `auth.json`, so sandboxed processes in every workspace could overwrite it. Never whitelist `~/.dsh` broadly (contains `.credentials.yaml`).
-2. **`plugin_manager` read-only tier (DSH plugin/tool improvement):** allow `list_plugins` and `list_bundles` under read-only / standard workspace permissions (matching the `dsh-doc` skill's own guidance that read-only lookups stay available within tool permissions), reserving `danger-full-access` for install/remove/enable mutations and build-script approvals. Also paginate or trim `list_bundles` payloads below truncation limits.
+2. **Withdrawn — `plugin_manager` read-only tier (user judged `danger-full-access` normal, 2026-12-28).** Source check (`dsh-plugin-manager/src/tools.ts:104-112`) confirmed `approveEscalation` runs unconditionally before `switch (args.action)` by design: one auditable policy for a privileged-preset tool whose mutations run Host code in-process outside the sandbox, stated explicitly in the tool description on every call. Only ~10 `list_*` prompts appeared across 85 sessions (only in plugin-management work). Leave as-is. Optional small DSH output-trim idea (pagination/trimming ~50 KB `list_*` JSON) remains unrequested and untouched.
 
 ---
 
@@ -204,16 +204,16 @@ This was investigated as a suspected context-bloat source and **cleared as a mod
 
 | Item | ODF repo | DSH profile (`cordis.patch.yml`) | `dsh-compaction-vcc` repo | DSH host / TUI |
 |---|---|---|---|---|
-| 1. Compaction trigger/nesting | — | None until caller traced (`auto` stays on) | Compiler dedupe/nesting + min-savings guard | Trace `compactNow` caller in TUI `channel.actions.compact` |
-| 2. Duplicate review fan-out | DSH adapter receipts, diff-hash dedupe, `40-delegation` | — | — | — |
-| 3. Brain edits staling review | Freshness/coverage option + rule ordering | — | — | — |
-| 4. Redundant `dev_framework_verify` | Fingerprint memoization + prompt nudge | — | — | — |
-| 5. Sandbox & plugin approvals | — | Keep cross-repo dirs out of global `additionalWritableRoots`; use per-workspace environments (`DSH_TUI_EXTRA_WORKSPACES`) if needed | — | `plugin_manager` read-only tier + smaller JSON |
+| 1. Compaction trigger/nesting | Local handoff written at gitignored `.dev-framework/handoff-dsh-compaction-vcc.md` | `auto` left on deliberately (compactions were `compactNow`, not pressure) | **Open:** per-compiler dedupe/nesting + min-savings guard (handoff not yet executed in that repo) | **Open:** trace TUI `channel.actions.compact` caller firing ~65 ms after `turn/end` |
+| 2. Duplicate review fan-out | **Implemented:** plan 56 (`7838a32` synchronous `delivery: "caller"` fold into first review-block steer; `40-delegation` + `peer-review` template ownership rules) + `ba99e94` per-kind fallback briefs and `(session <childId>)` tags; `$VAR` tracker guard `8d6c120` | **Applied** (`sync-vcc-preset.mjs` + `cordis.patch.yml`): `tool-subagent` `allowedAgentPresets: ['odf-reviewer']` (live-verified) | — | — |
+| 3. Brain edits staling review | 1B ordering rule in `AGENTS.md` (`d1b98d5`) | Local `.dev-framework.yml` (gitignored): 1A `gate.ignore: [".vcc-brain/**"]` (live in this repo only; `exclude` untouched) | — | — |
+| 4. Redundant `dev_framework_verify` | **Implemented plan 55 B′** (`651bf97`): manual verify always runs live; clean pass written into idle `passCache` so turn-stopping reuses it. Option A cached manual replay **rejected** (correctness first). | — | — | — |
+| 5. Sandbox & plugin approvals | `$VAR` redirect tracking fix landed in `8d6c120` (phantom tracker paths) | `~/.local/share/opencode` added to `additionalWritableRoots` by user 2026-12-28 (hot-reloaded); cross-repo paths kept out per user decision | — | `plugin_manager` uniform `danger-full-access` **kept as-is** (recommendation withdrawn) |
 | 6. Bash / big tool outputs | (light prompt reminder already present) | — | — | `grep` char-context, byte-budget summaries |
 | Cleared: post-execute reports | (do not remove) | — | — | TUI-only folding (optional) |
 
-## Suggested discussion order
+## Remaining open items (post-decision state as of 2026-12-28)
 
-1. **Decide scope of ambition:** quick profile-only tweaks (§1 preset compaction off for reviewers, §5 narrower writable folders) vs ODF code changes (§2, §3, §4) vs external plugin/DSH patches (§1 `dsh-compaction-vcc` compiler, §5/§6 DSH tool behavior).
-2. **ODF invariants to settle before any code:** for §3, how to avoid weakening review freshness on real product code; for §4, what inputs a `dev_framework_verify` cache fingerprint must cover (or whether prompt-only is preferable).
-3. **Evidence follow-ups (cheap, read-only):** trace the exact `turn: null` auto-compaction caller and re-run the trigger/approval counts on sessions created strictly after the 2026-12-27 upgrade to DSH `0.4.0-rc.1` to separate `0.3.0-rc.2` behavior from current `0.4.0-rc.1` behavior.
+1. **§1 compaction work (external to this repo):** execute `.dev-framework/handoff-dsh-compaction-vcc.md` in a session rooted in `dsh-compaction-vcc` (compiler prior-checkpoint full-body re-ingestion + `compactNow` min-net-savings guard), and separately trace the TUI `channel.actions.compact` caller that invokes `compactNow` right after `turn/end`. Never paper over it with `auto: false` (would disable real pressure protection and leave `compactNow` running).
+2. **§6 optional DSH tool ergonomics:** long-line context snippets / byte-budgeted previews for grep and large outputs. Low priority, unrequested.
+3. **Publishing / local refresh outside this checkout:** all ODF commits are local only (nothing pushed/released). New `dsh-tui` sessions pick up local `dist/` and profile config automatically; other projects' scaffolded `peer-review` skills update via `df-update` / `/df-update`, and npm consumers need a release. Live DSH PTY probe recipe is saved in `.vcc-brain/guides/dsh-tui-live-probe.md`.
