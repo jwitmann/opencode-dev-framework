@@ -13,6 +13,7 @@ import {
 } from "../src/core/gate";
 import type { CommandResult, RunCommand, RunCommandOptions } from "../src/core/host";
 import { createLintLimiter } from "../src/core/lint";
+import { extractRedirectTargets } from "../src/core/protect";
 import type { Config } from "../src/core/types";
 
 function resolve(raw: Config) {
@@ -93,6 +94,39 @@ describe("changed-file tracker", () => {
     tracker.removeFiles(["src/c.ts"]);
     expect(tracker.getChangedFiles()).toEqual(["src/b.ts"]);
     expect(tracker.getGeneration()).toBe(generation);
+  });
+
+  it("rejects unexpanded shell-variable redirect paths without recording or bumping generation", () => {
+    const tracker = createChangedFileTracker();
+    tracker.add("src/real.ts", "/project");
+    const generation = tracker.getGeneration();
+    for (const phantom of [
+      "$T/package.json",
+      "$DEST/bun-cache",
+      "${DEST}/out.log",
+      "$1/out.txt",
+      "$T",
+      "./$T/out",
+      "sub/../$T/out",
+      "$T.log",
+      "${DEST}.log",
+    ]) {
+      expect(tracker.add(phantom, "/project")).toBe(false);
+      expect(tracker.has(phantom, "/project")).toBe(false);
+    }
+    expect(tracker.getChangedFiles()).toEqual(["src/real.ts"]);
+    expect(tracker.getGeneration()).toBe(generation);
+  });
+
+  it("drops shell $VAR redirect targets while keeping literal redirect targets", () => {
+    const dir = makeTempDir("out.log");
+    const tracker = createChangedFileTracker();
+    const targets = extractRedirectTargets(
+      'echo hi > "./$T/package.json" && printf x > $DEST.log && echo ok >> out.log',
+    );
+    const added = targets.filter((target) => tracker.add(target, dir));
+    expect(added).toEqual(["out.log"]);
+    expect(tracker.getChangedFiles()).toEqual(["out.log"]);
   });
 
   it("tracks mutation generation on duplicate edits and clears", () => {

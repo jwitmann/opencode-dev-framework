@@ -54,6 +54,11 @@ export interface ChangedFileTracker {
    * artifact can cover. Host filesystem watchers report whatever changed
    * on disk (including sibling repos' `.git/` metadata), so this is the
    * choke point that keeps the changed set in-tree for every adapter.
+   * Also returns false (without bumping generation) for a normalized path
+   * that starts with an unexpanded shell variable (`$VAR`, `${VAR}`,
+   * `$1`, `$$`, `$?`): `extractRedirectTargets` does not expand shell
+   * variables, so recording its `$T/...` output as a literal relative
+   * filename leaves phantom changed paths no real edit or review can clear.
    */
   add: (filePath: string, directory?: string) => boolean;
   /** True when the (normalized) path is already tracked. */
@@ -76,6 +81,13 @@ function escapesDirectory(candidate: string): boolean {
   return candidate === ".." || candidate.startsWith("../");
 }
 
+/** Leading unexpanded shell variable operand (`$T/x`, `${T}.log`, `$1/x`, `$$`). */
+const LEADING_SHELL_VARIABLE_RE = /^\$(?:\{[^}]+\}|[A-Za-z_][A-Za-z0-9_]*|[0-9]+|\?|\$|!)/;
+
+function hasLeadingShellVariable(filePath: string): boolean {
+  return LEADING_SHELL_VARIABLE_RE.test(filePath.trim());
+}
+
 function normalizeTrackedPath(filePath: string, directory?: string): string {
   return normalizeProjectPath(filePath, directory);
 }
@@ -90,7 +102,7 @@ export function createChangedFileTracker(): ChangedFileTracker {
   return {
     add(filePath, directory) {
       const candidate = normalizeTrackedPath(filePath, directory);
-      if (escapesDirectory(candidate)) {
+      if (escapesDirectory(candidate) || hasLeadingShellVariable(candidate)) {
         return false;
       }
       files.add(candidate);

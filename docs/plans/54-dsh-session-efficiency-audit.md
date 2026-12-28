@@ -83,6 +83,7 @@ Capture the concrete DSH inefficiencies and improvement candidates found by insp
 3. **Some auto-dispatches were wasted on bogus literal `$T`/`$DEST` tracker paths:**
    - `cde893f7` block 1 triggered ODF dispatch over changed files `$DEST/bun-cache`, `$DEST/project`, `$T/package.json`, etc., and ODF's specialist returned *"N/A: zero product or repository code changes"*.
    - Cause: post-execute tracking adds `extractRedirectTargets(command)` (`index.ts:1659-1687`) straight to `state.tracker` **without rejecting `$VAR/...` shell-variable tokens**. Redirects to `$T/...` are recorded as literal tracker filenames, remain unreviewed by name forever, and cause repeated stale-review blocks (and repeated ODF auto-dispatch on subsequent review blocks until scope signature reuse or diff changes).
+   - **Fixed (2026-12-28):** `createChangedFileTracker().add` in `src/core/gate.ts` now rejects a normalized path starting with an unexpanded shell variable (`$VAR`, `${VAR}`, `$1`, `$$`, `$?` — checked on `candidate` after normalization so `./$T/x` cannot slip through) without adding it or bumping generation. Filtering at `tracker.add` rather than `extractRedirectTargets` deliberately leaves `decideShellGuard` (which also consumes `extractRedirectTargets`, `protect.ts:943`) untouched while protecting all three adapters' shared tracker funnel.
 
 **Open questions (remaining after trace):**
 

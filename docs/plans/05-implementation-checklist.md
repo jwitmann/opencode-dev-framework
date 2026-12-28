@@ -1808,3 +1808,12 @@ Plan: `docs/plans/55-verify-cache-write-through.md` (B′ option from plan 54 §
   (5 red before implementation; 2 negative-control guards — edit invalidation
   and profile weakening — with an explicit non-null banked-key assertion on
   the weakening case so it proves a populated cache entry was refused).
+
+## Phase 68 — Ignore shell-variable tokens in changed-file tracker (2026-12-28)
+
+- [x] 68.1 `createChangedFileTracker().add` (`src/core/gate.ts`) rejects
+  normalized leading unexpanded shell-variable paths (`$T/...`, `${T}.log`,
+  `./$T/x` after normalization, `$1`, `$$`, `$?`) with no generation bump;
+  `extractRedirectTargets` / `decideShellGuard` unchanged.
+- [x] 68.2 Two regression tests in `tests/gate.test.ts` (both red before fix,
+  covering direct `add` and `extractRedirectTargets` → `add` pipe).
