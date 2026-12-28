@@ -1817,3 +1817,26 @@ Plan: `docs/plans/55-verify-cache-write-through.md` (B′ option from plan 54 §
   `extractRedirectTargets` / `decideShellGuard` unchanged.
 - [x] 68.2 Two regression tests in `tests/gate.test.ts` (both red before fix,
   covering direct `add` and `extractRedirectTargets` → `add` pipe).
+
+## Phase 69 — DSH synchronous review fold and single-battery ownership (plan 56, 2026-12-28)
+
+- [x] 69.0 Profile `sync-vcc-preset.mjs` `tool-subagent` override persists
+  `allowedAgentPresets: ['odf-reviewer']` (with `agentPreset` unset) and
+  regenerated `cordis.patch.yml` (script wrote timestamped backups).
+- [x] 69.1 DSH review-blocks spawn the 3 specialists concurrently with
+  `delivery: "caller"`, await `receipt.result` (10 min shared budget) inside
+  `turn-stopping`, and fold findings into that single review-block steer.
+  Reuse key pins only clean 3/3 rounds on live stable identities; incomplete,
+  timed-out, silent, or missing-result kinds steer explicit inline-review
+  lines; abort disposes children and steers nothing. Removed
+  `SPECIALIST_NOTICE_RE`, pre-step notice scraping, `specialistFindings`,
+  `dispatchedSpecialists`, `pendingSpecialist`, `trackSpecialist`, and
+  `enteringMessageText`.
+- [x] 69.2 `40-delegation.md` three-host harness rule (OpenCode subagent
+  cadence unchanged; DSH manual `agent_preset: "odf-reviewer"` + `wait_agent`
+  or ODF auto-dispatch as alternatives, never sequential on one diff; Pi
+  synchronous settlement battery ownership; Pi never mentions `agent_preset`)
+  and `peer-review` skill template host-branched step 2.
+- [x] 69.3 Tests: 6 new synchronous-fold tests red before implementation;
+  `dsh-adapter.test.ts` and `rules.test.ts` suites updated/green; full
+  verification matrix run on final tree.

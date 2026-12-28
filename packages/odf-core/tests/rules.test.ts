@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -61,6 +61,39 @@ describe("bundled constitution", () => {
     expect(result.constitution).toContain("Testing Discipline");
     expect(result.constitution).toContain("Delegation");
     expect(BUNDLED_CONSTITUTION_DIR).toMatch(/rules$/);
+  });
+
+  it("pins per-host review-battery ownership and keeps agent_preset DSH-only", async () => {
+    const { constitution } = await loadConstitution(resolve({ profile: "standard" }));
+    expect(constitution).toContain("ODF never auto-dispatches reviewers");
+    expect(constitution).toContain("alternatives for the same");
+    expect(constitution).toContain('agent_preset: "odf-reviewer"');
+    expect(constitution).toContain("wait_agent");
+    expect(constitution).toContain("**On Pi**");
+    const piStart = constitution.indexOf("**On Pi**");
+    const piEnd = constitution.indexOf("## The specialists", piStart);
+    expect(piStart).toBeGreaterThan(0);
+    expect(piEnd).toBeGreaterThan(piStart);
+    const piBullet = constitution.slice(piStart, piEnd);
+    expect(piBullet).not.toContain("agent_preset");
+    expect(piBullet).toContain("synchronously");
+  });
+
+  it("peer-review template branches host battery ownership rather than unconditional subagent fan-out", async () => {
+    const templatePath = join(
+      BUNDLED_CONSTITUTION_DIR,
+      "..",
+      "templates",
+      ".opencode",
+      "skills",
+      "peer-review",
+      "SKILL.md",
+    );
+    const template = await readFile(templatePath, "utf8");
+    expect(template).not.toContain("Delegate each as a subagent");
+    expect(template).toContain("run the three checks **inline**");
+    expect(template).toContain('agent_preset: "odf-reviewer"');
+    expect(template).toContain("wait_agent");
   });
 });
 

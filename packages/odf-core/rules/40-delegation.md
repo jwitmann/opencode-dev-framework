@@ -6,14 +6,40 @@ rubber-stamp. Catching issues early is cheaper than catching them at the gate.
 
 ## Harness rule (read first)
 
-- **On OpenCode**, the specialists below are runnable subagents (installed
-  under `.opencode/agents/`). Delegate to them per the cadence.
+- **On OpenCode**, ODF never auto-dispatches reviewers: the specialists below
+  are runnable subagents (installed under `.opencode/agents/`). Delegate to
+  them per the cadence — that is the project's review battery.
 - **On DSH**, the adapter dispatches `pattern-guardian`, `style-enforcer`,
-  and `code-reviewer` as read-only child sessions at review-blocks when the
-  host subagent seam is available, then folds their findings into the
-  blocking feedback. `test-grounder` remains an inline lead duty. When the
-  dispatch seam is absent, run the same checks inline via the skills, at the
-  same bar, and record each pass and its outcome in the review artifact.
+  and `code-reviewer` as read-only `odf-reviewer` children on review-blocks
+  (commands green and review unmet, standard/strict, subagent seam present)
+  and delivers their findings inside that review-block steer. ODF
+  auto-dispatch never fires while `review.md` is fresh and substantive, so
+  a manual battery and ODF's auto-dispatch are **alternatives for the same
+  diff, not two sequential rituals**. `test-grounder` stays an inline lead duty.
+  - Let ODF's review-block battery review the diff: write `review.md` from
+    its delivered findings (incorporating or rebutting them with evidence),
+    never from a promise of pending results. Fresh, substantive `review.md`
+    on unchanged scope prevents a repeat battery.
+  - Or run a manual battery — e.g. an early pass while tests are still red
+    (ODF never reviews a red tree), or when you prefer manual reviewers. On
+    DSH pass `agent_preset: "odf-reviewer"` to `subagent` when that enum value
+    is offered (structurally read-only rather than default `standard`), and
+    always `wait_agent` for their results before writing `review.md`. Record
+    those reviewers and session IDs in the battery ledger and keep `review.md`
+    fresh; do not also run ODF's auto-dispatch on the same unchanged diff.
+  - When the dispatch seam is absent — or a block's fold explicitly marks a
+    specialist as timed out, incomplete, or silent — run that review inline
+    via the skills at the same bar and record each pass and outcome in the
+    review artifact. Never treat an unavailable reviewer as a clean pass.
+- **On Pi**, ODF's settlement gate auto-dispatches read-only specialist
+  children synchronously on review-blocks and returns their completed
+  findings in the gate continuation. Treat that as the review-block battery:
+  write `review.md` after its findings arrive (addressing or rebutting them),
+  rather than also spawning a parallel manual subagent battery on the same
+  diff. `test-grounder` stays an inline lead duty. When ODF's Pi dispatch is
+  unavailable (no model route or dispatch failure) or a block reports a
+  specialist failure, run the checks inline via the skills at the same bar
+  and record each pass in the review artifact.
 
 ## The specialists
 
@@ -45,9 +71,15 @@ before completion.
 1. **After planning, before implementing** a non-trivial change → a design sanity check.
 2. **While implementing**, before adding any new helper/abstraction/dependency →
    quick `pattern-guardian` check that you're not duplicating or diverging.
-3. **After a batch of edits** → `style-enforcer` on the changed files.
-4. **Before declaring done** → `test-grounder` (evidence) and a final
-   `pattern-guardian` / review pass; resolve every blocking item.
+3. **After a batch of edits** → `style-enforcer` on the changed files
+   (delegated on OpenCode; on DSH/Pi an inline check or part of your one
+   chosen review path per the harness rule — not an extra pre-gate battery
+   stacked on ODF's auto-dispatch).
+4. **Before declaring done** → `test-grounder` (evidence, inline lead duty)
+   and one final review pass per the harness rule (`pattern-guardian` /
+   `code-reviewer` on OpenCode via subagents; on DSH/Pi either your completed
+   manual battery or ODF's review-block battery, never both on unchanged
+   scope); resolve every blocking item.
 5. **Write the review artifact fresh, every task.** When the completion gate
    requires a review file, rewrite it for THIS session's changes — scope,
    findings, and resolutions. A file left over from a previous task never

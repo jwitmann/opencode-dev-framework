@@ -3273,6 +3273,7 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
         outputSchema?: boolean;
         depthLimit?: boolean;
       };
+      outputFor?: (request: Record<string, unknown>, callIndex: number) => string;
     } = {},
   ): Array<Record<string, unknown>> {
     const started: Array<Record<string, unknown>> = [];
@@ -3281,8 +3282,17 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
         opts.capabilities === undefined ? { name } : { name, capabilities: opts.capabilities },
       resolveMaxDepth: () => undefined,
       startActivation: async (request: Record<string, unknown>) => {
+        const callIndex = started.length;
         started.push(request);
-        return { name: request.name };
+        const body = opts.outputFor?.(request, callIndex) ?? `CLEAN-${String(request.label)}`;
+        return {
+          name: request.name,
+          result: Promise.resolve({
+            output: body === "" ? [] : [{ type: "text", text: body }],
+            stopReason: "completed",
+          }),
+          dispose: async () => undefined,
+        };
       },
     };
     return started;
@@ -3372,7 +3382,7 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
     for (const [kind, request] of byKind) {
       const typed = request as Record<string, unknown>;
       expect(typed.provider).toBe("spawn");
-      expect(typed.delivery).toBe("parent");
+      expect(typed.delivery).toBe("caller");
       expect(typed.name).toMatch(new RegExp(`^odf-${kind}-\\d+$`));
       const prompt = (typed.prompt as Array<{ text: string }>).map((part) => part.text).join("\n");
       expect(prompt).toContain(kind);
@@ -3383,8 +3393,9 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
     }
     const text = steerText(agent);
     for (const request of started) {
-      expect(text).toContain(request.name as string);
+      expect(text).toContain(`CLEAN-${String(request.label)}`);
     }
+    expect(text).not.toContain("completion notices");
   });
 
   it("degrades to the inline steer when the seam is absent", async () => {
@@ -3426,36 +3437,16 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
     expect(started).toHaveLength(0);
   });
 
-  it("folds specialist findings into the next steer, exactly once", async () => {
+  it("delivers each round's findings in its own steer without repeating stale copies", async () => {
     writeConfig(directory, "profile: standard\n");
     const { ctx, captured } = stubContext();
-    const started = withSubagents(ctx);
+    const started = withSubagents(ctx, {
+      outputFor: (_request, index) => `ROUND-FINDING-${index}`,
+    });
     apply(ctx);
-    await blockOnce(captured);
+    const first = await blockOnce(captured);
     expect(started).toHaveLength(3);
-    const pgName = (started as Array<Record<string, unknown>>).find((request) =>
-      (request.name as string).startsWith("odf-pattern-guardian-"),
-    )?.name as string;
-    const notice = {
-      role: "user",
-      content: [
-        {
-          type: "text",
-          text:
-            `Background subagent ${pgName} finished and will do no further ` +
-            "work unless you send it more. Its closing message: NO-DUP-HELPERS FOUND",
-        },
-      ],
-      source: { kind: "subagent" },
-    };
-    await captured.preStep?.(
-      {
-        agent: { session: { header: { id: "ses-spec" } } },
-        messages: [notice],
-        turn: 2,
-      },
-      async () => ({ kind: "enter", messages: [] }),
-    );
+    expect(steerText(first)).toContain("ROUND-FINDING-0");
     // New work between blocks: the gate skips unchanged trees, so track
     // a fresh edit before each re-block.
     const track = async (file: string) => {
@@ -3474,11 +3465,12 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
     };
     await captured.stopping?.({ agent: second, turn: 2 });
     expect(second.steer).toHaveBeenCalledTimes(1);
-    expect(steerText(second)).toContain("NO-DUP-HELPERS FOUND");
-    // Only the collected kind re-spawns (style + correctness still pending).
-    expect(started).toHaveLength(4);
-    expect(started[3].name).toMatch(/^odf-pattern-guardian-\d+$/);
-    // Findings are consumed: a further block carries no stale copy.
+    expect(steerText(second)).toContain("ROUND-FINDING-3");
+    expect(steerText(second)).not.toContain("ROUND-FINDING-0");
+    // New scope bytes run all three reviewers fresh (no per-kind pending slots).
+    expect(started).toHaveLength(6);
+    // Adding extra.ts changes scope bytes and the file set, so all three
+    // run fresh again and steer that round's new findings.
     await track("extra.ts");
     const third = {
       steer: vi.fn(),
@@ -3487,37 +3479,20 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
     };
     await captured.stopping?.({ agent: third, turn: 3 });
     expect(third.steer).toHaveBeenCalledTimes(1);
-    expect(steerText(third)).not.toContain("NO-DUP-HELPERS FOUND");
-    // Nothing new collected: no further spawns (all three kinds pending).
-    expect(started).toHaveLength(4);
+    expect(steerText(third)).toContain("ROUND-FINDING-6");
+    expect(started).toHaveLength(9);
   });
 
-  it("a silent child frees the pending slot without folding", async () => {
+  it("treats a silent child as not clean and re-runs the full battery next block", async () => {
     writeConfig(directory, "profile: standard\n");
     const { ctx, captured } = stubContext();
-    const started = withSubagents(ctx);
+    const started = withSubagents(ctx, {
+      outputFor: (_request, index) => (index === 0 ? "" : "OK-NONEMPTY"),
+    });
     apply(ctx);
-    await blockOnce(captured);
-    const childName = started[0].name as string;
-    const silent = {
-      role: "user",
-      content: [
-        {
-          type: "text",
-          text: `Background subagent ${childName} finished and will do no further work unless you send it more. Its closing message: `,
-        },
-      ],
-      source: { kind: "subagent" },
-    };
-    await captured.preStep?.(
-      {
-        agent: { session: { header: { id: "ses-spec" } } },
-        messages: [silent],
-        turn: 2,
-      },
-      async () => ({ kind: "enter", messages: [] }),
-    );
-    // Slot freed: the next block dispatches a fresh specialist and folds nothing.
+    const first = await blockOnce(captured);
+    expect(steerText(first)).toContain("no closing output");
+    // Silence pins no clean-round reuse key: next review-block runs all three fresh.
     writeFileSync(join(directory, "more.ts"), "export const x = 1;\n");
     await captured.post?.(
       { name: "write", arguments: { file_path: "more.ts" } },
@@ -3530,9 +3505,8 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
       session: { header: { id: "ses-spec" } },
     };
     await captured.stopping?.({ agent: second, turn: 2 });
-    // First block dispatched three kinds; only the silent one re-spawns.
-    expect(started).toHaveLength(4);
-    expect(steerText(second)).not.toContain("Specialist findings");
+    expect(started).toHaveLength(6);
+    expect(steerText(second)).toContain("OK-NONEMPTY");
   });
 
   it("dispatches nothing on gate-blocks: reviewers never review a red tree", async () => {
@@ -3626,7 +3600,7 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
     for (const request of started) {
       expect(request).not.toHaveProperty("agentPreset");
     }
-    expect(steerText(agent)).toContain("Specialist review dispatched");
+    expect(steerText(agent)).toContain("Specialist review (read-only");
   });
 
   it("prefers the neutral brief over the OpenCode home", async () => {
@@ -3729,12 +3703,6 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
   it("folds structured findings with the marker, preferring them over closing prose", async () => {
     writeConfig(directory, "profile: standard\n");
     const { ctx, captured } = stubContext();
-    const started = withSubagents(ctx, capableOpts);
-    apply(ctx);
-    await blockOnce(captured);
-    const pgName = (started as Array<Record<string, unknown>>).find((request) =>
-      (request.name as string).startsWith("odf-pattern-guardian-"),
-    )?.name as string;
     const structured = {
       summary: "STRUCTURED-SUMMARY",
       findings: [
@@ -3742,92 +3710,34 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
         { file: "other.ts", issue: "SECOND-ISSUE", severity: "note" },
       ],
     };
-    const notice = {
-      role: "user",
-      content: [
-        {
-          type: "text",
-          text:
-            `Background subagent ${pgName} finished and will do no further ` +
-            "work unless you send it more. Its closing message: CLOSING-PROSE",
-        },
-        { type: "text", text: `Structured result: ${JSON.stringify(structured)}` },
-      ],
-      source: { kind: "subagent" },
-    };
-    await captured.preStep?.(
-      {
-        agent: { session: { header: { id: "ses-spec" } } },
-        messages: [notice],
-        turn: 2,
-      },
-      async () => ({ kind: "enter", messages: [] }),
-    );
-    writeFileSync(join(directory, "more.ts"), "export const x = 1;\n");
-    await captured.post?.(
-      { name: "write", arguments: { file_path: "more.ts" } },
-      { isError: false },
-      async () => ({ kind: "accept" as const }),
-    );
-    const second = {
-      steer: vi.fn(),
-      followup: vi.fn(),
-      session: { header: { id: "ses-spec" } },
-    };
-    await captured.stopping?.({ agent: second, turn: 2 });
-    expect(second.steer).toHaveBeenCalledTimes(1);
-    const text = steerText(second);
+    withSubagents(ctx, {
+      ...capableOpts,
+      outputFor: (request) =>
+        String(request.label).includes("pattern-guardian")
+          ? `CLOSING-PROSE\nStructured result: ${JSON.stringify(structured)}`
+          : "PLAIN-CLOSING",
+    });
+    apply(ctx);
+    const first = await blockOnce(captured);
+    const text = steerText(first);
     expect(text).toContain("(structured)");
     expect(text).toContain("STRUCTURED-SUMMARY");
     expect(text).toContain("[work.ts:3] STRUCTURED-ISSUE (blocking)");
     expect(text).toContain("[other.ts] SECOND-ISSUE (note)");
+    expect(text).toContain("PLAIN-CLOSING");
   });
 
   it("malformed structured block falls back to the closing text", async () => {
     writeConfig(directory, "profile: standard\n");
     const { ctx, captured } = stubContext();
-    const started = withSubagents(ctx, capableOpts);
+    withSubagents(ctx, {
+      ...capableOpts,
+      outputFor: () => "FALLBACK-PROSE\nStructured result: {not json",
+    });
     apply(ctx);
-    await blockOnce(captured);
-    const pgName = (started as Array<Record<string, unknown>>).find((request) =>
-      (request.name as string).startsWith("odf-pattern-guardian-"),
-    )?.name as string;
-    const notice = {
-      role: "user",
-      content: [
-        {
-          type: "text",
-          text:
-            `Background subagent ${pgName} finished and will do no further ` +
-            "work unless you send it more. Its closing message: FALLBACK-PROSE\n" +
-            "Structured result: {not json",
-        },
-      ],
-      source: { kind: "subagent" },
-    };
-    await captured.preStep?.(
-      {
-        agent: { session: { header: { id: "ses-spec" } } },
-        messages: [notice],
-        turn: 2,
-      },
-      async () => ({ kind: "enter", messages: [] }),
-    );
-    writeFileSync(join(directory, "more.ts"), "export const x = 1;\n");
-    await captured.post?.(
-      { name: "write", arguments: { file_path: "more.ts" } },
-      { isError: false },
-      async () => ({ kind: "accept" as const }),
-    );
-    const second = {
-      steer: vi.fn(),
-      followup: vi.fn(),
-      session: { header: { id: "ses-spec" } },
-    };
-    await captured.stopping?.({ agent: second, turn: 2 });
-    expect(second.steer).toHaveBeenCalledTimes(1);
-    expect(steerText(second)).toContain("FALLBACK-PROSE");
-    expect(steerText(second)).not.toContain("(structured)");
+    const first = await blockOnce(captured);
+    expect(steerText(first)).toContain("FALLBACK-PROSE");
+    expect(steerText(first)).not.toContain("(structured)");
   });
 
   it("reuses delivered findings on an identical repeat block without respawning (plan 33 WP-12)", async () => {
@@ -3837,31 +3747,6 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
     apply(ctx);
     await blockOnce(captured);
     expect(started).toHaveLength(3);
-    const names = (started as Array<Record<string, unknown>>).map(
-      (request) => request.name as string,
-    );
-    const noticeFor = (name: string, closing: string) => ({
-      role: "user",
-      content: [
-        {
-          type: "text",
-          text:
-            `Background subagent ${name} finished and will do no further ` +
-            `work unless you send it more. Its closing message: ${closing}`,
-        },
-      ],
-      source: { kind: "subagent" },
-    });
-    for (const [index, name] of names.entries()) {
-      await captured.preStep?.(
-        {
-          agent: { session: { header: { id: "ses-spec" } } },
-          messages: [noticeFor(name, `FINDING-${index}`)],
-          turn: 2,
-        },
-        async () => ({ kind: "enter", messages: [] }),
-      );
-    }
     const stopAgain = async (turn: number) => {
       const agent = {
         steer: vi.fn(),
@@ -3872,14 +3757,13 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
       expect(agent.steer).toHaveBeenCalledTimes(1);
       return agent;
     };
-    // Same files, same bytes: the findings fold, and the identical live
-    // signature suppresses a second fan-out. Without reuse this block
-    // would respawn all three finished kinds.
+    // Identical live signature on a stable session identity suppresses a
+    // second fan-out: the prior steer's findings already covered these bytes.
     const second = await stopAgain(2);
-    expect(steerText(second)).toContain("FINDING-0");
+    expect(steerText(second)).toContain("preceding review-block");
     expect(started).toHaveLength(3);
-    // Drift forces fresh eyes: a new file changes the scope, so all
-    // three kinds dispatch again under the new signature.
+    // A new file changes both scope bytes and the changed-file list (so
+    // no-progress stand-down does not trigger), dispatching all three fresh.
     writeFileSync(join(directory, "more.ts"), "export const x = 1;\n");
     const postNext = async () => ({ kind: "accept" as const });
     await captured.post?.(
@@ -3887,8 +3771,7 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
       { isError: false },
       postNext,
     );
-    const third = await stopAgain(3);
-    expect(steerText(third)).not.toContain("FINDING-0");
+    await stopAgain(3);
     expect(started).toHaveLength(6);
   });
 
@@ -3899,40 +3782,11 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
     apply(ctx);
     await blockOnce(captured);
     expect(started).toHaveLength(3);
-    const names = (started as Array<Record<string, unknown>>).map(
-      (request) => request.name as string,
-    );
-    for (const name of names) {
-      await captured.preStep?.(
-        {
-          agent: { session: { header: { id: "ses-spec" } } },
-          messages: [
-            {
-              role: "user",
-              content: [
-                {
-                  type: "text",
-                  text:
-                    `Background subagent ${name} finished and will do no further ` +
-                    "work unless you send it more. Its closing message: STALE-FINDING",
-                },
-              ],
-              source: { kind: "subagent" },
-            },
-          ],
-          turn: 2,
-        },
-        async () => ({ kind: "enter", messages: [] }),
-      );
-    }
-    // Same paths, new bytes: the live signature differs, so all three
-    // kinds dispatch fresh. The just-collected findings still fold once.
     writeFileSync(join(directory, "work.ts"), "export const x = 2; // changed\n");
-    const postNext = async () => ({ kind: "accept" as const });
     await captured.post?.(
       { name: "write", arguments: { file_path: "work.ts" } },
       { isError: false },
-      postNext,
+      async () => ({ kind: "accept" as const }),
     );
     const second = {
       steer: vi.fn(),
@@ -3941,8 +3795,6 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
     };
     await captured.stopping?.({ agent: second, turn: 2 });
     expect(second.steer).toHaveBeenCalledTimes(1);
-    expect(steerText(second)).toContain("STALE-FINDING");
-    expect(steerText(second)).not.toContain("(reused");
     expect(started).toHaveLength(6);
   });
 
@@ -3957,13 +3809,22 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
         if ((request.label as string).includes("style-enforcer")) {
           throw new Error("spawn exploded");
         }
-        return { name: request.name };
+        return {
+          name: request.name,
+          result: Promise.resolve({
+            output: [{ type: "text", text: "PARTIAL-ROUND-OK" }],
+            stopReason: "completed",
+          }),
+          dispose: async () => undefined,
+        };
       },
     };
     apply(ctx);
-    await blockOnce(captured);
-    // Three attempts, one failure: the key must not pin a round it did
-    // not earn, so the identical repeat dispatches fresh, not reused.
+    const first = await blockOnce(captured);
+    expect(steerText(first)).toContain("PARTIAL-ROUND-OK");
+    // One kind failed to start: the 3/3 clean round was not earned, so no
+    // reuse key pins — an identical repeat runs all three fresh rather than
+    // leaving two stale slots around.
     expect(started).toHaveLength(3);
     const second = {
       steer: vi.fn(),
@@ -3972,10 +3833,7 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
     };
     await captured.stopping?.({ agent: second, turn: 2 });
     expect(second.steer).toHaveBeenCalledTimes(1);
-    expect(steerText(second)).not.toContain("(reused");
-    // Two kinds still pending: only the failed kind retries.
-    expect(started).toHaveLength(4);
-    expect((started[3].label as string).includes("style-enforcer")).toBe(true);
+    expect(started).toHaveLength(6);
   });
 
   it("probes the provider once per dispatch, not once per child (plan 33 WP-12)", async () => {
@@ -4002,50 +3860,21 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
     const started = withSubagents(ctx);
     apply(ctx);
     writeFileSync(join(directory, "work.ts"), "export const x = 1;\n");
-    const postNext = async () => ({ kind: "accept" as const });
     await captured.post?.(
       { name: "write", arguments: { file_path: "work.ts" } },
       { isError: false },
-      postNext,
+      async () => ({ kind: "accept" as const }),
     );
-    // No session header, no agent id, no turn number: the degraded
-    // `turn-unknown` identity is stable across calls, so it must never
-    // prove a past dispatch belongs to this turn.
+    // No session header and no turn number: degraded `turn-` identity is
+    // stable across calls, so it must never prove a past dispatch's round.
     const noIdentity = () => ({ steer: vi.fn(), followup: vi.fn() });
     const first = noIdentity();
     await captured.stopping?.({ agent: first });
     expect(first.steer).toHaveBeenCalledTimes(1);
     expect(started).toHaveLength(3);
-    const names = (started as Array<Record<string, unknown>>).map(
-      (request) => request.name as string,
-    );
-    for (const [index, name] of names.entries()) {
-      await captured.preStep?.(
-        {
-          agent: noIdentity(),
-          messages: [
-            {
-              role: "user",
-              content: [
-                {
-                  type: "text",
-                  text:
-                    `Background subagent ${name} finished and will do no further ` +
-                    `work unless you send it more. Its closing message: FINDING-${index}`,
-                },
-              ],
-              source: { kind: "subagent" },
-            },
-          ],
-        },
-        async () => ({ kind: "enter", messages: [] }),
-      );
-    }
     const second = noIdentity();
     await captured.stopping?.({ agent: second });
     expect(second.steer).toHaveBeenCalledTimes(1);
-    // Identical bytes, completed round — but the degraded identity pins
-    // nothing, so all three kinds dispatch fresh.
     expect(started).toHaveLength(6);
   });
 
@@ -4056,33 +3885,6 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
     apply(ctx);
     await blockOnce(captured);
     expect(started).toHaveLength(3);
-    const names = (started as Array<Record<string, unknown>>).map(
-      (request) => request.name as string,
-    );
-    for (const [index, name] of names.entries()) {
-      await captured.preStep?.(
-        {
-          agent: { session: { header: { id: "ses-spec" } } },
-          messages: [
-            {
-              role: "user",
-              content: [
-                {
-                  type: "text",
-                  text:
-                    `Background subagent ${name} finished and will do no further ` +
-                    `work unless you send it more. Its closing message: FINDING-${index}`,
-                },
-              ],
-              source: { kind: "subagent" },
-            },
-          ],
-          turn: 2,
-        },
-        async () => ({ kind: "enter", messages: [] }),
-      );
-    }
-    // A substantive review artifact passes the gate and consumes the round.
     const artifact = join(directory, ".dev-framework", "review.md");
     mkdirSync(dirname(artifact), { recursive: true });
     writeFileSync(
@@ -4099,8 +3901,9 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
       session: { header: { id: "ses-spec" } },
     };
     await captured.stopping?.({ agent: passing, turn: 2 });
-    // Re-break with identical bytes and no artifact: the consumed round
-    // must not be reused — fresh reviewers dispatch.
+    expect(passing.steer).not.toHaveBeenCalled();
+    // Re-break after a passing round: consumed reuse key was cleared, so
+    // fresh reviewers dispatch.
     rmSync(artifact);
     writeFileSync(join(directory, "work.ts"), "export const x = 1;\n");
     await captured.post?.(
@@ -4115,7 +3918,6 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
     };
     await captured.stopping?.({ agent: rebroke, turn: 3 });
     expect(rebroke.steer).toHaveBeenCalledTimes(1);
-    expect(steerText(rebroke)).not.toContain("(reused");
     expect(started).toHaveLength(6);
   });
 
@@ -4135,13 +3937,19 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
     (ctx as unknown as Record<string, unknown>).subagents = {
       getProvider: (name: string) => ({ name }),
       startActivation: async (request: Record<string, unknown>) => {
+        started.push(request);
         if (firstSpawn) {
           firstSpawn = false;
           markParked();
         }
-        await gate;
-        started.push(request);
-        return { name: request.name };
+        return {
+          name: request.name,
+          result: gate.then(() => ({
+            output: [{ type: "text", text: `FINDING-${String(request.name)}` }],
+            stopReason: "completed",
+          })),
+          dispose: async () => undefined,
+        };
       },
     };
     apply(ctx);
@@ -4159,41 +3967,14 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
     };
     const pending = captured.stopping?.({ agent: first, turn: 2, signal: controller.signal });
     await parked;
-    // Abort lands mid-dispatch while the children are parked: they still
-    // resolve, but the round pins no reuse key and steers nothing.
+    // Abort while child result promises are still parked: aborts the batch
+    // immediately, pins no reuse key, and steers nothing.
     controller.abort();
     release();
     await pending;
     expect(first.steer).not.toHaveBeenCalled();
+    expect(first.followup).not.toHaveBeenCalled();
     expect(started).toHaveLength(3);
-    const names = (started as Array<Record<string, unknown>>).map(
-      (request) => request.name as string,
-    );
-    for (const [index, name] of names.entries()) {
-      await captured.preStep?.(
-        {
-          agent: { session: { header: { id: "ses-spec" } } },
-          messages: [
-            {
-              role: "user",
-              content: [
-                {
-                  type: "text",
-                  text:
-                    `Background subagent ${name} finished and will do no further ` +
-                    `work unless you send it more. Its closing message: FINDING-${index}`,
-                },
-              ],
-              source: { kind: "subagent" },
-            },
-          ],
-          turn: 2,
-        },
-        async () => ({ kind: "enter", messages: [] }),
-      );
-    }
-    // Identical repeat on a live signal dispatches fresh instead of
-    // reusing the aborted round's discarded findings.
     const second = {
       steer: vi.fn(),
       followup: vi.fn(),
@@ -4202,6 +3983,371 @@ describe("specialist spawn (plan 26 slice 26.2)", () => {
     await captured.stopping?.({ agent: second, turn: 3, signal: new AbortController().signal });
     expect(second.steer).toHaveBeenCalledTimes(1);
     expect(started).toHaveLength(6);
+  });
+});
+
+describe("specialist synchronous fold (plan 56)", () => {
+  let directory: string;
+  let savedEnv: string | undefined;
+
+  beforeEach(() => {
+    directory = mkdtempSync(join(tmpdir(), "odf-specsync-"));
+    savedEnv = process.env.ODF_WORKDIR;
+    process.env.ODF_WORKDIR = directory;
+    writeConfig(directory, "profile: standard\n");
+  });
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    if (savedEnv === undefined) {
+      delete process.env.ODF_WORKDIR;
+    } else {
+      process.env.ODF_WORKDIR = savedEnv;
+    }
+    clearConfigCache();
+    await drainRuntimeStatusWrites();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  interface FakeReceipt {
+    name: unknown;
+    result?: Promise<{ output: Array<{ type: string; text: string }>; stopReason: string }>;
+    dispose: ReturnType<typeof vi.fn>;
+  }
+
+  function withReceipts(
+    ctx: DshContext,
+    makeReceipt: (
+      request: Record<string, unknown>,
+      index: number,
+    ) => FakeReceipt | Promise<FakeReceipt>,
+  ): Array<Record<string, unknown>> {
+    const started: Array<Record<string, unknown>> = [];
+    (ctx as unknown as Record<string, unknown>).subagents = {
+      getProvider: (name: string) => ({ name }),
+      resolveMaxDepth: () => undefined,
+      startActivation: async (request: Record<string, unknown>) => {
+        started.push(request);
+        return makeReceipt(request, started.length - 1);
+      },
+    };
+    return started;
+  }
+
+  function textReceipt(
+    request: Record<string, unknown>,
+    body: string,
+    stopReason = "completed",
+  ): FakeReceipt {
+    return {
+      name: request.name,
+      result: Promise.resolve({
+        output: [{ type: "text", text: body }],
+        stopReason,
+      }),
+      dispose: vi.fn(async () => undefined),
+    };
+  }
+
+  async function trackEdit(captured: Captured, file: string, content = "export const x = 1;\n") {
+    writeFileSync(join(directory, file), content);
+    await captured.post?.(
+      { name: "write", arguments: { file_path: file } },
+      { isError: false },
+      async () => ({ kind: "accept" as const }),
+    );
+  }
+
+  function makeAgent(id = "ses-spec-sync") {
+    return { steer: vi.fn(), followup: vi.fn(), session: { header: { id } } };
+  }
+
+  function textOf(agent: { steer: ReturnType<typeof vi.fn> }): string {
+    const message = agent.steer.mock.calls[0]?.[0] as { content: Array<{ text: string }> };
+    return message.content.map((part) => part.text).join("\n");
+  }
+
+  it("delivers all three reviewers' findings in the first review-block steer with delivery caller", async () => {
+    const { ctx, captured } = stubContext();
+    const started = withReceipts(ctx, (request) =>
+      textReceipt(request, `FIRST-STEER-${String(request.label)}-BODY`),
+    );
+    apply(ctx);
+    await trackEdit(captured, "work.ts");
+    const agent = makeAgent();
+    await captured.stopping?.({ agent, turn: 1 });
+    expect(agent.steer).toHaveBeenCalledTimes(1);
+    expect(started).toHaveLength(3);
+    for (const request of started) {
+      expect(request.delivery).toBe("caller");
+      expect(textOf(agent)).toContain(`FIRST-STEER-${String(request.label)}-BODY`);
+    }
+    expect(textOf(agent)).not.toContain("completion notices");
+  });
+
+  it("starts all three children concurrently before any result resolves", async () => {
+    const { ctx, captured } = stubContext();
+    const deferreds: Array<() => void> = [];
+    const started = withReceipts(ctx, (request) => {
+      let release!: () => void;
+      const result = new Promise<{
+        output: Array<{ type: string; text: string }>;
+        stopReason: string;
+      }>((resolve) => {
+        release = () =>
+          resolve({
+            output: [{ type: "text", text: `PARALLEL-${String(request.name)}` }],
+            stopReason: "completed",
+          });
+      });
+      deferreds.push(release);
+      return { name: request.name, result, dispose: vi.fn(async () => undefined) };
+    });
+    apply(ctx);
+    await trackEdit(captured, "work.ts");
+    const agent = makeAgent();
+    const pending = captured.stopping?.({ agent, turn: 1 });
+    const deadline = Date.now() + 10_000;
+    while (started.length < 3 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    // Before any child has resolved, all three must already be launched.
+    expect(started).toHaveLength(3);
+    expect(agent.steer).not.toHaveBeenCalled();
+    for (const release of deferreds) release();
+    await pending;
+    expect(agent.steer).toHaveBeenCalledTimes(1);
+    expect(textOf(agent)).toContain("PARALLEL-");
+  });
+
+  it("reports non-completed and missing-result specialists honestly and never pins their reuse key", async () => {
+    const { ctx, captured } = stubContext();
+    const started = withReceipts(ctx, (request) => {
+      const label = String(request.label);
+      if (label.includes("pattern-guardian")) {
+        return textReceipt(request, "", "max-tokens");
+      }
+      if (label.includes("style-enforcer")) {
+        return { name: request.name, dispose: vi.fn(async () => undefined) };
+      }
+      return textReceipt(request, "OK-CORRECTNESS-FINDING");
+    });
+    apply(ctx);
+    await trackEdit(captured, "work.ts");
+    const first = makeAgent();
+    await captured.stopping?.({ agent: first, turn: 1 });
+    expect(first.steer).toHaveBeenCalledTimes(1);
+    const firstText = textOf(first);
+    expect(firstText).toContain("OK-CORRECTNESS-FINDING");
+    expect(firstText).toContain("max-tokens");
+    expect(firstText).toContain("pattern-guardian");
+    expect(firstText).toContain("style-enforcer");
+    // Incomplete round pins no reuse key: an identical second review-block
+    // must retry dispatch rather than skip spawning on a clean-round key.
+    const second = makeAgent();
+    await captured.stopping?.({ agent: second, turn: 2 });
+    expect(second.steer).toHaveBeenCalledTimes(1);
+    expect(started.length).toBeGreaterThan(3);
+  });
+
+  it("bounds a hung specialist by the batch budget, disposes it, and never counts it clean", async () => {
+    vi.useFakeTimers();
+    try {
+      const { ctx, captured } = stubContext();
+      const hungDispose = vi.fn(async () => undefined);
+      const started = withReceipts(ctx, (request) => {
+        if (String(request.label).includes("code-reviewer")) {
+          return {
+            name: request.name,
+            result: new Promise<{
+              output: Array<{ type: string; text: string }>;
+              stopReason: string;
+            }>(() => undefined),
+            dispose: hungDispose,
+          };
+        }
+        return textReceipt(request, "FAST-SPECIALIST-OK");
+      });
+      apply(ctx);
+      await trackEdit(captured, "work.ts");
+      const agent = makeAgent();
+      const pending = captured.stopping?.({ agent, turn: 1 });
+      // Let pre-dispatch async gate evaluation and activation setup run.
+      for (let i = 0; i < 20 && started.length < 3; i += 1) {
+        await vi.advanceTimersByTimeAsync(10);
+      }
+      expect(started).toHaveLength(3);
+      await vi.advanceTimersByTimeAsync(600_100);
+      await pending;
+      expect(agent.steer).toHaveBeenCalledTimes(1);
+      const text = textOf(agent);
+      expect(text).toContain("FAST-SPECIALIST-OK");
+      expect(text).toContain("code-reviewer");
+      expect(text).toMatch(/budget|timed out|timeout/i);
+      expect(hungDispose).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("disposes running children and never steers when the turn aborts mid-wait", async () => {
+    const { ctx, captured } = stubContext();
+    const disposers: Array<ReturnType<typeof vi.fn>> = [];
+    const started = withReceipts(ctx, (request) => {
+      const dispose = vi.fn(async () => undefined);
+      disposers.push(dispose);
+      return {
+        name: request.name,
+        result: new Promise<{ output: Array<{ type: string; text: string }>; stopReason: string }>(
+          () => undefined,
+        ),
+        dispose,
+      };
+    });
+    apply(ctx);
+    await trackEdit(captured, "work.ts");
+    const controller = new AbortController();
+    const agent = makeAgent();
+    const pending = captured.stopping?.({ agent, turn: 1, signal: controller.signal });
+    const deadline = Date.now() + 10_000;
+    while (started.length < 3 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(started).toHaveLength(3);
+    controller.abort();
+    await pending;
+    expect(agent.steer).not.toHaveBeenCalled();
+    expect(agent.followup).not.toHaveBeenCalled();
+    for (const dispose of disposers) {
+      expect(dispose).toHaveBeenCalled();
+    }
+  });
+
+  it("pins reuse only on a clean 3/3 round: identical repeat skips spawn, drift respawns", async () => {
+    const { ctx, captured } = stubContext();
+    const started = withReceipts(ctx, (request) =>
+      textReceipt(request, `CLEAN-${String(request.name)}`),
+    );
+    apply(ctx);
+    await trackEdit(captured, "work.ts");
+    const first = makeAgent();
+    await captured.stopping?.({ agent: first, turn: 1 });
+    expect(started).toHaveLength(3);
+
+    const repeat = makeAgent();
+    await captured.stopping?.({ agent: repeat, turn: 2 });
+    expect(repeat.steer).toHaveBeenCalledTimes(1);
+    expect(started).toHaveLength(3);
+
+    await trackEdit(captured, "more.ts", "export const y = 2;\n");
+    const drifted = makeAgent();
+    await captured.stopping?.({ agent: drifted, turn: 3 });
+    expect(drifted.steer).toHaveBeenCalledTimes(1);
+    expect(started).toHaveLength(6);
+  });
+
+  it("disposes late-arriving startActivation receipts after abort and swallows late start rejections", async () => {
+    const { ctx, captured } = stubContext();
+    const lateDispose = vi.fn(async () => undefined);
+    let resolveLate!: (receipt: unknown) => void;
+    let rejectLate!: (error: Error) => void;
+    const lateReceipt = new Promise<unknown>((resolve) => {
+      resolveLate = resolve;
+    });
+    const lateFailure = new Promise<unknown>((_resolve, reject) => {
+      rejectLate = reject;
+    });
+    const started = withReceipts(ctx, (request) => {
+      const label = String(request.label);
+      if (label.includes("pattern-guardian")) return lateReceipt as never;
+      if (label.includes("style-enforcer")) return lateFailure as never;
+      return {
+        name: request.name,
+        result: new Promise<{ output: Array<{ type: string; text: string }>; stopReason: string }>(
+          () => undefined,
+        ),
+        dispose: vi.fn(async () => undefined),
+      };
+    });
+    apply(ctx);
+    await trackEdit(captured, "work.ts");
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const controller = new AbortController();
+      const agent = makeAgent();
+      const pending = captured.stopping?.({ agent, turn: 1, signal: controller.signal });
+      const deadline = Date.now() + 10_000;
+      while (started.length < 3 && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      expect(started).toHaveLength(3);
+      controller.abort();
+      await pending;
+      expect(agent.steer).not.toHaveBeenCalled();
+      // Late host settlements after the batch already aborted must not leak
+      // a running child or surface as unhandled rejections.
+      resolveLate({ name: "late-pg", result: new Promise(() => undefined), dispose: lateDispose });
+      rejectLate(new Error("late-start-failure-after-abort"));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(lateDispose).toHaveBeenCalled();
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
+  it("never reuses a clean K1 key after an intervening incomplete round on revert to K1", async () => {
+    let incompleteRound = false;
+    let roundCounter = 0;
+    const { ctx, captured } = stubContext();
+    const started = withReceipts(ctx, (request) => {
+      const round = roundCounter;
+      const label = String(request.label);
+      if (label.includes("pattern-guardian")) roundCounter += 1;
+      if (incompleteRound && label.includes("style-enforcer")) {
+        return textReceipt(request, "R2-PARTIAL", "error");
+      }
+      return textReceipt(request, `REVERT-FRESH-${round}-${label}`);
+    });
+    apply(ctx);
+    const b1 = "export const x = 1;\n";
+    await trackEdit(captured, "work.ts", b1);
+    // R1 (turn 1): clean 3/3 on K1 pins K1.
+    const r1 = makeAgent();
+    await captured.stopping?.({ agent: r1, turn: 1 });
+    expect(r1.steer).toHaveBeenCalledTimes(1);
+    expect(started).toHaveLength(3);
+    expect(textOf(r1)).toContain("REVERT-FRESH-0-");
+
+    // R2 (turn 2): drift bytes, specialist returns non-completed stopReason.
+    incompleteRound = true;
+    await trackEdit(captured, "work.ts", "export const x = 2;\n");
+    const r2 = makeAgent();
+    await captured.stopping?.({ agent: r2, turn: 2 });
+    expect(r2.steer).toHaveBeenCalledTimes(1);
+    expect(started).toHaveLength(6);
+    expect(textOf(r2)).toContain("stopReason: error");
+    const r2FirstFinding = (textOf(r2).match(/REVERT-FRESH-\d+-[^\s]+/) ?? [""])[0];
+
+    // Revert exact K1 bytes; write a thin review.md so reviewState (and thus
+    // failureSignature / no-progress repeats) changes from missing to thin,
+    // while specialist scope signature stays identical to K1.
+    incompleteRound = false;
+    const artifact = join(directory, ".dev-framework", "review.md");
+    mkdirSync(dirname(artifact), { recursive: true });
+    writeFileSync(artifact, "Too short to pass review substance.\n");
+    await trackEdit(captured, "work.ts", b1);
+    const r3 = makeAgent();
+    await captured.stopping?.({ agent: r3, turn: 3 });
+    expect(r3.steer).toHaveBeenCalledTimes(1);
+    expect(started).toHaveLength(9);
+    expect(textOf(r3)).not.toContain("preceding review-block");
+    expect(textOf(r3)).not.toContain("REVERT-FRESH-0-");
+    expect(textOf(r3)).not.toContain(r2FirstFinding);
   });
 });
 

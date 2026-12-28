@@ -41,9 +41,23 @@ to write the review file.
      `npm run lint:md` on the changed files and record scope plus result
      in the review artifact. That is the entire docs cadence.
 
- 2. **Run the specialists in parallel (product code only).** For docs-only
-     changes, see the carve-out above — no battery. Delegate each as a subagent, giving
-    each the diff scope and the relevant file paths:
+ 2. **Run the three review passes (product code only).** For docs-only
+     changes, see the carve-out above — no battery. Pick how the three run by
+     host (per `40-delegation`'s harness rule):
+    - **OpenCode:** delegate all three as subagents in parallel.
+    - **DSH / Pi (lead pre-gate pass):** run the three checks **inline**
+      yourself to the same bar by default, so this skill does not spawn a
+      second battery duplicating ODF's review-block auto-dispatch. If you
+      deliberately chose the manual review path instead (e.g. early review
+      while commands are red, where ODF does not auto-dispatch): on **DSH**
+      delegate with `agent_preset: "odf-reviewer"` to `subagent` when that
+      enum is offered and call `wait_agent` before writing the review file;
+      on **Pi** keep the pre-gate pass inline unless ODF dispatch is absent.
+      Do not run this manual battery and also trigger ODF's auto-dispatch
+      on the same unchanged diff — write fresh `review.md` from one of them.
+
+    Give each reviewer (or yourself, when inline) the diff scope and file
+    paths, applying these three passes:
     - **pattern-guardian** — duplication, re-invented helpers, divergent
       conventions, a second way to do a thing, unjustified new dependencies.
     - **style-enforcer** — adherence to the project style guide / lint config /

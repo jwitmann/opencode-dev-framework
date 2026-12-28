@@ -320,8 +320,18 @@ export interface DshSubagents {
     outputSchema?: unknown;
     maxDepth?: unknown;
     signal?: AbortSignal;
-    delivery: "parent";
-  }): Promise<{ name: string }>;
+    delivery: "caller";
+  }): Promise<{
+    name: string;
+    result?: Promise<DshSpecialistResult>;
+    dispose?: () => Promise<void> | void;
+  }>;
+}
+
+/** Terminal result of one caller-delivered specialist child (`dsh-subagent`). */
+export interface DshSpecialistResult {
+  output: Array<{ type?: unknown; text?: unknown }>;
+  stopReason: string;
 }
 
 /** Host system-prompt service (`ctx.systemPrompt`), used only for the hidden
@@ -964,12 +974,13 @@ function reviewerPresetDefinition(): {
 }
 
 /**
- * Completion-notice shape, verified live (plan 26 slice 26.1): the
- * delivery-to-parent notice names the finished child and quotes its
- * closing message.
+ * Per-batch wall budget for DSH specialist review children (plan 56). They
+ * run in parallel and review-blocks await them; measured real reviewer
+ * runs average minutes (not seconds), so the budget is generous. A child
+ * that has not settled in budget is disposed and reported as not clean —
+ * the budget bounds effort, never manufactures a review pass.
  */
-const SPECIALIST_NOTICE_RE =
-  /Background subagent ([a-z0-9][a-z0-9-]*) finished[\s\S]*?[Ii]ts closing message:\s*([\s\S]*?)\s*$/;
+const DSH_SPECIALIST_TIMEOUT_MS = 600_000;
 
 /**
  * Structured-findings schema (plan 27): what a specialist child reports
@@ -1097,29 +1108,6 @@ async function loadSpecialistBrief(kind: string, directory: string): Promise<str
     }
   }
   return SPECIALIST_FALLBACK_BRIEF;
-}
-
-/** Best-effort text of one entering message (any shape, never throws). */
-function enteringMessageText(message: unknown): string | null {
-  if (typeof message !== "object" || message === null) {
-    return null;
-  }
-  const content = (message as { content?: unknown }).content;
-  if (!Array.isArray(content)) {
-    return null;
-  }
-  const parts: string[] = [];
-  for (const part of content) {
-    if (
-      typeof part === "object" &&
-      part !== null &&
-      (part as { type?: unknown }).type === "text" &&
-      typeof (part as { text?: unknown }).text === "string"
-    ) {
-      parts.push((part as { text: string }).text);
-    }
-  }
-  return parts.length > 0 ? parts.join("\n") : null;
 }
 
 /**
@@ -1351,22 +1339,15 @@ export function apply(ctx: DshContext): () => Promise<void> {
     return pending;
   }
 
-  // Specialist dispatch (plan 26): children the adapter spawned per
-  // session and kind (at most one pending per kind — a new block while
-  // one is outstanding reuses it instead of fanning out) and findings
-  // collected per session. Findings fold into the next gate steer
-  // exactly once, then clear, so a later block never steers a stale copy.
-  const dispatchedSpecialists = new Map<string, Map<SpecialistKind, string>>();
-  const specialistFindings = new Map<string, string[]>();
   let specialistCounter = 0;
-  // Completed-dispatch reuse (plan 33 WP-12): the last fully-dispatched
-  // content-aware signature per session. A repeat block with a live-
-  // revalidated identical signature never respawns — pending children
-  // still report, and finished kinds were already reviewed under these
-  // exact bytes (their findings fold above). Drift, unreadable scope
-  // (null signature), and partial/failed dispatch (which never records)
-  // all dispatch fresh. Only the no-progress stand-down bounds identical
-  // repeats, exactly as before.
+  // Completed-dispatch reuse (plan 33 WP-12, synchronous fold in plan 56):
+  // the last clean 3/3 completed signature per session. A repeat block with
+  // an identical live-revalidated signature never respawns — the prior
+  // steer already carried all three reviewers' findings on those exact
+  // bytes. Drift, unreadable scope (null signature), and incomplete rounds
+  // (any kind failed, timed out, non-completed, or produced no output) pin
+  // nothing and dispatch fresh. Only the no-progress stand-down bounds
+  // identical repeats, exactly as before.
   const dshDispatchedSignatures = new Map<string, string>();
   // Whether the read-only reviewer preset registered (plan 26.3). Set
   // asynchronously at apply; spawn reads it at dispatch time, so an
@@ -1412,80 +1393,207 @@ export function apply(ctx: DshContext): () => Promise<void> {
     }
   })();
 
-  function pendingSpecialist(sessionKey: string, kind: SpecialistKind): string | undefined {
-    return dispatchedSpecialists.get(sessionKey)?.get(kind);
+  /** One kind's folded outcome from a synchronous review-block batch. */
+  interface SpecialistOutcome {
+    kind: SpecialistKind;
+    clean: boolean;
+    line: string;
   }
 
-  function trackSpecialist(sessionKey: string, kind: SpecialistKind, name: string): void {
-    let kinds = dispatchedSpecialists.get(sessionKey);
-    if (kinds === undefined) {
-      kinds = new Map();
-      dispatchedSpecialists.set(sessionKey, kinds);
-    }
-    kinds.set(kind, name);
-  }
+  const BATCH_ABORTED = Symbol("dsh-specialist-batch-aborted");
 
-  /** Dispatch one specialist child; null when the seam is absent/fails. */
-  async function spawnSpecialist(
-    sessionKey: string,
-    kind: SpecialistKind,
-    agent: DshAgent,
-    changedFiles: string[],
-    gateSummary: string,
-    signal?: AbortSignal,
-    briefOverride?: string,
-    // Batch setup shared by one dispatch (plan 33 WP-12.3): the caller
-    // probed the provider once and loaded every kind's brief up front, so
-    // per-child setup performs no extra I/O or capability lookups.
-    spawnSeam?: DshSubagents,
-    structuredCapable = false,
-  ): Promise<string | null> {
-    if (typeof spawnSeam?.startActivation !== "function") {
-      return null;
-    }
+  /** Resolve to BATCH_ABORTED once the batch signal fires, without leaking listeners. */
+  async function raceBatchAbort<T>(
+    work: Promise<T>,
+    signal: AbortSignal,
+  ): Promise<T | typeof BATCH_ABORTED> {
+    // Always attach a rejection sink so the early-return path (signal already
+    // aborted) never leaves an abandoned promise with no rejection handler;
+    // Promise.race still observes rejections on `work` itself.
+    void work.catch(() => undefined);
+    if (signal.aborted) return BATCH_ABORTED;
+    let onAbort: () => void = () => undefined;
+    const aborted = new Promise<typeof BATCH_ABORTED>((resolve) => {
+      onAbort = () => resolve(BATCH_ABORTED);
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
     try {
-      specialistCounter += 1;
-      const name = `${SPECIALIST_NAME_STEMS[kind]}-${specialistCounter}`;
-      // Pre-loaded by the caller for the dispatch signature; loaded here
-      // only when the caller did not supply one.
-      const brief = briefOverride ?? (await loadSpecialistBrief(kind, state.directory));
-      const prompt =
-        `${brief}\n\nYou are investigating, not implementing: report findings ` +
-        `as text, do not edit anything.\nChanged files under review:\n` +
-        `${changedFiles.map((file) => `- ${file}`).join("\n")}\n\n` +
-        `Gate summary for this block:\n${reviewerGateBrief(gateSummary)}` +
-        (structuredCapable
-          ? `\n\nAlso report each finding with the structured-output tool ` +
-            `(one entry per finding), then close with a short text summary as usual.`
-          : "");
-      const activation = await spawnSeam.startActivation({
-        provider: "spawn",
-        label: `odf specialist review (${kind})`,
-        name,
-        prompt: [{ type: "text", text: prompt }],
-        parent: agent,
-        ...(reviewerPresetReady ? { agentPreset: REVIEWER_PRESET_ID } : {}),
-        ...(structuredCapable ? { outputSchema: SPECIALIST_FINDINGS_SCHEMA } : {}),
-        ...(signal !== undefined ? { signal } : {}),
-        delivery: "parent",
-      });
-      trackSpecialist(sessionKey, kind, activation.name);
-      await safeLog(
-        state,
-        "info",
-        `specialist dispatched: ${activation.name} (${structuredCapable ? "structured" : "text"} findings)`,
-        {
-          sessionID: sessionKey,
-        },
-      );
-      return activation.name;
-    } catch (error) {
-      await safeLog(
-        state,
-        "warn",
-        `specialist spawn failed (inline review continues): ${(error as Error)?.message ?? error}`,
-      );
-      return null;
+      return await Promise.race([work, aborted]);
+    } finally {
+      if (onAbort !== undefined) signal.removeEventListener("abort", onAbort);
+    }
+  }
+
+  function inlineSpecialistOutcome(kind: SpecialistKind, detail: string): SpecialistOutcome {
+    return {
+      kind,
+      clean: false,
+      line: `- [${kind}] ${detail}; perform its review inline — do not count it as a clean pass.`,
+    };
+  }
+
+  /**
+   * Dispatch all three specialists concurrently as caller-delivered
+   * children, await their results inside turn-stopping (plan 56, mirrors
+   * Pi's settlement fold), and return one outcome line per kind for the
+   * single review-block steer. Caller delivery suppresses parent inbox
+   * notices (`notifySettlement` skips `delivery: "caller"`), so findings
+   * never depend on scraping completion messages. Aborts and timeouts
+   * resolve immediately rather than hanging the stop boundary. Every
+   * receipt is disposed once (deduped) in `finally` — including naturally
+   * settled ones, because DSH `continuable` local children otherwise stay
+   * resident holding a tree pool slot until disposed — and a start that
+   * resolves only after batch abort is disposed by a side observer too.
+   */
+  async function runSpecialistBatch(args: {
+    agent: DshAgent;
+    sessionID: string;
+    changedFiles: string[];
+    gateSummary: string;
+    signal?: AbortSignal;
+    briefTexts: readonly string[];
+    spawnSeam?: DshSubagents;
+    structuredCapable: boolean;
+  }): Promise<SpecialistOutcome[]> {
+    const {
+      agent,
+      sessionID,
+      changedFiles,
+      gateSummary,
+      signal,
+      briefTexts,
+      spawnSeam,
+      structuredCapable,
+    } = args;
+    if (spawnSeam === undefined || typeof spawnSeam.startActivation !== "function") return [];
+    const batchController = new AbortController();
+    const timer = setTimeout(() => batchController.abort("timeout"), DSH_SPECIALIST_TIMEOUT_MS);
+    const onParentAbort = () => batchController.abort("parent");
+    if (isTurnAborted(signal)) batchController.abort("parent");
+    else signal?.addEventListener("abort", onParentAbort, { once: true });
+    const receipts: Array<{ dispose?: () => Promise<void> | void }> = [];
+    const disposed = new Set<object>();
+    const disposeOnce = (receipt: { dispose?: () => Promise<void> | void }): void => {
+      if (disposed.has(receipt) || typeof receipt.dispose !== "function") return;
+      disposed.add(receipt);
+      try {
+        void Promise.resolve(receipt.dispose()).catch(() => undefined);
+      } catch {
+        // Disposal is best-effort cleanup; never block or throw into the gate.
+      }
+    };
+
+    const runOne = async (kind: SpecialistKind, index: number): Promise<SpecialistOutcome> => {
+      let phase = "start";
+      try {
+        const brief = briefTexts[index] ?? (await loadSpecialistBrief(kind, state.directory));
+        const prompt =
+          `${brief}\n\nYou are investigating, not implementing: report findings ` +
+          `as text, do not edit anything.\nChanged files under review:\n` +
+          `${changedFiles.map((file) => `- ${file}`).join("\n")}\n\n` +
+          `Gate summary for this block:\n${reviewerGateBrief(gateSummary)}` +
+          (structuredCapable
+            ? `\n\nAlso report each finding with the structured-output tool ` +
+              `(one entry per finding), then close with a short text summary as usual.`
+            : "");
+        specialistCounter += 1;
+        const name = `${SPECIALIST_NAME_STEMS[kind]}-${specialistCounter}`;
+        const startPromise = spawnSeam.startActivation({
+          provider: "spawn",
+          label: `odf specialist review (${kind})`,
+          name,
+          prompt: [{ type: "text", text: prompt }],
+          parent: agent,
+          ...(reviewerPresetReady ? { agentPreset: REVIEWER_PRESET_ID } : {}),
+          ...(structuredCapable ? { outputSchema: SPECIALIST_FINDINGS_SCHEMA } : {}),
+          signal: batchController.signal,
+          delivery: "caller",
+        });
+        // A late-starting receipt whose start resolves after abort/timeout
+        // must not run unowned (caller-delivered children emit no parent
+        // notices and only receipt.dispose cancels/releases their pool slot).
+        void startPromise.then(
+          (receipt) => {
+            if (batchController.signal.aborted) disposeOnce(receipt);
+          },
+          () => undefined,
+        );
+        const started = await raceBatchAbort(startPromise, batchController.signal);
+        if (started === BATCH_ABORTED) {
+          return inlineSpecialistOutcome(
+            kind,
+            batchController.signal.reason === "timeout"
+              ? `specialist did not start within the ${DSH_SPECIALIST_TIMEOUT_MS / 60_000}m budget (timed out)`
+              : "specialist start interrupted by turn abort",
+          );
+        }
+        receipts.push(started);
+        await safeLog(state, "info", `specialist dispatched (caller delivery): ${started.name}`, {
+          sessionID,
+        });
+        if (started.result === undefined || typeof started.result.then !== "function") {
+          return inlineSpecialistOutcome(kind, "specialist result unavailable (no result promise)");
+        }
+        phase = "review";
+        const result = await raceBatchAbort(started.result, batchController.signal);
+        if (result === BATCH_ABORTED) {
+          return inlineSpecialistOutcome(
+            kind,
+            batchController.signal.reason === "timeout"
+              ? `specialist did not complete within the ${DSH_SPECIALIST_TIMEOUT_MS / 60_000}m budget (timed out)`
+              : "specialist interrupted by turn abort",
+          );
+        }
+        if (result.stopReason !== "completed") {
+          return inlineSpecialistOutcome(
+            kind,
+            `specialist ended incomplete (stopReason: ${result.stopReason})`,
+          );
+        }
+        const text = result.output
+          .filter(
+            (block): block is { type: string; text: string } =>
+              block !== null &&
+              typeof block === "object" &&
+              block.type === "text" &&
+              typeof block.text === "string" &&
+              block.text.trim() !== "",
+          )
+          .map((block) => block.text.trim())
+          .join("\n");
+        const structured = text !== "" ? extractStructuredFindings(text) : null;
+        if (structured !== null) {
+          return { kind, clean: true, line: `- [${kind}] (structured)\n${structured.join("\n")}` };
+        }
+        if (text === "") {
+          return inlineSpecialistOutcome(
+            kind,
+            "specialist completed with no closing output (silence is not a pass)",
+          );
+        }
+        return { kind, clean: true, line: `- [${kind}] ${text}` };
+      } catch (error) {
+        await safeLog(
+          state,
+          "warn",
+          `specialist review failed (inline review applies): ${(error as Error)?.message ?? error}`,
+          { sessionID },
+        );
+        return inlineSpecialistOutcome(
+          kind,
+          phase === "start" ? "specialist failed to start" : "specialist review failed",
+        );
+      }
+    };
+
+    try {
+      return await Promise.all(SPECIALIST_KINDS.map((kind, index) => runOne(kind, index)));
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onParentAbort);
+      for (const receipt of receipts) {
+        disposeOnce(receipt);
+      }
     }
   }
 
@@ -1856,67 +1964,6 @@ export function apply(ctx: DshContext): () => Promise<void> {
         return decision;
       }
       const key = sessionOf(agent, turn);
-      // Specialist findings (plan 26): a completion notice for a child
-      // this adapter dispatched carries its closing message as review
-      // evidence. Collect per session; the next gate block folds the
-      // findings into its steer and clears them. Notices for children
-      // the adapter did not dispatch are ignored. Scanned before the
-      // injection early-return: findings arrive on later steps, after
-      // the session is already injected.
-      {
-        const pending = dispatchedSpecialists.get(key);
-        if (pending !== undefined && pending.size > 0) {
-          for (const message of messages) {
-            const text = enteringMessageText(message);
-            if (text === null) {
-              continue;
-            }
-            const match = SPECIALIST_NOTICE_RE.exec(text);
-            if (match === null) {
-              continue;
-            }
-            const finished = match[1];
-            if (![...pending.values()].includes(finished)) {
-              continue;
-            }
-            // The child finished: consume its kind slot whether or not
-            // it reported anything, so a silent child never wedges
-            // future blocks. Empty closings fold nothing.
-            for (const [kind, childName] of pending) {
-              if (childName === finished) {
-                pending.delete(kind);
-              }
-            }
-            const finding = (match[2] ?? "").trim();
-            // Structured first (plan 27): when the child satisfied its
-            // output schema, the notice carries a `Structured result:`
-            // block — exact submitted JSON beats the quoted closing prose.
-            // Null (absent/malformed/empty) falls back to the closing
-            // text, preserving the pre-structured behavior verbatim.
-            const structuredLines = extractStructuredFindings(text);
-            const folded = structuredLines ?? (finding !== "" ? [finding] : []);
-            if (folded.length > 0) {
-              const collected = specialistFindings.get(key) ?? [];
-              collected.push(
-                `[${finished}] ${structuredLines !== null ? "(structured) " : ""}${folded.join("\n")}`,
-              );
-              specialistFindings.set(key, collected);
-              await safeLog(
-                state,
-                "info",
-                `specialist findings collected: ${finished} (${structuredLines !== null ? "structured" : "text"})`,
-                {
-                  sessionID: key,
-                },
-              );
-            } else {
-              await safeLog(state, "debug", `specialist finished silent: ${finished}`, {
-                sessionID: key,
-              });
-            }
-          }
-        }
-      }
       // Already injected under the current config: pass through (the
       // once-per-session rule; admitted history keeps its copy, exactly
       // like system text already admitted on the OpenCode side).
@@ -1926,8 +1973,7 @@ export function apply(ctx: DshContext): () => Promise<void> {
       const prepend: DshUserMessage[] = [];
       if (disposeConstitutionSection !== undefined) {
         // Hidden section owns the constitution + roster (model-only, nothing
-        // rendered): pre-step prepends nothing for them. The findings scan
-        // above already ran; drift below still applies.
+        // rendered): pre-step prepends nothing for them. Drift below applies.
         // Self-heal for a failed eager preload (review): the provider is
         // synchronous, so a mount-time read failure would otherwise leave
         // the section serving roster-only for the whole session. Loading
@@ -2137,33 +2183,19 @@ export function apply(ctx: DshContext): () => Promise<void> {
         dshDispatchedSignatures.delete(sessionID);
         return;
       }
-      // Fold collected specialist findings (plan 26), then clear: each
-      // finding steers exactly one block, never a stale copy.
-      let steerText = message;
+      const steerText = message;
       // One stable scope snapshot for the fold record, the reuse check,
       // and every reviewer below: the tracker may move across the awaits
       // (plan 33 WP-12.2 — snapshot once, use everywhere).
       const scopeFiles = state.tracker.getChangedFiles();
-      const collected = specialistFindings.get(sessionID);
-      if (collected !== undefined && collected.length > 0) {
-        specialistFindings.delete(sessionID);
-        steerText +=
-          "\n\nSpecialist findings (incorporate before writing the review artifact):\n" +
-          collected.join("\n");
-      }
-      // Dispatch specialists on review-blocks only (plan 26.3): the tree
-      // is green and only the review duty is unmet — exactly the
-      // reviewers' job. Gate-blocks (failing tests) need the lead to fix
-      // code first; reviewing a red tree would burn child runs for
-      // findings the gate already reports. Weakened blocks steer text
-      // only. Advisory never dispatches — it warns instead of blocking.
-      // Docs-only scopes (framework mirrors, prose, gitignore) never
-      // dispatch either: the battery there is lint:md plus the artifact,
-      // and spawning three children to re-read excluded mirror files is
-      // pure turn burn. At most one pending child per kind per session:
-      // a new block while one is outstanding reuses the slot instead of
-      // fanning out. Absent seam or spawn failure degrades to the inline
-      // steer.
+      // Dispatch specialists on review-blocks only (plan 26.3, synchronous
+      // fold in plan 56): the tree is green and only the review duty is
+      // unmet. We await the parallel caller-delivered reviewers here inside
+      // turn-stopping (DSH awaits stopping listeners with no host timeout
+      // wrapper) and fold their findings into THIS single review-block steer,
+      // so the lead writes review.md from evidence in hand — never from a
+      // promise of "notices arriving shortly". Gate-blocks, weakened blocks,
+      // advisory, and docs-only scopes steer without dispatching.
       let specialistLine = "";
       if (
         verdict.decision === "blocked" &&
@@ -2194,7 +2226,7 @@ export function apply(ctx: DshContext): () => Promise<void> {
         }
         // Live revalidation (plan 33 WP-12.1): the signature fingerprints
         // current scope bytes, config, and briefs right now. Equality with
-        // the last fully-dispatched signature proves nothing drifted.
+        // the last clean 3/3 completed round's key proves nothing drifted.
         const liveSignature = await computeSpecialistSignature({
           reason: "review",
           changedFiles: scopeFiles,
@@ -2203,53 +2235,54 @@ export function apply(ctx: DshContext): () => Promise<void> {
           reviewConfig: canonicalReviewConfig(state.config),
           briefTexts,
         });
-        // Reuse when the live signature matches the last fully-dispatched
-        // key (identical live scope: the last full dispatch already reviewed
-        // these exact bytes — no kind respawns); otherwise dispatch fresh.
+        // Reuse when the live signature matches the last clean 3/3 completed
+        // key (identical live scope already reviewed with findings in hand);
+        // otherwise dispatch fresh.
         const storedSignature = dshDispatchedSignatures.get(sessionID);
-        // The degraded turn-unknown identity is stable across turns, so it
-        // never reuses: without a real turn number the key cannot prove the
-        // last dispatch belongs to this turn.
+        // A degraded `turn-` identity is stable across turns, so it never
+        // reuses: without a real session header the key cannot prove the
+        // last round belongs to this session.
         const reusableIdentity = !sessionID.startsWith("turn-");
         if (liveSignature === null || liveSignature !== storedSignature || !reusableIdentity) {
-          const dispatched: string[] = [];
-          for (const [index, kind] of SPECIALIST_KINDS.entries()) {
-            if (pendingSpecialist(sessionID, kind) !== undefined) {
-              continue;
-            }
-            const name = await spawnSpecialist(
-              sessionID,
-              kind,
-              agent,
-              scopeFiles,
-              message,
-              signal,
-              briefTexts[index],
-              spawnSeam,
-              structuredCapable,
-            );
-            if (name !== null) {
-              dispatched.push(name);
-            }
-          }
-          // Only a complete dispatch records the reuse key: a partial or
-          // failed round must retry fresh, never pin a key it did not earn.
-          // An aborted round records nothing even when every child launched:
-          // findings gathered after the abort are discarded downstream, so a
-          // pinned key would let the next identical block reuse an empty round.
-          if (
-            liveSignature !== null &&
-            dispatched.length === SPECIALIST_KINDS.length &&
-            !isAbortedSignal(signal)
-          ) {
+          const outcomes = await runSpecialistBatch({
+            agent,
+            sessionID,
+            changedFiles: scopeFiles,
+            gateSummary: message,
+            signal,
+            briefTexts,
+            spawnSeam,
+            structuredCapable,
+          });
+          const cleanRound =
+            outcomes.length === SPECIALIST_KINDS.length &&
+            outcomes.every((outcome) => outcome.clean);
+          // Pin the reuse key only for a clean 3/3 completed round on a live
+          // signal, and CLEAR any prior key on an incomplete round: keeping
+          // an older K1 pinned after a failed drifted round would falsely
+          // claim K1's findings were in the immediately preceding steer if
+          // bytes later reverted to K1.
+          if (liveSignature !== null && cleanRound && !isTurnAborted(signal)) {
             dshDispatchedSignatures.set(sessionID, liveSignature);
+          } else {
+            dshDispatchedSignatures.delete(sessionID);
           }
-          if (dispatched.length > 0) {
+          if (outcomes.length > 0) {
             specialistLine =
-              `\n\nSpecialist review dispatched (${dispatched.join(", ")}): their ` +
-              "completion notices will arrive shortly — incorporate their findings " +
-              "alongside this summary before writing the review artifact.";
+              "\n\nSpecialist review (read-only odf-reviewer children — address each finding or " +
+              "rebut it with evidence, then write the fresh review artifact. Entries asking for " +
+              "inline review are NOT clean passes):\n" +
+              outcomes.map((outcome) => outcome.line).join("\n");
+          } else {
+            specialistLine =
+              "\n\nSpecialist dispatch seam unavailable — perform pattern-guardian, " +
+              "style-enforcer, and code-reviewer checks inline and record them in the review artifact.";
           }
+        } else {
+          specialistLine =
+            "\n\nSpecialist review already ran on these exact scope bytes — its findings are " +
+            "in the preceding review-block feedback. Incorporate or rebut them with evidence and " +
+            "refresh the review artifact; unchanged bytes do not earn a second battery.";
         }
       }
       // Blocked: prevent termination by steering the gate summary into the

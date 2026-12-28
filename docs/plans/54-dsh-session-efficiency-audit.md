@@ -89,6 +89,8 @@ Capture the concrete DSH inefficiencies and improvement candidates found by insp
 
 - Whether on DSH manual pre-gate `subagent` review batteries should be discouraged in favor of inline review (reserving subagent batteries for ODF auto-dispatch) — vs disabling ODF auto-dispatch once a lead-run battery is recorded in a fresh review artifact. Note `subagent` tool schema cannot currently select `odf-reviewer`.
 
+**Status update (2026-12-28, plan 56):** #1's DSH-only timing race was fixed in ODF (`delivery: "caller"` + awaited `receipt.result` inside `turn-stopping`, findings in the first review-block steer, notice regex scraping retired). #2's preset mismatch is addressed on the profile (`tool-subagent` `allowedAgentPresets: ["odf-reviewer"]` in `sync-vcc-preset.mjs`, default `subagent` inheritance unchanged), and #2's double-battery conflict addressed in bundled `40-delegation.md` (three-host harness rule treating manual and auto batteries as alternatives for the same diff) and `peer-review` skill template. Live DSH fold verification is owed in the next real session.
+
 ---
 
 ## 3. Review-freshness self-staling via `.vcc-brain/` updates
