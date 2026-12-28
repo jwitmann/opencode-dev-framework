@@ -1840,3 +1840,22 @@ Plan: `docs/plans/55-verify-cache-write-through.md` (B′ option from plan 54 §
 - [x] 69.3 Tests: 6 new synchronous-fold tests red before implementation;
   `dsh-adapter.test.ts` and `rules.test.ts` suites updated/green; full
   verification matrix run on final tree.
+
+## Phase 70 — Live `dsh-tui` verification of plan 56 + per-kind fallback fix (DONE 2026-12-28)
+
+- [x] 70.1 Profile `sync-vcc-preset.mjs` + regenerated `cordis.patch.yml`
+  verified live on `dsh-tui` (`0.4.0-rc.1`, `kimi-coding/k3.2-flash` low):
+  `subagent` schema `agent_preset` enum `["odf-reviewer"]` in `request/header`;
+  root `bf385322` spawned child `4928e967` with header
+  `agentPreset: "odf-reviewer"` via `agent_preset` call and got `CHILD_OK`.
+- [x] 70.2 Synchronous caller-delivery fold verified live: Probe 2b root
+  `56f59609-ff45-4716-a4c2-ad1746e1abf2` received one block 1 steer 55 ms after
+  the last child `turn/end` with three distinct role bodies and `(session ...)`
+  tags, 0 `subagent-settled` notices, wrote `review.md` with real child UUIDs,
+  and completed `turn/end` cleanly.
+- [x] 70.3 Fixed pre-existing plan-26 single-pattern-guardian fallback brief
+  (`SPECIALIST_FALLBACK_BRIEFS[kind]` map) and added `(session <childId>)` on
+  clean folded lines; two tests red before fix and green after. Full matrix on
+  final tree: `check`/`lint:md`/`lint:dup`/`typecheck`/`test`/`build`/`bench` all
+  exit 0 (`test`: 1,578 core + 312 attribution). `code-reviewer` pass clean
+  (see `.dev-framework/review.md`).

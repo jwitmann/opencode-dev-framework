@@ -4011,6 +4011,7 @@ describe("specialist synchronous fold (plan 56)", () => {
 
   interface FakeReceipt {
     name: unknown;
+    childId?: string;
     result?: Promise<{ output: Array<{ type: string; text: string }>; stopReason: string }>;
     dispose: ReturnType<typeof vi.fn>;
   }
@@ -4066,6 +4067,45 @@ describe("specialist synchronous fold (plan 56)", () => {
     const message = agent.steer.mock.calls[0]?.[0] as { content: Array<{ text: string }> };
     return message.content.map((part) => part.text).join("\n");
   }
+
+  it("uses a role-specific fallback brief per kind when no brief files exist on disk", async () => {
+    const { ctx, captured } = stubContext();
+    const started = withReceipts(ctx, (request) =>
+      textReceipt(request, `ROLE-OK-${String(request.name)}`),
+    );
+    apply(ctx);
+    await trackEdit(captured, "work.ts");
+    const agent = makeAgent();
+    await captured.stopping?.({ agent, turn: 1 });
+    expect(started).toHaveLength(3);
+    const byKind = new Map<string, string>();
+    for (const request of started) {
+      const label = String(request.label);
+      const kind = label.match(/odf specialist review \(([^)]+)\)/)?.[1] ?? "";
+      byKind.set(kind, (request.prompt as Array<{ text: string }>)[0]?.text ?? "");
+    }
+    expect(byKind.get("pattern-guardian")).toContain("You are the pattern-guardian:");
+    expect(byKind.get("style-enforcer")).toContain("You are the style-enforcer:");
+    expect(byKind.get("code-reviewer")).toContain("You are the code-reviewer:");
+    for (const kind of ["style-enforcer", "code-reviewer"]) {
+      expect(byKind.get(kind)).not.toContain("You are the pattern-guardian:");
+    }
+  });
+
+  it("folded lines include the child session id in clean passes", async () => {
+    const { ctx, captured } = stubContext();
+    withReceipts(ctx, (request, index) => ({
+      ...textReceipt(request, `SESSION-BODY-${index}`),
+      childId: `child-session-${index}`,
+    }));
+    apply(ctx);
+    await trackEdit(captured, "work.ts");
+    const agent = makeAgent();
+    await captured.stopping?.({ agent, turn: 1 });
+    const text = textOf(agent);
+    expect(text).toContain(`- [pattern-guardian] (session child-session-0) SESSION-BODY-0`);
+    expect(text).toContain(`- [code-reviewer] (session child-session-2) SESSION-BODY-2`);
+  });
 
   it("delivers all three reviewers' findings in the first review-block steer with delivery caller", async () => {
     const { ctx, captured } = stubContext();

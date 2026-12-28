@@ -323,6 +323,7 @@ export interface DshSubagents {
     delivery: "caller";
   }): Promise<{
     name: string;
+    childId?: string;
     result?: Promise<DshSpecialistResult>;
     dispose?: () => Promise<void> | void;
   }>;
@@ -1086,12 +1087,27 @@ export function extractStructuredFindings(text: string): string[] | null {
   return folded;
 }
 
-/** Read-only investigation brief when the agent file is unreadable. */
-const SPECIALIST_FALLBACK_BRIEF =
-  "You are the pattern-guardian: check the changed files below against the " +
-  "codebase's existing patterns (duplication, re-invented helpers, divergent " +
-  "conventions, unjustified new dependencies). Report findings as text; do " +
-  "not edit anything.";
+/**
+ * Read-only investigation brief per kind when the agent file is unreadable.
+ * Each fallback names its own role (plan 56 live-check finding: a single
+ * pattern-guardian fallback made all three children run pattern reviews).
+ */
+const SPECIALIST_FALLBACK_BRIEFS: Record<SpecialistKind, string> = {
+  "pattern-guardian":
+    "You are the pattern-guardian: check the changed files below against the " +
+    "codebase's existing patterns (duplication, re-invented helpers, divergent " +
+    "conventions, unjustified new dependencies). Report findings as text; do " +
+    "not edit anything.",
+  "style-enforcer":
+    "You are the style-enforcer: check the changed files below against the " +
+    "project's style guide and the conventions of surrounding code (naming, " +
+    "structure, idioms, formatting consistency, and lint rules). Report " +
+    "findings as text; do not edit anything.",
+  "code-reviewer":
+    "You are the code-reviewer: check the changed files below for correctness " +
+    "defects (logic errors, unsafe edge cases, security issues, and concurrency " +
+    "or resource leaks). Report findings as text; do not edit anything.",
+};
 
 /** Brief source chain (plan 26.3): neutral override first so a DSH-only
  * project never needs OpenCode's home; the shipped OpenCode home second
@@ -1099,7 +1115,7 @@ const SPECIALIST_FALLBACK_BRIEF =
 const SPECIALIST_BRIEF_RELS = [".dev-framework/agents", ".opencode/agents"] as const;
 
 /** Load the specialist brief: neutral override, OpenCode home, fallback. */
-async function loadSpecialistBrief(kind: string, directory: string): Promise<string> {
+async function loadSpecialistBrief(kind: SpecialistKind, directory: string): Promise<string> {
   for (const rel of SPECIALIST_BRIEF_RELS) {
     try {
       return await readFile(join(directory, rel, `${kind}.md`), "utf8");
@@ -1107,7 +1123,7 @@ async function loadSpecialistBrief(kind: string, directory: string): Promise<str
       // Next brief source.
     }
   }
-  return SPECIALIST_FALLBACK_BRIEF;
+  return SPECIALIST_FALLBACK_BRIEFS[kind];
 }
 
 /**
@@ -1528,6 +1544,10 @@ export function apply(ctx: DshContext): () => Promise<void> {
           );
         }
         receipts.push(started);
+        const tag =
+          typeof started.childId === "string" && started.childId !== ""
+            ? `- [${kind}] (session ${started.childId})`
+            : `- [${kind}]`;
         await safeLog(state, "info", `specialist dispatched (caller delivery): ${started.name}`, {
           sessionID,
         });
@@ -1563,7 +1583,7 @@ export function apply(ctx: DshContext): () => Promise<void> {
           .join("\n");
         const structured = text !== "" ? extractStructuredFindings(text) : null;
         if (structured !== null) {
-          return { kind, clean: true, line: `- [${kind}] (structured)\n${structured.join("\n")}` };
+          return { kind, clean: true, line: `${tag} (structured)\n${structured.join("\n")}` };
         }
         if (text === "") {
           return inlineSpecialistOutcome(
@@ -1571,7 +1591,7 @@ export function apply(ctx: DshContext): () => Promise<void> {
             "specialist completed with no closing output (silence is not a pass)",
           );
         }
-        return { kind, clean: true, line: `- [${kind}] ${text}` };
+        return { kind, clean: true, line: `${tag} ${text}` };
       } catch (error) {
         await safeLog(
           state,
