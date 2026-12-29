@@ -6,6 +6,12 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [v1.31.2] - 2026-12-29
+
+### Fixes
+
+- wait on real time for pre-dispatch I/O in DSH budget test ([`0aa201f`](https://github.com/jwitmann/opencode-dev-framework/commit/0aa201fda1cd8624f06b5224ec2e74dc1795d724))
+
 ## [v1.31.1] - 2026-12-29
 
 ### Fixes
