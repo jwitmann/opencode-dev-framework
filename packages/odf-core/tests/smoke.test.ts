@@ -26,7 +26,7 @@ describe("plugin entry point (V2)", () => {
     }
   });
 
-  it("registers constitution (context/compaction/title), idle and guardrail hooks", async () => {
+  it("registers constitution (context/compaction), idle and guardrail hooks", async () => {
     const sessionNames: string[] = [];
     const toolNames: string[] = [];
     const permissionNames: string[] = [];
@@ -64,12 +64,15 @@ describe("plugin entry point (V2)", () => {
     };
     const mod = plugin as unknown as { setup: (c: unknown) => Promise<unknown> };
     const result = (await mod.setup(ctx)) as (() => Promise<void> | void) | undefined;
-    for (const name of ["context", "compaction", "title", "experimental.idle", "idle"]) {
+    for (const name of ["context", "compaction", "experimental.idle", "idle"]) {
       expect(sessionNames).toContain(name);
     }
-    // Auxiliary session.generate never runs the agent loop (/btw Q&A, /goal JSON judge,
-    // cache warming): agent-loop constitution belongs on context, not generate.
-    expect(sessionNames).not.toContain("generate");
+    // Auxiliary session.generate (Q&A, /goal JSON judge, cache warming) and session.title
+    // (title summarization) never run the agent loop: constitution belongs on context (and
+    // compaction's ongoing summary), not on auxiliary side requests.
+    for (const auxiliary of ["generate", "title"]) {
+      expect(sessionNames).not.toContain(auxiliary);
+    }
     expect(permissionNames).toContain("evaluate");
     expect(toolNames).toContain("execute.before");
     expect(toolNames).toContain("execute.after");

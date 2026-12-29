@@ -27,7 +27,7 @@
 1. `reloadConfigIfChanged` via `stat` mtime.
 2. If `off`, no-op.
 3. `loadConstitution` (bundled/local/`rules`/`style_guide`).
-4. `event.system.push({type:"text", text:constitution})` if not present (also `compaction`/`title`; auxiliary `generate` — `/btw`, `/goal` judge, warming — intentionally gets none).
+4. `event.system.push({type:"text", text:constitution})` if not present (also `compaction`; auxiliary `generate` — `/btw`, `/goal` judge, warming — and `title` summarization intentionally get none).
 
 ### `tool.hook("execute.before")`
 

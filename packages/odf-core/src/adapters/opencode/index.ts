@@ -2,7 +2,7 @@
  * opencode-dev-framework V2 plugin entry point.
  *
  * V2 framework (opencode v2): Plugin.define({ id, setup(ctx) })
- * - ctx.session.hook("context"/"compaction"/"title", ...) -> constitution injection
+ * - ctx.session.hook("context"/"compaction", ...) -> constitution injection
  * - ctx.permission.hook("evaluate", ...) -> native permission layer (Phase 25;
  *   observe-only spike in 25.1, enforcing mapper from 25.2)
  * - ctx.tool.hook("execute.before", ...) -> guardrails (backstop from Phase 25)
@@ -400,24 +400,23 @@ const plugin = Plugin.define({
       }),
     );
 
-    // Compaction and title carry project conventions; auxiliary `generate` is never the agent
-    // loop (upstream SessionRequestKind separates auxiliary requests from "primary"): its callers
-    // are one-shot non-agentic requests — /btw Q&A, native /goal's strict-JSON verdict judge
-    // (core/src/plugin/goal.ts), and cache-warming pings — where agent-loop review/test/delegation
-    // rules conflict with output instructions or add pure noise. Main turns use `context` above.
-    for (const kind of ["compaction", "title"] as const) {
-      trackRegistration(
-        await ctx.session.hook(kind, async (event) => {
-          if (getActiveState() !== state) return;
-          const constitution = state.constitution;
-          if (state.config.profile === "off" || !constitution) return;
-          // compaction/title also have system — inject similarly if present
-          if (!event.system) return;
-          const already = constitutionPresent(event.system, constitution);
-          if (!already) event.system.push({ type: "text" as const, text: constitution });
-        }),
-      );
-    }
+    // Compaction carries project conventions into the session's ongoing summary.
+    // Auxiliary `generate` and `title` are never the agent loop (upstream
+    // SessionRequestKind separates auxiliary requests from "primary"): `generate`
+    // serves one-shot non-agentic calls — /btw Q&A, native /goal's strict-JSON verdict
+    // judge (core/src/plugin/goal.ts), and cache-warming pings — where review/test/
+    // delegation rules conflict with output instructions or add noise, and `title`
+    // only summarizes a session name. Main turns use `context` above.
+    trackRegistration(
+      await ctx.session.hook("compaction", async (event) => {
+        if (getActiveState() !== state) return;
+        const constitution = state.constitution;
+        if (state.config.profile === "off" || !constitution) return;
+        if (!event.system) return;
+        const already = constitutionPresent(event.system, constitution);
+        if (!already) event.system.push({ type: "text" as const, text: constitution });
+      }),
+    );
 
     // 1b) Idle-first completion gate — `experimental.idle` (landed upstream
     // via anomalyco/opencode#59437; see docs/plans/12-idle-hook-cutover.md).
