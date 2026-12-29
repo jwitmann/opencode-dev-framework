@@ -4212,9 +4212,14 @@ describe("specialist synchronous fold (plan 56)", () => {
       await trackEdit(captured, "work.ts");
       const agent = makeAgent();
       const pending = captured.stopping?.({ agent, turn: 1 });
-      // Let pre-dispatch async gate evaluation and activation setup run.
-      for (let i = 0; i < 20 && started.length < 3; i += 1) {
-        await vi.advanceTimersByTimeAsync(10);
+      // Pre-dispatch gate evaluation and brief loading do real fs I/O, which fake
+      // timer turns do not pace: 20 quick virtual advances can elapse in a few real
+      // ms on a loaded CPU before libuv callbacks finish. Poll until all three
+      // specialists start, bounded by real wall time (getRealSystemTime is unfaked);
+      // 1ms virtual steps keep total virtual advance far below the 10m budget.
+      const realDeadline = vi.getRealSystemTime() + 10_000;
+      while (started.length < 3 && vi.getRealSystemTime() < realDeadline) {
+        await vi.advanceTimersByTimeAsync(1);
       }
       expect(started).toHaveLength(3);
       await vi.advanceTimersByTimeAsync(600_100);
