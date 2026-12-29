@@ -2,7 +2,7 @@
  * opencode-dev-framework V2 plugin entry point.
  *
  * V2 framework (opencode v2): Plugin.define({ id, setup(ctx) })
- * - ctx.session.hook("context"/"generate"/"compaction"/"title", ...) -> constitution injection
+ * - ctx.session.hook("context"/"compaction"/"title", ...) -> constitution injection
  * - ctx.permission.hook("evaluate", ...) -> native permission layer (Phase 25;
  *   observe-only spike in 25.1, enforcing mapper from 25.2)
  * - ctx.tool.hook("execute.before", ...) -> guardrails (backstop from Phase 25)
@@ -400,15 +400,18 @@ const plugin = Plugin.define({
       }),
     );
 
-    // Also hook other request kinds so the reminder is not missed on title/generate
-    // (no-op if model doesn't need it; cheap)
-    for (const kind of ["generate", "compaction", "title"] as const) {
+    // Compaction and title carry project conventions; auxiliary `generate` is never the agent
+    // loop (upstream SessionRequestKind separates auxiliary requests from "primary"): its callers
+    // are one-shot non-agentic requests — /btw Q&A, native /goal's strict-JSON verdict judge
+    // (core/src/plugin/goal.ts), and cache-warming pings — where agent-loop review/test/delegation
+    // rules conflict with output instructions or add pure noise. Main turns use `context` above.
+    for (const kind of ["compaction", "title"] as const) {
       trackRegistration(
         await ctx.session.hook(kind, async (event) => {
           if (getActiveState() !== state) return;
           const constitution = state.constitution;
           if (state.config.profile === "off" || !constitution) return;
-          // generate/compaction/title also have system — inject similarly if present
+          // compaction/title also have system — inject similarly if present
           if (!event.system) return;
           const already = constitutionPresent(event.system, constitution);
           if (!already) event.system.push({ type: "text" as const, text: constitution });

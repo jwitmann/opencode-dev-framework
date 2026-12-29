@@ -26,7 +26,7 @@ describe("plugin entry point (V2)", () => {
     }
   });
 
-  it("registers constitution (context/generate/compaction/title), idle and guardrail hooks", async () => {
+  it("registers constitution (context/compaction/title), idle and guardrail hooks", async () => {
     const sessionNames: string[] = [];
     const toolNames: string[] = [];
     const permissionNames: string[] = [];
@@ -64,16 +64,12 @@ describe("plugin entry point (V2)", () => {
     };
     const mod = plugin as unknown as { setup: (c: unknown) => Promise<unknown> };
     const result = (await mod.setup(ctx)) as (() => Promise<void> | void) | undefined;
-    for (const name of [
-      "context",
-      "generate",
-      "compaction",
-      "title",
-      "experimental.idle",
-      "idle",
-    ]) {
+    for (const name of ["context", "compaction", "title", "experimental.idle", "idle"]) {
       expect(sessionNames).toContain(name);
     }
+    // Auxiliary session.generate never runs the agent loop (/btw Q&A, /goal JSON judge,
+    // cache warming): agent-loop constitution belongs on context, not generate.
+    expect(sessionNames).not.toContain("generate");
     expect(permissionNames).toContain("evaluate");
     expect(toolNames).toContain("execute.before");
     expect(toolNames).toContain("execute.after");

@@ -61,23 +61,17 @@ describe("constitution injection on title hook (Phase 22)", () => {
     return { ctx, sessionHooks, toolHooks, disposers };
   }
 
-  it("registers context, generate, compaction, title, experimental.idle (+ idle alias) and execute.before hooks", async () => {
+  it("registers context, compaction, title, experimental.idle (+ idle alias) and execute.before hooks (no generate)", async () => {
     const { ctx, sessionHooks, toolHooks } = createMockCtx();
     const mod = plugin as unknown as { setup: (c: unknown) => Promise<unknown> };
 
     const cleanup = (await mod.setup(ctx)) as () => Promise<void> | void;
     expect(typeof cleanup).toBe("function");
 
-    for (const name of [
-      "context",
-      "generate",
-      "compaction",
-      "title",
-      "experimental.idle",
-      "idle",
-    ]) {
+    for (const name of ["context", "compaction", "title", "experimental.idle", "idle"]) {
       expect(sessionHooks.has(name), `session hook ${name} registered`).toBe(true);
     }
+    expect(sessionHooks.has("generate")).toBe(false);
     expect(toolHooks.has("execute.before")).toBe(true);
 
     await cleanup();
@@ -99,6 +93,24 @@ describe("constitution injection on title hook (Phase 22)", () => {
     // Second call with the same event is idempotent — no duplicate injection.
     await (titleHook as (event: unknown) => Promise<void>)(event);
     expect(event.system).toHaveLength(2);
+
+    await cleanup();
+  });
+
+  it("injects constitution on context requests while never registering a generate hook", async () => {
+    const { ctx, sessionHooks } = createMockCtx();
+    const mod = plugin as unknown as { setup: (c: unknown) => Promise<unknown> };
+
+    const cleanup = (await mod.setup(ctx)) as () => Promise<void> | void;
+    expect(sessionHooks.has("generate")).toBe(false);
+    const contextHook = sessionHooks.get("context") as (event: unknown) => Promise<void>;
+    const primaryEvent = {
+      sessionID: "ses_test",
+      messages: [],
+      system: [{ type: "text", text: "base" }],
+    };
+    await contextHook(primaryEvent);
+    expect(primaryEvent.system.some((part) => part.text.includes("Activation Gate"))).toBe(true);
 
     await cleanup();
   });

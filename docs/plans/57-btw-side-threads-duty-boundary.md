@@ -6,13 +6,13 @@
 
 **Correction 2026-12-29 (after user catch "the command already exists (/btw)"):** `/btw` the **command and one-shot Q&A feature already ships in published v2.6.7** (and is installed and runnable today). Commit `7fafc0befc` did **not** invent `/btw` — its title is `turn /btw into side threads you can follow up in`; it added a **second, persistent session-backed side-thread mechanism** (`Session.createSide`) alongside the existing one-shot `session.generate` path. These two mechanisms have **different ODF blast radii**, detailed in the next section.
 
-- **Mechanism 1 (live today on v2.6.7): one-shot `/btw` via `session.generate`** runs on the **main session's own `sessionID`**. It creates no child/side session and fires no gate — so `isChild` and the 4 duty sites are **not** involved. Its one live ODF interaction is that ODF's existing `session.hook("generate", ...)` injects the full constitution into `/btw`'s system prompt (see section "Mechanism 1 — live v2.6.7 blast radius and candidate response").
+- **Mechanism 1 (live today on v2.6.7): one-shot `/btw` via `session.generate`** runs on the **main session's own `sessionID`**. It creates no child/side session and fires no gate — so `isChild` and the 4 duty sites are **not** involved. Its one live ODF interaction was that ODF's `session.hook("generate", ...)` injected the full constitution into `/btw`'s system prompt — **fixed on 2026-12-29** (see section "Mechanism 1 — live v2.6.7 blast radius and fix").
 - **Mechanism 2 (post-v2.6.7 `dev` only): persistent side-thread sessions via `Session.createSide`** (landed in `7fafc0befc`, after release commit `6ad66a71a2`) create separate session rows that:
 
 - have `parentID: undefined` and `fork: { sessionID: <main session>, boundary }` on `Session.Info`, and
 - cannot edit files (`SessionSide.refused` blocks `edit` and non-`explore` subagents) or own a review artifact.
 
-The rest of this document designs the duty boundary for **Mechanism 2** (and records Mechanism 1's candidate decision for separate user approval):
+The rest of this document designs the duty boundary for **Mechanism 2** (Mechanism 1's fix is already implemented above and no longer part of the pending proposal):
 
 1. **Exclude Mechanism 2 persistent side threads from ODF's *duty ownership* only**: completion-gate execution (`experimental.idle` hook and idle event net) and review-artifact ownership (`childArtifactDenial` at both the permission hook and `tool.execute.before`).
 2. **Do NOT exclude `/btw` from guardrails or existing hooks that do not check `isChild`**: protected-path/dangerous-command checks, constitution context injection, and pre-flight stay untouched (they already apply to child subagents).
@@ -32,7 +32,7 @@ The rest of this document designs the duty boundary for **Mechanism 2** (and rec
 | ODF session hooks fired | **`session.hook("generate")`** only (via `model-request.ts:695,701` — `context` hook is only used by `primary` at `model-request.ts:700`); **`experimental.idle` does NOT fire** (no runner loop) | **`session.hook("context")` and `experimental.idle` DO fire** (normal runner path), plus ODF `tool.execute.before` if tools were not host-blocked |
 | Current ODF `isChild` involvement | **None** — same main session, no gate runs | `isChild` resolves `false` → wrong top-level duty treatment at all 4 `resolveChildSession` sites (`opencode/index.ts:457, 712, 836, 1691`) |
 
-## Mechanism 1 — live v2.6.7 blast radius and candidate response
+## Mechanism 1 — live v2.6.7 blast radius and fix
 
 Because Mechanism 1 runs `session.generate` on the main session, its live ODF footprint on v2.6.7 today is narrow and specific — and **unrelated to the gate**:
 
@@ -43,13 +43,15 @@ Because Mechanism 1 runs `session.generate` on the main session, its live ODF fo
   2. **Token cost**: the full constitution is appended to every `/btw` question (and similarly to `title` / `compaction` generations today — pre-existing behavior, not `/btw`-specific).
 - **No completion-gate impact today**: `experimental.idle` is only triggered from the runner (`packages/core/src/session/runner/llm.ts:222` at release commit), which `session.generate` never enters. No child session is created, so `resolveChildSession` is never called with a side session ID, no synthetic gate nag can target a `/btw` dialog, and nothing is persisted to session history.
 
-**Candidate responses for Mechanism 1 (separate decision, not bundled silently into Mechanism 2):**
+**Implemented 2026-12-29 (final shape — structural M1-A, not prompt matching):** ODF no longer registers constitution injection on `generate` at all (`for (const kind of ["compaction", "title"] as const)` in `packages/odf-core/src/adapters/opencode/index.ts`). `context` (the agent loop), `compaction`, and `title` still get the constitution unchanged.
 
-- **M1-A — Do not inject constitution on `generate` (or on `title`) requests at all** (adapter-only removal/narrowing of the `for (const kind of [...])` loop at `index.ts:405`). Clean, non-segregating, no string sniffing; benefits all `session.generate` callers. Open question: the original intent ("so the reminder is not missed on generate") — is any workflow relying on constitution rules during `session.generate`? Check git blame/reason for `index.ts:402-417` before removing; `compaction` constitution injection is arguably still useful for summary continuity and can be kept.
-- **M1-B — Keep `generate` injection generally, skip only for `/btw` prompts** via inspecting `event.messages` for `/btw`'s fixed instruction text. Rejected as default: couples ODF to upstream prompt wording, string-sniffing, brittle under translation/edits.
-- **M1-C — Leave Mechanism 1 unchanged for now** and only fix Mechanism 2 before it ships. Valid if `/btw` answers are empirically unaffected; can be judged by observing an actual `/btw` answer on v2.6.7.
-
-Note: none of M1-A/M1-C changes `isChild` or the gate; M1-A would need its own focused tests asserting `generate` hook does not append constitution while `context` (and `compaction`, if kept) still do, and fail-before/pass-after runs.
+- Superseded intermediate step (do not revive): a first commit briefly skipped constitution when `messages` text started with `/btw`'s English instruction sentence. User correctly rejected prompt-string sniffing as brittle coupling dressed up with a "harmless fallback". Replaced by this structural fix (amended in history before push).
+- Why dropping `generate` wholesale is principled rather than collateral damage: upstream's own type contract (`@opencode/plugin` `promise/session.d.ts` `SessionRequestKind = "primary" | "compaction" | "title" | "generate"`, doc comment *"Auxiliary requests share the Session's hook identity but need to be told apart from the agent loop"*) marks `generate` as auxiliary, never the agent loop. Verified all three `session.generate` call sites in OpenCode v2.6.7 at `6ad66a71a2` — **none is an agentic work turn**:
+  1. **`/btw` Q&A** (`btw.tsx` / `btw.rs`): one-shot answer, explicitly instructed not to call tools — constitution's review/delegation rules conflict directly.
+  2. **Native `/goal` judge** (`packages/core/src/plugin/goal.ts:150-175`): `ctx.session.generate` renders the `JUDGE` prompt and passes `result.text` to `parseVerdict` to extract a strict JSON verdict (`{"verdict": ...}`). Injecting ODF's "run tests / write review.md / delegate reviewers" constitution into a strict-JSON classifier is *worse* than injecting it into `/btw` — it pollutes an output-format-constrained judge prompt.
+  3. **Model cache warming** (`packages/core/src/plugin/warming.ts:115`): periodic cache-keepalive ping (`settings.prompt`), explicitly concerned in comments about cache reads vs cache rebuilds — not an agent turn.
+- Main coding turns run the runner loop (`kind: "primary"`) and receive the constitution via `session.hook("context")` (`index.ts:350`), unaffected.
+- Tests (`smoke.test.ts` + `constitution-title.test.ts`): assert `context`, `compaction`, `title`, `experimental.idle`, and `idle` hooks register while `generate` does **not**, and that `context` still appends the constitution. Proven fail-before on the prior code (`expected [ 'context', 'generate', ... ] to not include 'generate'`, 3 failed assertions) and pass-after (7/7 targeted tests green).
 
 ## Evidence base (checked 2026-12-29)
 
@@ -78,7 +80,7 @@ Note: none of M1-A/M1-C changes `isChild` or the gate; M1-A would need its own f
 - No parallel "side-thread" tracking map, cache, hook registration, or gate branch in `opencode/index.ts` or `gate.ts`.
 - No OpenCode `/btw` strings, URLs, or HTTP calls in `packages/odf-core/src/core/` (`registry.ts` stays host-agnostic).
 - No behavior change for DSH or Pi.
-- Mechanism 2 architecture introduces no change to released v2.6.7 runtime behavior (v2.6.7 has no persistent `createSide` sessions; Mechanism 1 candidate M1-A, if approved separately, is the only item touching live v2.6.7 behavior).
+- Mechanism 2 architecture introduces no change to released v2.6.7 runtime behavior (v2.6.7 has no persistent `createSide` sessions; the only change touching live v2.6.7 is the already-implemented removal of ODF's auxiliary `generate` constitution hook above).
 - No upstream engagement (per standing rule: read upstream source only, never file/comment upstream).
 
 ## Chosen architecture: resolve `dutyExempt` once per session inside the existing child-session walk
