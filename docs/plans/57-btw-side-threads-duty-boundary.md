@@ -4,18 +4,52 @@
 
 ## Purpose and decision summary
 
-OpenCode `/btw` side threads (landed on `dev` in commit `7fafc0befc`, **after** the v2.6.7 release commit `6ad66a71a2`, so **absent from the published v2.6.7 binary** as of 2026-12-29) will create sessions that:
+**Correction 2026-12-29 (after user catch "the command already exists (/btw)"):** `/btw` the **command and one-shot Q&A feature already ships in published v2.6.7** (and is installed and runnable today). Commit `7fafc0befc` did **not** invent `/btw` — its title is `turn /btw into side threads you can follow up in`; it added a **second, persistent session-backed side-thread mechanism** (`Session.createSide`) alongside the existing one-shot `session.generate` path. These two mechanisms have **different ODF blast radii**, detailed in the next section.
+
+- **Mechanism 1 (live today on v2.6.7): one-shot `/btw` via `session.generate`** runs on the **main session's own `sessionID`**. It creates no child/side session and fires no gate — so `isChild` and the 4 duty sites are **not** involved. Its one live ODF interaction is that ODF's existing `session.hook("generate", ...)` injects the full constitution into `/btw`'s system prompt (see section "Mechanism 1 — live v2.6.7 blast radius and candidate response").
+- **Mechanism 2 (post-v2.6.7 `dev` only): persistent side-thread sessions via `Session.createSide`** (landed in `7fafc0befc`, after release commit `6ad66a71a2`) create separate session rows that:
 
 - have `parentID: undefined` and `fork: { sessionID: <main session>, boundary }` on `Session.Info`, and
 - cannot edit files (`SessionSide.refused` blocks `edit` and non-`explore` subagents) or own a review artifact.
 
-Design decision proposed here:
+The rest of this document designs the duty boundary for **Mechanism 2** (and records Mechanism 1's candidate decision for separate user approval):
 
-1. **Exclude `/btw` from ODF's *duty ownership* only**: completion-gate execution (`experimental.idle` hook and idle event net) and review-artifact ownership (`childArtifactDenial` at both the permission hook and `tool.execute.before`).
+1. **Exclude Mechanism 2 persistent side threads from ODF's *duty ownership* only**: completion-gate execution (`experimental.idle` hook and idle event net) and review-artifact ownership (`childArtifactDenial` at both the permission hook and `tool.execute.before`).
 2. **Do NOT exclude `/btw` from guardrails or existing hooks that do not check `isChild`**: protected-path/dangerous-command checks, constitution context injection, and pre-flight stay untouched (they already apply to child subagents).
 3. **Do NOT exempt editable manual forks by proxy**: `session.fork()` branches also carry `Info.fork`, but they CAN edit files. Excluding all `Info.fork` sessions via `parentID ?? fork.sessionID` (rejected Option A) would exempt real code edits from the gate.
 4. **Loop-integrity invariant justifying the exclusion**: a `/btw` thread cannot produce an unreviewed code edit. Its only paths to code change are the host's `handoff` tool (user-approved handoff into the main session, which is duty-bound and gated) or the user editing in another session. If upstream ever relaxes `SessionSide.refused` for `/btw`, this exclusion's precondition is invalidated and must be revisited.
 5. **Fail closed toward duty, never toward exemption**: any unknown, missing API, or lookup failure on side status resolves to `isChild: false` (duty-bound top-level, today's behavior) and is **not** cached as a positive exemption — mirroring `resolveChildSession`'s existing fail-closed-to-top-level contract.
+
+## Two distinct `/btw` mechanisms (verified 2026-12-29)
+
+| | Mechanism 1 — classic one-shot `/btw` | Mechanism 2 — persistent side-thread sessions |
+|---|---|---|
+| Shipped in published v2.6.7 (`6ad66a71a2`)? | **Yes** — `packages/tui/src/feature-plugins/prompt/btw.tsx` at `6ad66a71a2` (slash `btw`, command `session.aside`, id `opencode.btw`) | **No** — `7fafc0befc` is after `6ad66a71a2` |
+| Still on `dev` (`b28e98c2ef`)? | **Yes** — native TUI `packages/cli-rs/crates/tui/src/plugins/btw.rs` still calls `session.generate` (`SessionGenerateInput`); adds alias `/side` (`54eb25ca2c`, also post-v2.6.7) | **Yes** — `Session.createSide` (`packages/core/src/session.ts:460-472`), REST `POST /api/experimental/session/:sessionID/side` (`handlers/session.ts:278-294`, operation id `experimental.session.side.create`), desktop native thread host module (`packages/desktop/apps/desktop/src/plugin_host/native/thread.rs` added by `7fafc0befc`) |
+| Session identity | **Same `sessionID` as the main session** (`generate({ sessionID: route.sessionID, ... })`) | **New session row**: `parent_id = NULL`, `fork_session_id = parent.id`, `Info.fork` set, `Info.parentID` undefined |
+| Prompt / loop | One-shot `llm.generate` on current context plus fixed instructions (`"Answer directly and concisely ... Do not call any tools and do not take any actions"`); runs **no tool loop** | Full runner loop via `result.prompt({ sessionID: thread.id, text: input.question })` plus persisted synthetic notice and a user prompt |
+| Persistence | Builds user message in memory (`generate.ts:45-58`); publishes only `UsageRecorded` with `source: "generate"` (`generate.ts:106`) — **no turn appended to conversation history** | Durable session, messages, metadata (`SessionForked` projector + `result.synthetic` + `result.prompt`) |
+| ODF session hooks fired | **`session.hook("generate")`** only (via `model-request.ts:695,701` — `context` hook is only used by `primary` at `model-request.ts:700`); **`experimental.idle` does NOT fire** (no runner loop) | **`session.hook("context")` and `experimental.idle` DO fire** (normal runner path), plus ODF `tool.execute.before` if tools were not host-blocked |
+| Current ODF `isChild` involvement | **None** — same main session, no gate runs | `isChild` resolves `false` → wrong top-level duty treatment at all 4 `resolveChildSession` sites (`opencode/index.ts:457, 712, 836, 1691`) |
+
+## Mechanism 1 — live v2.6.7 blast radius and candidate response
+
+Because Mechanism 1 runs `session.generate` on the main session, its live ODF footprint on v2.6.7 today is narrow and specific — and **unrelated to the gate**:
+
+- ODF registers constitution injection not only on `context` (`packages/odf-core/src/adapters/opencode/index.ts:350`) but also on `generate`, `compaction`, and `title` (`index.ts:405-417`, comment: *"Also hook other request kinds so the reminder is not missed on title/generate (no-op if model doesn't need it; cheap)"*).
+- Every `/btw` call triggers that `generate` hook, so ODF **pushes the full constitution** (`state.constitution` — Activation Gate, Quality Bar, Match Patterns, Testing Discipline, Delegation / review battery) into `event.system` of the side-question model call.
+- Two concrete effects:
+  1. **Instruction tension**: `/btw`'s prompt explicitly instructs concise direct answers with no tools and no actions, while the appended constitution instructs full review batteries, test grounding before summary, and review-artifact duties. Upstream's own comment warns `session.generate` exposes session tools without a loop, so a model choosing to call a tool yields an empty-looking answer (`btw.tsx` / `btw.rs` header comment).
+  2. **Token cost**: the full constitution is appended to every `/btw` question (and similarly to `title` / `compaction` generations today — pre-existing behavior, not `/btw`-specific).
+- **No completion-gate impact today**: `experimental.idle` is only triggered from the runner (`packages/core/src/session/runner/llm.ts:222` at release commit), which `session.generate` never enters. No child session is created, so `resolveChildSession` is never called with a side session ID, no synthetic gate nag can target a `/btw` dialog, and nothing is persisted to session history.
+
+**Candidate responses for Mechanism 1 (separate decision, not bundled silently into Mechanism 2):**
+
+- **M1-A — Do not inject constitution on `generate` (or on `title`) requests at all** (adapter-only removal/narrowing of the `for (const kind of [...])` loop at `index.ts:405`). Clean, non-segregating, no string sniffing; benefits all `session.generate` callers. Open question: the original intent ("so the reminder is not missed on generate") — is any workflow relying on constitution rules during `session.generate`? Check git blame/reason for `index.ts:402-417` before removing; `compaction` constitution injection is arguably still useful for summary continuity and can be kept.
+- **M1-B — Keep `generate` injection generally, skip only for `/btw` prompts** via inspecting `event.messages` for `/btw`'s fixed instruction text. Rejected as default: couples ODF to upstream prompt wording, string-sniffing, brittle under translation/edits.
+- **M1-C — Leave Mechanism 1 unchanged for now** and only fix Mechanism 2 before it ships. Valid if `/btw` answers are empirically unaffected; can be judged by observing an actual `/btw` answer on v2.6.7.
+
+Note: none of M1-A/M1-C changes `isChild` or the gate; M1-A would need its own focused tests asserting `generate` hook does not append constitution while `context` (and `compaction`, if kept) still do, and fail-before/pass-after runs.
 
 ## Evidence base (checked 2026-12-29)
 
@@ -34,7 +68,7 @@ Design decision proposed here:
 | `Session.Info` (`packages/schema/src/session.ts:32-39`) | Has `parentID?` and `fork?: { sessionID, boundary }`, no `side` field | `fork` alone cannot separate `/btw` from manual forks |
 | Row mapping (`packages/core/src/session/info.ts:20-28,50`) | `parentID: row.parent_id` (`null` for forks), `fork` from `fork_session_id` + `fork_boundary`; metadata passed through `SessionSide.readStored` | Side flag is stripped from `Info.metadata` |
 | Side storage (`packages/core/src/session/side.ts:8-20`) | `$opencode_experimental_side` key stripped by `readStored` | Cannot read side flag from public `Info.metadata` |
-| Fork creation (`packages/core/src/session.ts:372-386`) | Publishes `SessionEvent.Forked` with `side ? { metadata: { sideThread: true } } : undefined`; returns early (`if (side) return forked`) before `session.fork` hook | ODF's `session.fork` hook never sees `/btw` creation |
+| Fork creation (`packages/core/src/session.ts:372-386`) | Publishes `SessionEvent.Forked` with `side ? { metadata: { sideThread: true } } : undefined`; returns early (`if (side) return forked`) before `session.fork` hook | ODF's `session.fork` hook never sees Mechanism 2 side-thread creation |
 | Forked event (`packages/core/src/session/projector.ts:147-149`, `packages/schema/src/session-event.ts:198-204`) | `side` lives in `event.metadata.sideThread` during experimental phase; comment states `EventTable` omits metadata and it must move into `event.data` before graduating/replay; schema `Forked` has no `side` field | Do NOT build a durable identity on `session.forked` `metadata.sideThread`: it is transient, unpersisted across restarts, and explicitly scheduled to move |
 | Side metadata REST route (`packages/server/src/handlers/session.ts:306-313`, `packages/protocol/src/groups/session.ts:351`) | `GET /api/experimental/session/:sessionID/side/metadata` returns `{ mainSessionID, agent, model }` or `null`; `session.sideParent` checks `fork_session_id` AND `metadata` side flag (`packages/core/src/session/store.ts:202-212`) | Exact discriminator (returns `null` for manual forks and non-side sessions), backed by persisted DB state — survives restart |
 | Plugin `SessionDomain` (`packages/plugin/src/promise/session.ts:242-263`) | Picks `SessionApi` (`get`, `context`, `prompt`, `synthetic`, …) plus `Pick<ExperimentalSessionApi, "wait" \| "instructions">` — does **not** expose `side.metadata` / `side.list` today | Exact REST route is outside typed `ctx.session` on `dev` today; check again at release cut |
@@ -44,7 +78,7 @@ Design decision proposed here:
 - No parallel "side-thread" tracking map, cache, hook registration, or gate branch in `opencode/index.ts` or `gate.ts`.
 - No OpenCode `/btw` strings, URLs, or HTTP calls in `packages/odf-core/src/core/` (`registry.ts` stays host-agnostic).
 - No behavior change for DSH or Pi.
-- No change to released v2.6.7 runtime behavior (where no `/btw` sessions exist).
+- Mechanism 2 architecture introduces no change to released v2.6.7 runtime behavior (v2.6.7 has no persistent `createSide` sessions; Mechanism 1 candidate M1-A, if approved separately, is the only item touching live v2.6.7 behavior).
 - No upstream engagement (per standing rule: read upstream source only, never file/comment upstream).
 
 ## Chosen architecture: resolve `dutyExempt` once per session inside the existing child-session walk
