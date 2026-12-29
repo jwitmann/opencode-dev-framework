@@ -6,6 +6,19 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [v1.31.1] - 2026-12-29
+
+### Fixes
+
+- drop constitution injection on auxiliary session.generate requests ([`67cc530`](https://github.com/jwitmann/opencode-dev-framework/commit/67cc530c67950872bc2d5d0c152da9a62cade522))
+- drop constitution injection on auxiliary OpenCode title requests ([`2adbb23`](https://github.com/jwitmann/opencode-dev-framework/commit/2adbb23a683df00d5f307b8dd4c942a9a7e5ffaa))
+
+### Documentation
+
+- record v1.31.0 live check ([`348002b`](https://github.com/jwitmann/opencode-dev-framework/commit/348002b0c0b4bc716478717526536f8e10c6fada))
+- add plan 57 proposal for /btw side-thread duty boundary ([`a19acd2`](https://github.com/jwitmann/opencode-dev-framework/commit/a19acd2c1fa8560e154d5bcb05345b36e7cb6974))
+- distinguish classic session.generate /btw from side-thread sessions in plan 57 ([`548e1ed`](https://github.com/jwitmann/opencode-dev-framework/commit/548e1edc7bc091eccd5a45ba4919cddb3600419e))
+
 ## [v1.31.0] - 2026-12-28
 
 ### Features
