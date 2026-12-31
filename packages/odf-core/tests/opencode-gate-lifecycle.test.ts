@@ -319,8 +319,7 @@ describe("OpenCode gate lifecycle (background, interrupt, execution-event net)",
     const { hook, stub } = await mount(SLOW_TEST_YML);
 
     const gateRun = hook({ sessionID: "s-esc", background: [] });
-    await delay(25);
-    expect(hostControl.runs.some((r) => r.command[0] === "slow-fail")).toBe(true);
+    await waitFor(() => hostControl.runs.some((r) => r.command[0] === "slow-fail"));
 
     stub.pushEvent({
       type: "session.execution.interrupted",
@@ -340,8 +339,7 @@ describe("OpenCode gate lifecycle (background, interrupt, execution-event net)",
     const { hook, stub } = await mount(SLOW_TEST_YML);
 
     const gateRun = hook({ sessionID: "s-sig", background: [] });
-    await delay(25);
-    expect(hostControl.runs.some((r) => r.command[0] === "slow-fail" && r.hadSignal)).toBe(true);
+    await waitFor(() => hostControl.runs.some((r) => r.command[0] === "slow-fail" && r.hadSignal));
 
     stub.pushEvent({
       type: "session.execution.interrupted",
