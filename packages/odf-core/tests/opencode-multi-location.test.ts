@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import plugin from "../src/adapters/opencode/index";
-import { getLocationState, opencodeLocationKey } from "../src/adapters/opencode/location-state";
+import { getLocationState, openCodeLocationKey } from "../src/adapters/opencode/location-state";
 import type { StorageLike } from "../src/core/block-store";
 import { clearConfigCache } from "../src/core/config";
 import { drainRuntimeStatusWrites } from "../src/core/runtime-status";
@@ -302,8 +302,8 @@ describe("OpenCode multi-location state isolation", () => {
     await setupLocation(root);
     await setupLocation(sub);
 
-    const rootState = getLocationState(opencodeLocationKey({ directory: rootDir }));
-    const subState = getLocationState(opencodeLocationKey({ directory: subDir }));
+    const rootState = getLocationState(openCodeLocationKey({ directory: rootDir }));
+    const subState = getLocationState(openCodeLocationKey({ directory: subDir }));
     expect(rootState).toBeDefined();
     expect(subState).toBeDefined();
     expect(subState?.directory).toBe(rootDir);
@@ -327,6 +327,97 @@ describe("OpenCode multi-location state isolation", () => {
     const statusTool = sub.addedTools.get("dev_framework_status");
     const status = await statusTool?.execute({});
     expect(status?.content).toContain("packages/pkg/src/a.ts");
+    const statusSlash = await statusTool?.execute({ directory: `${rootDir}/` });
+    expect(statusSlash?.content).toContain("packages/pkg/src/a.ts");
+
+    if (rootState === undefined || subState === undefined) {
+      throw new Error("expected both Location states");
+    }
+    // verify consults this Location's config, not the first live sibling's.
+    rootState.config.commands.typecheck = "root-verify-cmd";
+    subState.config.commands.typecheck = "sub-verify-cmd";
+    runLog.calls = [];
+    const verifyTool = sub.addedTools.get("dev_framework_verify");
+    await verifyTool?.execute({});
+    expect(runLog.calls.some((c) => c.command[0] === "sub-verify-cmd")).toBe(true);
+    expect(runLog.calls.some((c) => c.command[0] === "root-verify-cmd")).toBe(false);
+
+    // update records applied templates in this Location's tracker, not root's.
+    const rootFilesBefore = rootState.tracker.getChangedFiles().length;
+    const subFilesBefore = subState.tracker.getChangedFiles().length;
+    const updateTool = sub.addedTools.get("dev_framework_update");
+    const updated = await updateTool?.execute({});
+    expect(updated?.content).toContain("Applied");
+    expect(rootState.tracker.getChangedFiles().length).toBe(rootFilesBefore);
+    expect(subState.tracker.getChangedFiles().length).toBeGreaterThan(subFilesBefore);
+  });
+
+  it("net gate verifies session ownership against the exact Location under a shared root", async () => {
+    const rootDir = join(baseDir, "repo-owner");
+    const subDir = join(rootDir, "packages", "pkg");
+    mkdirSync(subDir, { recursive: true });
+    writeFileSync(join(rootDir, ".dev-framework.yml"), makeConfigYml("standard", "false"), "utf8");
+
+    const sub = createLocationCtx(subDir, rootDir);
+    (sub.ctx.session as { get: ReturnType<typeof vi.fn> }).get = vi.fn(
+      async ({ sessionID }: { sessionID: string }) => ({
+        id: sessionID,
+        location: { directory: rootDir },
+      }),
+    );
+    await setupLocation(sub);
+
+    // No location stamp: event filter passes, so session ownership must reject
+    // the root-owned session because this Location's directory is the subdir.
+    sub.pushEvent({
+      type: "session.execution.succeeded",
+      data: { sessionID: "ses_root_owned_net" },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(sub.synthetic).not.toHaveBeenCalled();
+    expect(runLog.calls.some((c) => c.command[0] === "false")).toBe(false);
+  });
+
+  it("filesystem.changed relative paths resolve against the Location directory", async () => {
+    const rootDir = join(baseDir, "repo-fs-rel");
+    const subDir = join(rootDir, "packages", "pkg");
+    mkdirSync(subDir, { recursive: true });
+    writeFileSync(join(rootDir, ".dev-framework.yml"), makeConfigYml("standard"), "utf8");
+
+    const sub = createLocationCtx(subDir, rootDir);
+    await setupLocation(sub);
+    sub.pushEvent({
+      type: "filesystem.changed",
+      data: { file: "note.md" },
+      location: { directory: subDir },
+    });
+    const subState = getLocationState(openCodeLocationKey({ directory: subDir }));
+    await waitFor(() => subState?.tracker.has("packages/pkg/note.md", rootDir) === true);
+    expect(subState?.tracker.has("note.md", rootDir)).toBe(false);
+  });
+
+  it("dev_framework_ignore refuses session-scoped ignores without a live state", async () => {
+    const rootDir = join(baseDir, "repo-ignore-nostate");
+    const otherDir = join(baseDir, "other-ignore");
+    mkdirSync(rootDir, { recursive: true });
+    mkdirSync(otherDir, { recursive: true });
+    writeFileSync(join(rootDir, ".dev-framework.yml"), makeConfigYml("standard"), "utf8");
+    writeFileSync(join(otherDir, ".dev-framework.yml"), makeConfigYml("standard"), "utf8");
+
+    const root = createLocationCtx(rootDir, rootDir);
+    await setupLocation(root);
+    const ignoreTool = root.addedTools.get("dev_framework_ignore");
+    const refused = await ignoreTool?.execute({
+      directory: otherDir,
+      patterns: ["scratch/**"],
+    });
+    expect(refused?.content).toContain(`No live session for ${otherDir}`);
+    const stored = await ignoreTool?.execute({
+      directory: otherDir,
+      patterns: ["scratch/**"],
+      store: true,
+    });
+    expect(stored?.content).toContain("kept in config only");
   });
 
   it("gates a root-Location session event only in the root Location, not a subdirectory sibling", async () => {
@@ -364,8 +455,8 @@ describe("OpenCode multi-location state isolation", () => {
     };
     root.pushEvent(fsEvent);
     sub.pushEvent(fsEvent);
-    const rootState = getLocationState(opencodeLocationKey({ directory: rootDir }));
-    const subState = getLocationState(opencodeLocationKey({ directory: subDir }));
+    const rootState = getLocationState(openCodeLocationKey({ directory: rootDir }));
+    const subState = getLocationState(openCodeLocationKey({ directory: subDir }));
     await waitFor(() => rootState?.tracker.has("root-note.md", rootDir) === true);
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(subState?.tracker.has("root-note.md", rootDir)).toBe(false);

@@ -367,6 +367,6 @@ describe("TUI plugin module", () => {
     expect(build).not.toContain("build:tui:staging");
     const tuiScript = pkg.scripts["build:tui"] ?? "";
     expect(tuiScript).toContain("tsconfig.tui.json");
-    expect(tuiScript).toContain("--outDir dist");
+    expect(tuiScript).toMatch(/--outDir dist(?:\s|$)/);
   });
 });

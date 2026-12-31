@@ -14,7 +14,8 @@
  *   mismatches), runs the command gate, and — when `gate.require_review` is
  *   set — requires a peer-review artifact for sessions that changed files.
  *   The verdict is consumed by the `experimental.idle` hook (same-execution
- *   synthetic continuation) and the `session.idle` event net (re-prompt).
+ *   synthetic continuation) and the `session.execution.succeeded` event net
+ *   (fallback continuation).
  */
 
 import { createHash } from "node:crypto";
@@ -2029,8 +2030,8 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
 /**
  * Evaluate the completion gate + review requirement and update block state.
  * Pure orchestration: both the `experimental.idle` hook and the
- * `session.idle` event net feed their outcome from here so one session's
- * block count applies to either lever.
+ * `session.execution.succeeded` event net feed their outcome from here so
+ * one session's block count applies to either lever.
  */
 export async function evaluateCompletion(deps: CompletionDeps): Promise<CompletionVerdict> {
   const { run, config, directory, sessionID, tracker, blockCounts, stuckSnapshots } = deps;

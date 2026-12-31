@@ -17,7 +17,7 @@ import type { HookState } from "../../core/run-hooks.js";
  */
 const locationStates = new Map<string, HookState>();
 
-export function opencodeLocationKey(location: {
+export function openCodeLocationKey(location: {
   directory: string;
   workspaceID?: unknown;
 }): string {

@@ -361,11 +361,37 @@ describe("OpenCode gate lifecycle (background, interrupt, execution-event net)",
   it("does not start or admit a gate when user Esc lands before the idle boundary evaluation begins", async () => {
     const stub = createStubSession(directory);
     let releaseGet: (() => void) | undefined;
+    let getStartedResolve: (() => void) | undefined;
+    let interruptProcessedResolve: (() => void) | undefined;
     const getGate = new Promise<void>((resolve) => {
       releaseGet = resolve;
     });
+    const getStarted = new Promise<void>((resolve) => {
+      getStartedResolve = resolve;
+    });
+    const interruptProcessed = new Promise<void>((resolve) => {
+      interruptProcessedResolve = resolve;
+    });
+    const eventCtx = stub.ctx.event as {
+      subscribe: (input?: { signal?: AbortSignal; types?: string[] }) => AsyncIterable<unknown>;
+    };
+    const originalSubscribe = eventCtx.subscribe.bind(eventCtx);
+    eventCtx.subscribe = (input) => {
+      const inner = originalSubscribe(input);
+      return {
+        [Symbol.asyncIterator]: async function* () {
+          for await (const event of inner) {
+            yield event;
+            if ((event as { type?: string } | null)?.type === "session.execution.interrupted") {
+              interruptProcessedResolve?.();
+            }
+          }
+        },
+      };
+    };
     (stub.ctx as { session: { get: ReturnType<typeof vi.fn> } }).session.get = vi.fn(
       async ({ sessionID }: { sessionID: string }) => {
+        getStartedResolve?.();
         await getGate;
         return { id: sessionID, location: { directory } };
       },
@@ -373,13 +399,13 @@ describe("OpenCode gate lifecycle (background, interrupt, execution-event net)",
     const { hook } = await mount(FAIL_CMD_YML, stub);
 
     const gateRun = hook({ sessionID: "s-esc-pre", background: [] });
-    await delay(20);
+    await getStarted;
     stub.pushEvent({
       type: "session.execution.interrupted",
       data: { sessionID: "s-esc-pre", reason: "user" },
       location: { directory },
     });
-    await delay(20);
+    await interruptProcessed;
     releaseGet?.();
     await gateRun;
     await delay(100);
@@ -456,6 +482,19 @@ describe("OpenCode gate lifecycle (background, interrupt, execution-event net)",
     await delay(150);
     expect(stub.synthetic).not.toHaveBeenCalled();
     expect(stub.prompt).not.toHaveBeenCalled();
+    expect(hostControl.runs.some((r) => r.command[0] === "false")).toBe(false);
+  });
+
+  it("experimental.idle ignores events stamped for another Location", async () => {
+    const { hook, stub } = await mount(FAIL_CMD_YML);
+    await hook({
+      sessionID: "s-foreign-idle",
+      background: [],
+      location: { directory: join(directory, "sibling-location") },
+    });
+    await delay(100);
+    expect(completionCalls.count).toBe(0);
+    expect(stub.synthetic).not.toHaveBeenCalled();
     expect(hostControl.runs.some((r) => r.command[0] === "false")).toBe(false);
   });
 });

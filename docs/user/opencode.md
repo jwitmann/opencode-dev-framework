@@ -102,15 +102,16 @@ OpenCode-specific details verified on v2.7.0 / `dev` (2026-12-31):
   can be a subdirectory; ODF walks up to `location.project.directory` (project root)
   for `.dev-framework.yml` (or legacy `.opencode-dev-framework.*`) and keeps gate/lint
   cwd and `.dev-framework/` state at that root directory, while relative tool-input,
-  permission, and shell-redirect paths resolve against the Location directory first.
-  Hook state is tracked per Location so multiple locations in one shared server never
-  silence each other.
+  permission, and shell-redirect paths resolve against the Location directory and then
+  normalize to project-root coordinates. Hook state is tracked per Location so multiple
+  locations in one shared server never silence each other.
 - **Multi-project `serve --service` net isolation:** for Promise plugins OpenCode
   strips ambient `Location.Service` during plugin activation, making `ctx.event.subscribe`
-  receive public bus events from all loaded locations; ODF keeps only events whose
-  `event.location.directory` equals this exact Location directory and verifies session
-  ownership via `ctx.session.get` before running a net gate (root and subdirectory
-  Locations can share one project root, so matching the root would double-gate).
+  receive public bus events from all loaded locations; ODF accepts located events only
+  when `event.location.directory` equals this exact Location directory, and verifies
+  session ownership via `ctx.session.get` before running a net gate (unlocated net
+  candidates take the same ownership check; root and subdirectory Locations can share
+  one project root, so matching the root would double-gate).
 - **Local checkout dogfooding and build churn:** ODF's `pretest` and `pretypecheck`
   run `npm run build` so tests always run against fresh `dist/`. Upstream watches local
   plugin directories recursively and ignores only `node_modules`/`.git`/virtualenv

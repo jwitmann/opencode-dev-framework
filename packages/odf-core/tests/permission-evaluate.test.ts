@@ -432,6 +432,22 @@ describe("Phase 25: permission.hook(evaluate) native layer", () => {
     ).rejects.toThrow(/protected path/);
   });
 
+  it("resolves execute.before edit targets against the Location directory", async () => {
+    const sessionDir = join(directory, "packages", "sub");
+    mkdirSync(sessionDir, { recursive: true });
+    const { executeBeforeHook } = await setup(
+      'profile: standard\nprotect:\n  - "packages/sub/.secret"\n',
+      sessionDir,
+    );
+    await expect(
+      executeBeforeHook({
+        tool: "edit",
+        sessionID: "perm-edit-sub-loc",
+        input: { path: ".secret" },
+      }),
+    ).rejects.toThrow(/protected path/);
+  });
+
   it("resolves relative edit resources against the Location directory only (file/directory collision)", async () => {
     const sessionDir = join(directory, "packages", "sub");
     mkdirSync(join(directory, "foo"), { recursive: true });

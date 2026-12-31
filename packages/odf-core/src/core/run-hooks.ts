@@ -55,8 +55,7 @@ import type { EnforceableSnapshot } from "./weakening.js";
 // use this module-scope singleton. OpenCode tracks `HookState` per Location
 // in `adapters/opencode/location-state.ts`: package installs share one module
 // instance across Locations, so a module singleton let one Location silence
-// another. The registry map is still used for legacy test helpers
-// (buildHooks) that inject a fake directory.
+// another. `activeState` below stays the module-scope singleton for DSH/Pi.
 // ---------------------------------------------------------------------------
 
 export interface HookState {
@@ -103,7 +102,7 @@ export interface HookState {
    * lints (plan 33 WP-07): all waiters await the same operation and retain
    * the same boolean result, then run their own lint. Cleared on settle;
    * a rejection clears without caching so a later call retries. Lives on
-   * the per-project generation state (DSH mount state, OpenCode directory
+   * the per-project generation state (DSH mount state, OpenCode per-Location
    * state, Pi factory base) so sessions sharing a generation spawn once.
    */
   precommitProbe?: Promise<boolean>;
@@ -119,8 +118,8 @@ export interface HookState {
   passCache: PassCache;
   /**
    * Last command failure; replays identical failures without spawning
-   * suites (plan 35). Single slot per HookState (per-directory on
-   * OpenCode/DSH, per-session on Pi — passCache shares the same lifecycle).
+   * suites (plan 35). Single slot per HookState (per-Location on OpenCode,
+   * per-mount on DSH, per-session on Pi — passCache shares the same lifecycle).
    * Sharing is safe only because the key covers every `runGate` input; any
    * session-dependent gate input must enter `passCacheKey`. Memory-only;
    * lost on reload, which fails safe to a live re-run.
@@ -354,8 +353,8 @@ export async function actOnVerdict(
  * Ensure the `pre-commit` availability probe has run for this project
  * generation, single-flighting concurrent callers onto one operation
  * (plan 33 WP-07). The in-flight promise lives on the per-project state
- * (DSH mount state, OpenCode directory state, Pi factory base) so sessions
- * sharing a generation spawn once; the runner stays caller-supplied and is
+ * (DSH mount state, OpenCode per-Location state, Pi factory base) so
+ * sessions sharing a generation spawn once; the runner stays caller-supplied and is
  * never cached beyond the probe itself. No probe runs when linting is off.
  * A rejected probe clears without caching so a later call retries; an
  * ordinary nonzero result caches as `false`, exactly as before.

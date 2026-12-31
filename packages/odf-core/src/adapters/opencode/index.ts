@@ -112,7 +112,7 @@ import {
   getLocationState,
   isLiveLocationState,
   liveStatesForDirectory,
-  opencodeLocationKey,
+  openCodeLocationKey,
   registerLocationState,
   releaseLocationState,
   resolveOpenCodeProjectDirectory,
@@ -308,7 +308,7 @@ const plugin = Plugin.define({
       project?: { directory?: unknown } | null;
     };
     const locationDirectory = resolve(rawLocation.directory);
-    const locationKey = opencodeLocationKey(rawLocation);
+    const locationKey = openCodeLocationKey(rawLocation);
     const directory = resolveOpenCodeProjectDirectory(rawLocation);
     let config: ResolvedConfig;
     try {
@@ -516,7 +516,7 @@ const plugin = Plugin.define({
               type: "text",
               text: constitution,
             });
-            await safeLog(state, "info", "constitution injected into system prompt");
+            await safeLogQuietly(state, "info", "constitution injected into system prompt");
           }
         }
         const roster = renderDutyRoster(state.config);
@@ -528,7 +528,7 @@ const plugin = Plugin.define({
             } else {
               event.system.push({ type: "text", text: roster });
             }
-            await safeLog(state, "debug", "duty roster injected into system prompt");
+            await safeLogQuietly(state, "debug", "duty roster injected into system prompt");
           }
         }
         // 1a) Startup template-drift mention — once per session, best-effort.
@@ -544,10 +544,10 @@ const plugin = Plugin.define({
             );
             if (line !== null) {
               event.system.push({ type: "text", text: line });
-              await safeLog(state, "debug", "template drift mentioned at session startup");
+              await safeLogQuietly(state, "debug", "template drift mentioned at session startup");
             }
           } catch (error) {
-            await safeLog(state, "debug", "startup drift check failed silently", {
+            await safeLogQuietly(state, "debug", "startup drift check failed silently", {
               error: String(error),
             });
           }
@@ -1249,7 +1249,7 @@ const plugin = Plugin.define({
           async execute(input: unknown) {
             const { runInitScaffold, scaffoldReportLines } = await import("../../core/init.js");
             const args = input as { directory?: string; overwrite?: boolean; wizard?: boolean };
-            const targetDir = args.directory ?? directory;
+            const targetDir = resolve(args.directory ?? directory);
             const scaffold = await runInitScaffold(targetDir, state.run, {
               wizard: args.wizard,
               overwrite: args.overwrite,
@@ -1283,7 +1283,7 @@ const plugin = Plugin.define({
             const { changeProfile } = await import("../../core/commands.js");
             const { loadConstitution: lc2 } = await import("../../core/rules.js");
             const args = input as { profile: string; directory?: string };
-            const targetDir = args.directory ?? directory;
+            const targetDir = resolve(args.directory ?? directory);
             const profile = args.profile.trim().toLowerCase() as ResolvedConfig["profile"];
             const valid = ["off", "advisory", "standard", "strict"] as const;
             if (!(valid as readonly string[]).includes(profile)) {
@@ -1350,14 +1350,14 @@ const plugin = Plugin.define({
             const validated = parseIgnoreToolInput(input);
             if (!validated.ok) return { content: validated.error };
             const { directory: requestedDirectory, ...parsed } = validated.args;
-            const targetDir = requestedDirectory ?? directory;
+            const targetDir = resolve(requestedDirectory ?? directory);
             // Prefer this tool's own Location state: root + subdirectory
             // Locations can share one resolved project root, and a sibling
             // lookup must never answer for this Location's session.
             const own = state.directory === targetDir ? state : null;
             const live = findLiveStateForDirectory(targetDir);
             const holder = own ?? live;
-            if (holder === null && parsed.patterns.length > 0 && !parsed.store) {
+            if (holder === undefined && parsed.patterns.length > 0 && !parsed.store) {
               return {
                 content: `No live session for ${targetDir}: session ignores have nowhere to live. Re-run with store:true to persist to gate.ignore instead.`,
               };
@@ -1381,7 +1381,7 @@ const plugin = Plugin.define({
               }
             }
             let content = result.message;
-            if (holder === null && result.added.length > 0) {
+            if (holder === undefined && result.added.length > 0) {
               content += ` (No live session for ${targetDir}: kept in config only.)`;
             }
             return { content };
@@ -1406,7 +1406,7 @@ const plugin = Plugin.define({
           async execute(input: unknown, context?: { signal?: AbortSignal }) {
             const { sessionVerifyCache, verifyGate } = await import("../../core/commands.js");
             const args = input as { directory?: string };
-            const targetDir = args.directory ?? directory;
+            const targetDir = resolve(args.directory ?? directory);
             const own = state.directory === targetDir ? state : null;
             const live = findLiveStateForDirectory(targetDir);
             const holder = own ?? live;
@@ -1449,7 +1449,7 @@ const plugin = Plugin.define({
           async execute(input: unknown) {
             const { renderStatus } = await import("../../core/format-status.js");
             const args = input as { directory?: string };
-            const targetDir = args.directory ?? directory;
+            const targetDir = resolve(args.directory ?? directory);
             const own = state.directory === targetDir ? state : null;
             const live = findLiveStateForDirectory(targetDir);
             const holder = own ?? live;
@@ -1479,7 +1479,7 @@ const plugin = Plugin.define({
           async execute(input: unknown) {
             const { applyAllTemplateUpdates } = await import("../../core/update.js");
             const args = input as { directory?: string };
-            const targetDir = args.directory ?? directory;
+            const targetDir = resolve(args.directory ?? directory);
             const own = state.directory === targetDir ? state : null;
             const live = findLiveStateForDirectory(targetDir);
             const holder = own ?? live;
@@ -1516,7 +1516,7 @@ const plugin = Plugin.define({
             const { renderRuntimeStatus } = await import("../../core/format-status.js");
             const { readRuntimeStatus } = await import("../../core/runtime-status.js");
             const args = input as { directory?: string };
-            const targetDir = args.directory ?? directory;
+            const targetDir = resolve(args.directory ?? directory);
             const snapshot = await readRuntimeStatus(targetDir);
             return { content: renderRuntimeStatus(snapshot) };
           },

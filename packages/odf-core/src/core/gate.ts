@@ -5,8 +5,8 @@
  * The gate runs from two call sites:
  * - `experimental.idle` hook: same-execution synthetic continuation on
  *   failure, up to `gate.max_blocks`.
- * - `session.idle` event net: re-prompt fallback for the boundaries the
- *   hook skips.
+ * - `session.execution.succeeded` event net: fallback continuation for the
+ *   boundaries the hook skips.
  */
 
 import { existsSync } from "node:fs";
