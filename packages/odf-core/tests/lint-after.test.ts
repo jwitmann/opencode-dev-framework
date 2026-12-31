@@ -1,9 +1,29 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import plugin from "../src/adapters/opencode/index";
 import { clearConfigCache } from "../src/core/config";
+
+const lintControl = vi.hoisted(() => ({ failLintFor: "" as string }));
+
+vi.mock("../src/core/lint", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../src/core/lint")>();
+  return {
+    ...original,
+    lintFile: async (
+      run: Parameters<typeof original.lintFile>[0],
+      config: Parameters<typeof original.lintFile>[1],
+      filePath: string,
+      options: Parameters<typeof original.lintFile>[3],
+    ) => {
+      if (lintControl.failLintFor !== "" && filePath === lintControl.failLintFor) {
+        throw new Error("lint engine boom");
+      }
+      return original.lintFile(run, config, filePath, options);
+    },
+  };
+});
 
 describe("Phase 24: per-edit lint via tool.hook(execute.after)", () => {
   let directory: string;
@@ -14,10 +34,10 @@ describe("Phase 24: per-edit lint via tool.hook(execute.after)", () => {
     return join(directory, "lint-marker");
   }
 
-  function writeConfig(profile = "standard"): void {
+  function writeConfig(profile = "standard", lintCommand?: string): void {
     writeFileSync(
       join(directory, ".opencode-dev-framework.yml"),
-      `profile: ${profile}\ncommands:\n  lint: "touch ${markerPath()}"\n`,
+      `profile: ${profile}\ncommands:\n  lint: "${lintCommand ?? `touch ${markerPath()}`}"\n`,
     );
   }
 
@@ -67,8 +87,8 @@ describe("Phase 24: per-edit lint via tool.hook(execute.after)", () => {
     return { ctx, sessionHooks, toolHooks, addedTools, disposers };
   }
 
-  async function setup(profile = "standard") {
-    writeConfig(profile);
+  async function setup(profile = "standard", lintCommand?: string) {
+    writeConfig(profile, lintCommand);
     const mocks = createMockCtx();
     const mod = plugin as unknown as { setup: (c: unknown) => Promise<unknown> };
     cleanup = (await mod.setup(mocks.ctx)) as () => Promise<void> | void;
@@ -89,6 +109,7 @@ describe("Phase 24: per-edit lint via tool.hook(execute.after)", () => {
 
   beforeEach(() => {
     clearConfigCache();
+    lintControl.failLintFor = "";
     directory = mkdtempSync(join(tmpdir(), "df-lint-after-"));
   });
 
@@ -208,5 +229,104 @@ describe("Phase 24: per-edit lint via tool.hook(execute.after)", () => {
     });
     expect(existsSync(markerPath())).toBe(false);
     expect(await statusContent(addedTools)).toContain("Changed files tracked: 0");
+  });
+
+  it("patch: completed patch tracks and lints every file target in patchText", async () => {
+    const logPath = join(directory, "lint-log.txt");
+    const recorder = join(directory, "lint-recorder.mjs");
+    writeFileSync(
+      recorder,
+      `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(logPath)}, process.argv[2] + "\\n");\n`,
+      "utf8",
+    );
+    const { afterHook, addedTools } = await setup("standard", `node ${recorder} {file}`);
+    mkdirSync(join(directory, "src"), { recursive: true });
+    writeFileSync(join(directory, "src", "patch-a.ts"), "export const a = 1;\n", "utf8");
+    writeFileSync(join(directory, "src", "patch-b.ts"), "export const b = 1;\n", "utf8");
+
+    await afterHook({
+      tool: "patch",
+      sessionID: "lint-after-patch",
+      agent: "build",
+      messageID: "m1",
+      id: "call-patch",
+      input: {
+        patchText: [
+          "*** Begin Patch",
+          "*** Update File: src/patch-a.ts",
+          "@@",
+          "-old",
+          "+new",
+          "*** Update File: src/patch-b.ts",
+          "@@",
+          "-old",
+          "+new",
+          "*** End Patch",
+          "",
+        ].join("\n"),
+      },
+      status: "completed",
+      result: {},
+    });
+
+    expect(await statusContent(addedTools)).toContain("src/patch-a.ts");
+    expect(await statusContent(addedTools)).toContain("src/patch-b.ts");
+    const logged = readFileSync(logPath, "utf8").trim().split("\n");
+    expect(logged.sort()).toEqual(["src/patch-a.ts", "src/patch-b.ts"].sort());
+  });
+
+  it("never rejects into the host when per-edit lint throws after a landed edit", async () => {
+    const { afterHook, addedTools } = await setup();
+    mkdirSync(join(directory, "src"), { recursive: true });
+    writeFileSync(join(directory, "src", "a.ts"), "export {};\n", "utf8");
+    lintControl.failLintFor = "src/a.ts";
+    await expect(
+      afterHook({
+        tool: "edit",
+        sessionID: "lint-after-throw",
+        agent: "build",
+        messageID: "m1",
+        id: "call-throw",
+        input: { filePath: "src/a.ts" },
+        status: "completed",
+        result: {},
+      }),
+    ).resolves.toBeUndefined();
+    expect(await statusContent(addedTools)).toContain("src/a.ts");
+  });
+
+  it("keeps linting remaining patch files when one file's lint throws", async () => {
+    const { afterHook, addedTools } = await setup();
+    mkdirSync(join(directory, "src"), { recursive: true });
+    writeFileSync(join(directory, "src", "first.ts"), "export const a = 1;\n", "utf8");
+    writeFileSync(join(directory, "src", "second.ts"), "export const b = 2;\n", "utf8");
+    lintControl.failLintFor = "src/first.ts";
+    await afterHook({
+      tool: "patch",
+      sessionID: "lint-after-partial",
+      agent: "build",
+      messageID: "m1",
+      id: "call-partial",
+      input: {
+        patchText: [
+          "*** Begin Patch",
+          "*** Update File: src/first.ts",
+          "@@",
+          "-a",
+          "+b",
+          "*** Update File: src/second.ts",
+          "@@",
+          "-a",
+          "+b",
+          "*** End Patch",
+          "",
+        ].join("\n"),
+      },
+      status: "completed",
+      result: {},
+    });
+    expect(await statusContent(addedTools)).toContain("src/first.ts");
+    expect(await statusContent(addedTools)).toContain("src/second.ts");
+    expect(existsSync(markerPath())).toBe(true);
   });
 });

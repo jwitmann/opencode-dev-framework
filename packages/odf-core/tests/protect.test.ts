@@ -4,6 +4,8 @@ import {
   checkToolCall,
   extractCommand,
   extractFilePath,
+  extractFilePaths,
+  extractPatchPaths,
   extractRedirectTargets,
   matchDangerousCommand,
   matchProtectedPath,
@@ -194,6 +196,83 @@ describe("checkToolCall: preparsed shell", () => {
     });
     expect(withPreparsed?.decision).toBe("deny");
     expect(toPermissionGuard(config, "shell", ["echo hi"], "/project")).toBeNull();
+  });
+
+  it("checks every resource in multi-target edit and shell permission batches", () => {
+    const config = resolve({ profile: "standard", protect: PROTECT });
+    const multiEdit = toPermissionGuard(
+      config,
+      "edit",
+      ["src/a.ts", ".env.production"],
+      "/project",
+    );
+    expect(multiEdit?.decision).toBe("deny");
+    expect(multiEdit?.matchedPattern).toBe(".env*");
+    expect(toPermissionGuard(config, "edit", ["src/a.ts", "src/b.ts"], "/project")).toBeNull();
+
+    // Shell resources are per-segment command strings, not one full command line.
+    const multiShell = toPermissionGuard(config, "shell", ["echo hi", "git push"], "/project");
+    expect(multiShell?.decision).toBe("deny");
+    expect(toPermissionGuard(config, "shell", ["echo hi", "ls"], "/project")).toBeNull();
+  });
+});
+
+describe("patch-text path extraction and OpenCode patch tool guards", () => {
+  const PATCH_TEXT = [
+    "*** Begin Patch",
+    "*** Add File: src/added.ts",
+    "+export const added = 1;",
+    "*** Update File: src/updated.ts",
+    "*** Move to: src/moved.ts",
+    "@@",
+    "-old",
+    "+new",
+    "*** Delete File: .env.production",
+    "*** End Patch",
+    "",
+  ].join("\n");
+
+  it("extracts Add/Update/Delete/Move header targets in order", () => {
+    expect(extractPatchPaths(PATCH_TEXT)).toEqual([
+      "src/added.ts",
+      "src/updated.ts",
+      "src/moved.ts",
+      ".env.production",
+    ]);
+    expect(extractPatchPaths("plain text without headers")).toEqual([]);
+    expect(extractPatchPaths({ patchText: 1 })).toEqual([]);
+  });
+
+  it("extractFilePaths returns all patch paths and single-path fallbacks", () => {
+    expect(extractFilePaths({ patchText: PATCH_TEXT })).toEqual([
+      "src/added.ts",
+      "src/updated.ts",
+      "src/moved.ts",
+      ".env.production",
+    ]);
+    expect(extractFilePaths({ path: "src/a.ts" })).toEqual(["src/a.ts"]);
+    expect(extractFilePaths({ patchText: "" })).toEqual([]);
+    expect(extractFilePaths(null)).toEqual([]);
+  });
+
+  it("checkToolCall guards patch hunk targets even when a later hunk is protected", () => {
+    const config = resolve({ profile: "strict", protect: PROTECT });
+    const result = checkToolCall(config, "patch", { patchText: PATCH_TEXT }, "/project");
+    expect(result.decision).toBe("deny");
+    expect(result.matchedPattern).toBe(".env*");
+
+    const safePatch = [
+      "*** Begin Patch",
+      "*** Add File: src/ok-a.ts",
+      "+a",
+      "*** Add File: src/ok-b.ts",
+      "+b",
+      "*** End Patch",
+      "",
+    ].join("\n");
+    expect(checkToolCall(config, "patch", { patchText: safePatch }, "/project").decision).toBe(
+      "allow",
+    );
   });
 });
 

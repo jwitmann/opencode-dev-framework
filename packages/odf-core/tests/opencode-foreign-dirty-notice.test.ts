@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import plugin from "../src/adapters/opencode/index";
+import { findLiveStateForDirectory } from "../src/adapters/opencode/location-state";
 import { clearConfigCache } from "../src/core/config";
 import { renderStatus } from "../src/core/format-status";
-import { getActiveState } from "../src/core/run-hooks";
 
 const host = vi.hoisted(() => ({
   calls: [] as string[][],
@@ -123,7 +123,7 @@ gate:
 
   async function createSession(emit: (event: unknown) => Promise<void>, sessionID: string) {
     await emit({ type: "session.created", data: { info: { id: sessionID } } });
-    expect(getActiveState()?.sessionActivity.has(sessionID)).toBe(true);
+    expect(findLiveStateForDirectory(directory)?.sessionActivity.has(sessionID)).toBe(true);
   }
 
   it("notifies a neutral-tool session without continuation and exposes status", async () => {
@@ -145,8 +145,8 @@ gate:
     expect(h.synthetic).not.toHaveBeenCalled();
     expect(h.prompt).not.toHaveBeenCalled();
     expect(host.calls.some((command) => command[0] === "true")).toBe(false);
-    const state = getActiveState();
-    if (state === null) throw new Error("expected live OpenCode state");
+    const state = findLiveStateForDirectory(directory);
+    if (state === undefined) throw new Error("expected live OpenCode state");
     expect(state.lastNotice?.changedFiles).toEqual([".gitignore"]);
     expect(state.blockCounts.size).toBe(0);
     expect(renderStatus(state.config, state)).toContain("Last dirty-tree notice");
@@ -164,8 +164,8 @@ gate:
     await h.sessionHooks.get("experimental.idle")?.({ sessionID: "shell-session", background: [] });
 
     expect(h.synthetic).toHaveBeenCalledTimes(1);
-    expect(getActiveState()?.lastNotice).toBeUndefined();
-    expect(getActiveState()?.blockCounts.get("shell-session")).toBe(1);
+    expect(findLiveStateForDirectory(directory)?.lastNotice).toBeUndefined();
+    expect(findLiveStateForDirectory(directory)?.blockCounts.get("shell-session")).toBe(1);
   });
 
   it("does not mistake a pre-existing session for observed-from-start", async () => {
@@ -173,6 +173,6 @@ gate:
     await h.sessionHooks.get("experimental.idle")?.({ sessionID: "old-session", background: [] });
 
     expect(h.synthetic).toHaveBeenCalledTimes(1);
-    expect(getActiveState()?.lastNotice).toBeUndefined();
+    expect(findLiveStateForDirectory(directory)?.lastNotice).toBeUndefined();
   });
 });

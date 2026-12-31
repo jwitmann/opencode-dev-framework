@@ -315,6 +315,40 @@ export function extractFilePath(args: unknown): string | undefined {
   return undefined;
 }
 
+/**
+ * File paths named by patch-text headers (`*** Add File`, `*** Update File`,
+ * `*** Move to`, `*** Delete File`), in header order without deduplication.
+ * Shared by DSH `apply_patch` (`input`) and OpenCode `patch` (`patchText`).
+ */
+export function extractPatchPaths(text: unknown): string[] {
+  if (typeof text !== "string") return [];
+  const paths: string[] = [];
+  for (const match of text.matchAll(
+    /^\*\*\* (?:Add File|Update File|Move to|Delete File): (.+)$/gm,
+  )) {
+    const path = match[1]?.trim() ?? "";
+    if (path !== "") paths.push(path);
+  }
+  return paths;
+}
+
+/**
+ * All file paths a file-tool call targets (deduplicated, in order): for
+ * `{ patchText }` (OpenCode `patch`) every patch header target; otherwise
+ * the single `extractFilePath` value. Used by OpenCode guard/lint seams so
+ * multi-file `patch` never bypasses path-based checks.
+ */
+export function extractFilePaths(args: unknown): string[] {
+  if (typeof args === "object" && args !== null) {
+    const patchText = (args as Record<string, unknown>).patchText;
+    if (typeof patchText === "string") {
+      return [...new Set(extractPatchPaths(patchText))];
+    }
+  }
+  const filePath = extractFilePath(args);
+  return filePath === undefined ? [] : [filePath];
+}
+
 /** Extract the shell command from tool args, if present. */
 export function extractCommand(args: unknown): string | undefined {
   if (typeof args !== "object" || args === null) {
@@ -920,11 +954,14 @@ export function checkToolCall(
   }
 
   if (FILE_TOOLS.has(tool)) {
-    const filePath = extractFilePath(args);
-    if (filePath === undefined) {
-      return { decision: "allow" };
+    const filePaths = extractFilePaths(args);
+    for (const filePath of filePaths) {
+      const verdict = decideFileGuard(config, filePath, directory, hostPermissions, tool);
+      if (verdict.decision !== "allow") {
+        return verdict;
+      }
     }
-    return decideFileGuard(config, filePath, directory, hostPermissions, tool);
+    return { decision: "allow" };
   }
 
   if (SHELL_TOOLS.has(tool)) {
@@ -955,12 +992,12 @@ export function checkToolCall(
 
 /**
  * Phase 25 (permission spike, items 25.1/25.2): adapt a native
- * `permission.evaluate` event to the guardrail verdict. Maps the observed engine shapes (spike 25.1, OpenCode v2.0.26 —
- * recorded in docs/plans/08-notes.md, never guessed):
- * - action `"edit"` (covers edit/write/patch tools) with `resources[0]` =
- *   the target file path (repo-relative).
- * - action `"shell"` (covers bash/shell tools) with `resources[0]` = the
- *   shell command string.
+ * `permission.evaluate` event to the guardrail verdict. Maps the engine shapes:
+ * - action `"edit"` (covers edit/write/patch and Code Mode `file()`/`Bun`
+ *   writes via `FileWrite.authorize`) with `resources` = ALL target file
+ *   paths — every entry is checked, never just `resources[0]`.
+ * - action `"shell"` with `resources` = per-command-segment strings from
+ *   `ShellPermissions.requests` — every segment is checked.
  *
  * Returns the guardrail verdict (`deny`/`warn`) or `null` when the mapper
  * abstains (unknown action, empty resources, protection off, or no match) —
@@ -982,19 +1019,31 @@ export function toPermissionGuard(
     return null;
   }
   if (action === "edit") {
-    const result = checkToolCall(config, "edit", { filePath: resources[0] }, directory, undefined);
-    return result.decision === "allow" ? null : result;
+    for (const resource of resources) {
+      const result = checkToolCall(config, "edit", { filePath: resource }, directory, undefined);
+      if (result.decision !== "allow") {
+        return result;
+      }
+    }
+    return null;
   }
   if (action === "shell") {
-    const result = checkToolCall(
-      config,
-      "bash",
-      { command: resources[0] },
-      directory,
-      undefined,
-      preparsed,
-    );
-    return result.decision === "allow" ? null : result;
+    for (let i = 0; i < resources.length; i += 1) {
+      const segment = resources[i];
+      if (segment === undefined) continue;
+      const result = checkToolCall(
+        config,
+        "bash",
+        { command: segment },
+        directory,
+        undefined,
+        i === 0 ? preparsed : undefined,
+      );
+      if (result.decision !== "allow") {
+        return result;
+      }
+    }
+    return null;
   }
   return null;
 }

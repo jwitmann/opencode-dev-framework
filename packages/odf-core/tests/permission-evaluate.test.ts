@@ -1,11 +1,15 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import plugin from "../src/adapters/opencode/index";
 import { clearConfigCache } from "../src/core/config";
 
-const artifactReadCounts = vi.hoisted(() => ({ count: 0 }));
+const artifactReadCounts = vi.hoisted(() => ({
+  count: 0,
+  failArtifact: false,
+  failLog: false,
+}));
 
 // Counts pre-flight artifact-state reads (plan 33 WP-06.1): the wrapper
 // calls through to the real implementation, so behavior is unchanged and
@@ -16,7 +20,26 @@ vi.mock("../src/core/harness", async (importOriginal) => {
     ...original,
     artifactStateFirst: async (...args: Parameters<typeof original.artifactStateFirst>) => {
       artifactReadCounts.count += 1;
+      if (artifactReadCounts.failArtifact) {
+        throw new Error("artifact read boom");
+      }
       return original.artifactStateFirst(...args);
+    },
+  };
+});
+
+vi.mock("../src/core/logger", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../src/core/logger")>();
+  return {
+    ...original,
+    createLogger: () => {
+      const inner = original.createLogger() as (...a: unknown[]) => Promise<void>;
+      return async (...args: unknown[]) => {
+        if (artifactReadCounts.failLog) {
+          throw new Error("log sink boom");
+        }
+        return inner(...args);
+      };
     },
   };
 });
@@ -27,6 +50,7 @@ interface EvalEvent {
   resources: string[];
   effect: string;
   message?: string;
+  metadata?: Record<string, unknown>;
 }
 
 describe("Phase 25: permission.hook(evaluate) native layer", () => {
@@ -41,10 +65,13 @@ describe("Phase 25: permission.hook(evaluate) native layer", () => {
     return 'profile: standard\nprotect:\n  - ".env*"\n';
   }
 
-  function createMockCtx() {
+  function createMockCtx(sessionLocationDir?: string) {
     const permissionHooks = new Map<string, (event: never) => Promise<void> | void>();
     const ctx = {
-      location: { directory },
+      location: {
+        directory: sessionLocationDir ?? directory,
+        ...(sessionLocationDir !== undefined ? { project: { directory } } : {}),
+      },
       session: {
         hook: vi.fn(async () => ({ dispose: async () => {} })),
         prompt: vi.fn(),
@@ -73,9 +100,9 @@ describe("Phase 25: permission.hook(evaluate) native layer", () => {
     return { ctx, permissionHooks };
   }
 
-  async function setup(configBody: string) {
+  async function setup(configBody: string, sessionLocationDir?: string) {
     writeConfig(configBody);
-    const mocks = createMockCtx();
+    const mocks = createMockCtx(sessionLocationDir);
     const mod = plugin as unknown as { setup: (c: unknown) => Promise<unknown> };
     cleanup = (await mod.setup(mocks.ctx)) as () => Promise<void> | void;
     const evaluate = mocks.permissionHooks.get("evaluate");
@@ -94,6 +121,9 @@ describe("Phase 25: permission.hook(evaluate) native layer", () => {
 
   beforeEach(() => {
     clearConfigCache();
+    artifactReadCounts.count = 0;
+    artifactReadCounts.failArtifact = false;
+    artifactReadCounts.failLog = false;
     directory = mkdtempSync(join(tmpdir(), "df-perm-"));
   });
 
@@ -229,5 +259,99 @@ describe("Phase 25: permission.hook(evaluate) native layer", () => {
     await expect(evaluateHook(event)).resolves.toBeUndefined();
     expect(event.effect).toBe("allow");
     expect(event.message).toBeUndefined();
+  });
+
+  it("checks every resource in a multi-target edit and every segment in shell", async () => {
+    const { evaluateHook } = await setup(standardConfig());
+    const multiEdit = makeEvent({
+      action: "edit",
+      resources: ["src/safe.ts", ".env.production"],
+    });
+    await evaluateHook(multiEdit);
+    expect(multiEdit.effect).toBe("deny");
+    expect(multiEdit.message).toContain("protected path");
+
+    const multiShell = makeEvent({
+      action: "shell",
+      resources: ["echo safe", "rm -rf /tmp/odf-danger"],
+    });
+    await evaluateHook(multiShell);
+    expect(multiShell.effect).toBe("deny");
+  });
+
+  it("preflight exempts only the artifact target, never a mixed batch", async () => {
+    const { evaluateHook } = await setup(
+      'profile: standard\npreflight:\n  - "Review the diff before editing"\n',
+    );
+    const mixed = makeEvent({
+      action: "edit",
+      resources: [".dev-framework/preflight.md", "src/a.ts"],
+    });
+    await evaluateHook(mixed);
+    expect(mixed.effect).toBe("deny");
+
+    const artifactOnly = makeEvent({
+      action: "edit",
+      resources: [".dev-framework/preflight.md"],
+    });
+    await evaluateHook(artifactOnly);
+    expect(artifactOnly.effect).toBe("allow");
+  });
+
+  it("abstains on directory resources such as worktree_create/worktree_remove asserts", async () => {
+    const { evaluateHook } = await setup(
+      'profile: standard\npreflight:\n  - "Review the diff before editing"\n',
+    );
+    // worktree_create asserts action:"edit" with resources:["."] (project dir).
+    const worktreeCreate = makeEvent({ action: "edit", resources: ["."] });
+    await evaluateHook(worktreeCreate);
+    expect(worktreeCreate.effect).toBe("allow");
+
+    const subDir = join(directory, "worktrees", "w1");
+    mkdirSync(subDir, { recursive: true });
+    const worktreeRemove = makeEvent({
+      action: "edit",
+      resources: [subDir],
+    });
+    await evaluateHook(worktreeRemove);
+    expect(worktreeRemove.effect).toBe("allow");
+  });
+
+  it("matches relative resources resolved against the session's location directory", async () => {
+    const sessionDir = join(directory, "packages", "sub");
+    mkdirSync(sessionDir, { recursive: true });
+    const { evaluateHook } = await setup(
+      'profile: standard\nprotect:\n  - "packages/sub/.secret"\n',
+      sessionDir,
+    );
+    const relativeResource = makeEvent({
+      action: "edit",
+      resources: [".secret"],
+    });
+    await evaluateHook(relativeResource);
+    expect(relativeResource.effect).toBe("deny");
+  });
+
+  it("never rejects into the host, even when error-path logging also fails", async () => {
+    const preflight = 'profile: standard\npreflight:\n  - "Check"\n';
+    const { evaluateHook } = await setup(preflight);
+    artifactReadCounts.failArtifact = true;
+    artifactReadCounts.failLog = true;
+    const standardEvent = makeEvent({ action: "edit", resources: ["src/a.ts"] });
+    await expect(evaluateHook(standardEvent)).resolves.toBeUndefined();
+    expect(standardEvent.effect).toBe("deny");
+    expect(standardEvent.message).toContain("guard error");
+
+    await cleanup?.();
+    cleanup = undefined;
+    artifactReadCounts.failArtifact = false;
+    artifactReadCounts.failLog = false;
+    clearConfigCache();
+    const advisory = await setup('profile: advisory\npreflight:\n  - "Check"\n');
+    artifactReadCounts.failArtifact = true;
+    artifactReadCounts.failLog = true;
+    const advisoryEvent = makeEvent({ action: "edit", resources: ["src/a.ts"] });
+    await expect(advisory.evaluateHook(advisoryEvent)).resolves.toBeUndefined();
+    expect(advisoryEvent.effect).toBe("allow");
   });
 });

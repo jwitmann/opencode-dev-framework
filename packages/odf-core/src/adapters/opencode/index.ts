@@ -26,8 +26,9 @@
  * stays as a deduped fallback for the boundaries the hook skips.
  */
 
+import { statSync } from "node:fs";
 import { stat } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { Plugin } from "@opencode/plugin";
 import type { Context } from "@opencode/plugin/promise/plugin";
 import {
@@ -36,6 +37,7 @@ import {
   runMissingInitFlowCommand,
 } from "../../core/attribution.js";
 import { createBlockStore, createStuckSnapshotStore } from "../../core/block-store.js";
+import { toAbsolutePath } from "../../core/command-utils.js";
 import { CONFIG_FILE_PRECEDENCE, loadConfig } from "../../core/config.js";
 import { createChangedFileTracker } from "../../core/gate.js";
 import type { GoalDelegate } from "../../core/goal.js";
@@ -55,8 +57,9 @@ import { createLogger } from "../../core/logger.js";
 import { PREFLIGHT_ARTIFACT_REL, PREFLIGHT_RELS } from "../../core/paths.js";
 import {
   checkToolCall,
+  decideFileGuard,
   extractCommand,
-  extractFilePath,
+  extractFilePaths,
   extractRedirectTargets,
   FILE_TOOLS,
   guardErrorDecision,
@@ -75,13 +78,11 @@ import { constitutionPresent, loadConstitution } from "../../core/rules.js";
 import {
   actOnVerdict,
   forceReloadHookConfig,
-  getActiveState,
   type HookState,
   reloadConfigIfChanged,
   runCompletion,
   runPerEditLint,
   safeLog,
-  setActiveState,
   setFallbackLog,
   stampIdleHandled,
   stampRuntimeStatus,
@@ -98,6 +99,16 @@ import {
 import type { ResolvedConfig } from "../../core/types.js";
 import { checkTemplateUpdates, driftMentionLine } from "../../core/update.js";
 import { snapshotEnforceable } from "../../core/weakening.js";
+import {
+  findLiveStateForDirectory,
+  getLocationState,
+  isLiveLocationState,
+  liveStatesForDirectory,
+  opencodeLocationKey,
+  registerLocationState,
+  releaseLocationState,
+  resolveOpenCodeProjectDirectory,
+} from "./location-state.js";
 import { OdfNotifications, type OdfToast } from "./notifications.js";
 import { hasSideThreadToolsMarker } from "./side-session.js";
 
@@ -206,6 +217,32 @@ function sessionToolEffect(toolName: string): SessionToolEffect {
   return NEUTRAL_SESSION_TOOLS.has(toolName) ? "neutral" : "unknown";
 }
 
+/** Logging must never reject into the host (a rejected Promise hook becomes an Effect defect that fails the step). */
+async function safeLogQuietly(
+  state: HookState | null,
+  level: Parameters<typeof safeLog>[1],
+  message: string,
+  extra?: Record<string, unknown>,
+): Promise<void> {
+  try {
+    await safeLog(state, level, message, extra);
+  } catch {
+    // best-effort only — never throw from logging
+  }
+}
+
+/** True when `resource` resolves to an existing directory under any of `bases`. */
+function resolvesToDirectory(resource: string, bases: readonly string[]): boolean {
+  for (const base of bases) {
+    try {
+      if (statSync(toAbsolutePath(resource, base)).isDirectory()) return true;
+    } catch {
+      // Missing path: a file target, not an existing directory.
+    }
+  }
+  return false;
+}
+
 // ---------------------------------------------------------------------------
 // V2 Plugin definition
 // ---------------------------------------------------------------------------
@@ -216,7 +253,14 @@ const plugin = Plugin.define({
     const log = createLogger();
     setFallbackLog(log);
 
-    const directory = ctx.location.directory as string;
+    const rawLocation = ctx.location as unknown as {
+      directory: string;
+      workspaceID?: unknown;
+      project?: { directory?: unknown } | null;
+    };
+    const locationDirectory = resolve(rawLocation.directory);
+    const locationKey = opencodeLocationKey(rawLocation);
+    const directory = resolveOpenCodeProjectDirectory(rawLocation);
     let config: ResolvedConfig;
     try {
       config = loadConfig(directory);
@@ -270,11 +314,26 @@ const plugin = Plugin.define({
       lastIdleHandled: new Map<string, number>(),
       inFlightGate: new Set<string>(),
     };
-    setActiveState(state);
+    registerLocationState(locationKey, state);
+    // Per-location stale-hook guard: a closure is stale only when its own
+    // Location has torn down or been replaced by a newer setup() for the SAME
+    // location key. Sibling Locations never silence each other.
+    const isLive = () => isLiveLocationState(locationKey, state);
     // Child-session detection for the review-duty guard (plan 23 phase 1):
     // one cached host lookup per session lifetime; undefined on older
     // cores, where every session reads as top-level (behavior unchanged).
     const sessionGetter = childSessionGetter(ctx);
+    // Permission `resources` and tool `input.path` strings are relative to the
+    // session's location directory, which is `ctx.location.directory` for this
+    // Location's hooks. When that is a subdirectory of `state.directory` (the
+    // resolved project root), check both bases — pure sync, no `session.get`
+    // calls (preserves hot-path lookup invariants and test lookup counts).
+    const basesForResources = (values: readonly string[]): string[] => {
+      if (locationDirectory !== state.directory && values.some((v) => !isAbsolute(v))) {
+        return [locationDirectory, state.directory];
+      }
+      return [state.directory];
+    };
 
     // Surface a broken storage backend early (best-effort, never thrown).
     // With the stop-level hydration gone there is no setup-time storage
@@ -350,7 +409,7 @@ const plugin = Plugin.define({
     // 1) Constitution injection — per model request (session.hook("context", ...))
     trackRegistration(
       await ctx.session.hook("context", async (event) => {
-        if (getActiveState() !== state) return;
+        if (!isLive()) return;
         await reloadConfigIfChanged(state);
         if (state.config.profile === "off") return;
         const startupID = getEventSessionID(event);
@@ -422,7 +481,7 @@ const plugin = Plugin.define({
     // only summarizes a session name. Main turns use `context` above.
     trackRegistration(
       await ctx.session.hook("compaction", async (event) => {
-        if (getActiveState() !== state) return;
+        if (!isLive()) return;
         const constitution = state.constitution;
         if (state.config.profile === "off" || !constitution) return;
         if (!event.system) return;
@@ -449,7 +508,7 @@ const plugin = Plugin.define({
     // key the core accepted, so the TUI can report the hook method.
     let idleHookVia: IdleHookVia = "none";
     const handleIdleContinuation = async (event: unknown): Promise<void> => {
-      if (getActiveState() !== state) return;
+      if (!isLive()) return;
       if (event === null || typeof event !== "object") return;
       // Never let a gate failure escape into core: an uncaught throw fails
       // the drain (Failed terminal), it does NOT fail open to idle. So on
@@ -550,7 +609,7 @@ const plugin = Plugin.define({
           }
           // Stale-closure recheck: a teardown + newer setup() mid-evaluation
           // owns this boundary now — do not admit with stale state/verdict.
-          if (getActiveState() !== state) return;
+          if (!isLive()) return;
           await ctx.session.synthetic({ sessionID, text: message });
           stampIdleHandled(state, sessionID);
           state.continuationLevel = "idle";
@@ -633,155 +692,176 @@ const plugin = Plugin.define({
     try {
       trackRegistration(
         await ctx.permission.hook("evaluate", async (event) => {
-          if (getActiveState() !== state) return;
-          await reloadConfigIfChanged(state);
-          if (state.config.profile === "off") return;
+          if (!isLive()) return;
+          // Whole body guarded: `permission.hook` runs callbacks in `Effect.promise`
+          // (failure channel `NoFailures`), so a rejected Promise is an Effect
+          // defect that fails the model step rather than a typed error.
           try {
-            // Host shape guard: a core build dispatching `evaluate` without
-            // `resources` (or with non-string entries) must abstain, never
-            // throw into the host pipeline.
-            const resources = Array.isArray(event.resources)
-              ? event.resources.filter((r): r is string => typeof r === "string")
-              : [];
-            if (resources.length === 0) return;
-            const action = event.action;
-            const target = resources[0];
-            const baseExtra = {
-              action,
-              resources: [...resources],
-              sessionID: event.sessionID,
-            };
-            // Already denied by the host/engine: abstain so its verdict and
-            // message survive untouched (mirrors the backstop's hostDenies
-            // stand-down; the mapper must never overwrite a denial).
-            if (event.effect === "deny") {
-              await safeLog(
-                state,
-                "debug",
-                `permission.evaluate action=${action} already denied; leaving host/engine verdict untouched`,
-                { ...baseExtra, message: event.message },
+            await reloadConfigIfChanged(state);
+            if (state.config.profile === "off") return;
+            try {
+              // Host shape guard: a core build dispatching `evaluate` without
+              // `resources` (or with non-string entries) must abstain, never
+              // throw into the host pipeline.
+              const resources = Array.isArray(event.resources)
+                ? event.resources.filter((r): r is string => typeof r === "string")
+                : [];
+              if (resources.length === 0) return;
+              const action = event.action;
+              const baseExtra = {
+                action,
+                resources: [...resources],
+                sessionID: event.sessionID,
+              };
+              // Already denied by the host/engine: abstain so its verdict and
+              // message survive untouched (mirrors the backstop's hostDenies
+              // stand-down; the mapper must never overwrite a denial).
+              if (event.effect === "deny") {
+                await safeLogQuietly(
+                  state,
+                  "debug",
+                  `permission.evaluate action=${action} already denied; leaving host/engine verdict untouched`,
+                  { ...baseExtra, message: event.message },
+                );
+                return;
+              }
+              // `permission.evaluate` is the SOLE backstop for Code Mode `file()`/`Bun`
+              // writes (which never fire tool hooks), and multi-file `patch`
+              // asserts all targets in one request — check EVERY resource.
+              // Exclude existing directories: `worktree_create`/`worktree_remove`
+              // assert `action:"edit"` on a directory path (`opencode.ts`).
+              const bases = action === "edit" ? basesForResources(resources) : [state.directory];
+              const fileResources =
+                action === "edit" ? resources.filter((r) => !resolvesToDirectory(r, bases)) : [];
+              const editCandidates = [
+                ...new Set(fileResources.flatMap((r) => bases.map((b) => toAbsolutePath(r, b)))),
+              ];
+              // Pre-flight (mirrors execute.before; the artifact itself stays
+              // writable, but a batch containing other targets is still gated).
+              // Eligibility first: ineligible calls skip the artifact read.
+              const preflightTargets = fileResources.filter((r) =>
+                bases.some((b) =>
+                  preflightCheckNeeded(state.config, "edit", toAbsolutePath(r, b), state.directory),
+                ),
               );
-              return;
-            }
-            // Pre-flight (mirrors execute.before; the artifact itself stays
-            // writable). Deny/warn per profile, exactly like the backstop.
-            // Eligibility first: ineligible calls skip the artifact read
-            // (plan 33 WP-06.1). The host reports coarse actions here, so
-            // only "edit" reaches the file-tool check, as before.
-            if (
-              action === "edit" &&
-              preflightCheckNeeded(state.config, "edit", target, state.directory)
-            ) {
-              const artifact = await artifactStateFirst(state.directory, PREFLIGHT_RELS);
-              const reason = preflightBlockReason(
-                state.config,
-                "edit",
-                target,
-                artifact,
-                state.directory,
-              );
-              if (reason !== null) {
-                if (state.config.profile === "advisory") {
-                  // Debug, not warn: execute.before runs first and already
-                  // warned for this exact call (same double-noise rule as the
-                  // guardrail warn path below).
-                  await safeLog(state, "debug", reason, {
+              if (action === "edit" && preflightTargets.length > 0 && fileResources.length > 0) {
+                const artifact = await artifactStateFirst(state.directory, PREFLIGHT_RELS);
+                const reason = preflightBlockReason(
+                  state.config,
+                  "edit",
+                  toAbsolutePath(preflightTargets[0] as string, state.directory),
+                  artifact,
+                  state.directory,
+                );
+                if (reason !== null) {
+                  if (state.config.profile === "advisory") {
+                    await safeLogQuietly(state, "debug", reason, {
+                      ...baseExtra,
+                      artifact: PREFLIGHT_ARTIFACT_REL,
+                    });
+                    return;
+                  }
+                  event.effect = "deny";
+                  event.message = reason;
+                  await safeLogQuietly(state, "error", reason, {
                     ...baseExtra,
                     artifact: PREFLIGHT_ARTIFACT_REL,
                   });
                   return;
                 }
-                event.effect = "deny";
-                event.message = reason;
-                await safeLog(state, "error", reason, {
-                  ...baseExtra,
-                  artifact: PREFLIGHT_ARTIFACT_REL,
-                });
-                return;
               }
-            }
-            // Child sessions never write the parent's review artifact (plan 23
-            // phase 1, defense-in-depth behind execute.before). Checked before
-            // guardrails so the specific duty message wins and a future
-            // pipeline reorder cannot strand this check behind a guardrail
-            // early-return. Consulted only for artifact targets.
-            // One command parse per evaluate call (plan 33 WP-15): the
-            // shell command string is the artifact duty's input and the
-            // guard seam's input — parse once, share with both.
-            const shellCommand = action === "shell" ? resources[0] : undefined;
-            const redirectTargets =
-              shellCommand !== undefined ? extractRedirectTargets(shellCommand) : [];
-            {
-              let resourceHitsArtifact = false;
-              if (action === "edit") {
-                resourceHitsArtifact = resources.some(
-                  (r) => r !== undefined && isReviewArtifact(r, state.directory),
-                );
-              } else if (action === "shell" && shellCommand !== undefined) {
-                resourceHitsArtifact = redirectTargets.some((t) =>
-                  isReviewArtifact(t, state.directory),
-                );
-              }
-              if (resourceHitsArtifact) {
-                const childID = typeof event.sessionID === "string" ? event.sessionID : "";
-                const child = await resolveChildSession(childID, sessionGetter);
-                if (child.isChild) {
-                  const reason = childArtifactDenial();
-                  if (state.config.profile === "advisory") {
-                    await safeLog(state, "debug", reason, { ...baseExtra, depth: child.depth });
-                  } else {
-                    event.effect = "deny";
-                    event.message = reason;
-                    await safeLog(state, "error", reason, { ...baseExtra, depth: child.depth });
+              // Child sessions never write the parent's review artifact.
+              // Shell: parse every segment's redirects so later segments in a
+              // pipeline are not invisible to redirect checks.
+              const redirectTargets =
+                action === "shell" ? resources.flatMap((r) => extractRedirectTargets(r)) : [];
+              {
+                let resourceHitsArtifact = false;
+                if (action === "edit") {
+                  resourceHitsArtifact = editCandidates.some((c) =>
+                    isReviewArtifact(c, state.directory),
+                  );
+                } else if (action === "shell") {
+                  resourceHitsArtifact = redirectTargets.some((t) =>
+                    isReviewArtifact(t, state.directory),
+                  );
+                }
+                if (resourceHitsArtifact) {
+                  const childID = typeof event.sessionID === "string" ? event.sessionID : "";
+                  const child = await resolveChildSession(childID, sessionGetter);
+                  if (child.isChild) {
+                    const reason = childArtifactDenial();
+                    if (state.config.profile === "advisory") {
+                      await safeLogQuietly(state, "debug", reason, {
+                        ...baseExtra,
+                        depth: child.depth,
+                      });
+                    } else {
+                      event.effect = "deny";
+                      event.message = reason;
+                      await safeLogQuietly(state, "error", reason, {
+                        ...baseExtra,
+                        depth: child.depth,
+                      });
+                    }
+                    return;
                   }
-                  return;
                 }
               }
-            }
-            const verdict = toPermissionGuard(state.config, action, resources, state.directory, {
-              command: shellCommand,
-              redirectTargets,
-            });
-            // Null verdict: the engine default wins and the host already logs
-            // the call, so there is nothing to record — logging every allow
-            // here produced hundreds of noise lines per session.
-            if (verdict === null) {
-              return;
-            }
-            const message = verdict.reason ?? "blocked by guardrails";
-            const extra = { ...baseExtra, pattern: verdict.matchedPattern };
-            if (verdict.decision === "warn") {
-              // Advisory: stay silent at warn level — `execute.before` runs
-              // first in the pipeline and already warned for this exact call.
-              // A debug trace keeps the layer observable without double noise.
-              await safeLog(state, "debug", message, extra);
-              return; // leave the engine verdict untouched
-            }
-            event.effect = "deny";
-            event.message = message;
-            await safeLog(state, "error", message, extra);
-          } catch (error) {
-            // Evaluation failure (not a verdict): profile-dependent, like
-            // DSH/Pi via `guardErrorDecision` — advisory reports and allows,
-            // standard/strict fail closed.
-            const guardMessage = `permission.evaluate guard error: ${error instanceof Error ? error.message : String(error)}`;
-            if (guardErrorDecision(state.config.profile) === "deny") {
-              try {
-                event.effect = "deny";
-                event.message = guardMessage;
-              } catch {
-                // host event may be frozen — the safeLog below still records
+              const verdict =
+                action === "edit"
+                  ? toPermissionGuard(state.config, "edit", editCandidates, state.directory)
+                  : toPermissionGuard(
+                      state.config,
+                      action,
+                      resources,
+                      state.directory,
+                      resources.length === 1
+                        ? { command: resources[0] as string, redirectTargets }
+                        : undefined,
+                    );
+              if (verdict === null) {
+                return;
               }
-              await safeLog(state, "error", guardMessage, {
-                action: event.action,
-                sessionID: event.sessionID,
-              });
-            } else {
-              await safeLog(state, "warn", guardMessage, {
-                action: event.action,
-                sessionID: event.sessionID,
-              });
+              const message = verdict.reason ?? "blocked by guardrails";
+              const extra = { ...baseExtra, pattern: verdict.matchedPattern };
+              if (verdict.decision === "warn") {
+                await safeLogQuietly(state, "debug", message, extra);
+                return;
+              }
+              event.effect = "deny";
+              event.message = message;
+              await safeLogQuietly(state, "error", message, extra);
+            } catch (error) {
+              // Evaluation failure (not a verdict): profile-dependent, like
+              // DSH/Pi via `guardErrorDecision` — advisory reports and allows,
+              // standard/strict fail closed.
+              const guardMessage = `permission.evaluate guard error: ${error instanceof Error ? error.message : String(error)}`;
+              if (guardErrorDecision(state.config.profile) === "deny") {
+                try {
+                  event.effect = "deny";
+                  event.message = guardMessage;
+                } catch {
+                  // host event may be frozen — the log below still tries (and never throws)
+                }
+                await safeLogQuietly(state, "error", guardMessage, {
+                  action: event.action,
+                  sessionID: event.sessionID,
+                });
+              } else {
+                await safeLogQuietly(state, "warn", guardMessage, {
+                  action: event.action,
+                  sessionID: event.sessionID,
+                });
+              }
             }
+          } catch (outerError) {
+            await safeLogQuietly(
+              state,
+              "warn",
+              `permission.evaluate outer guard contained an error: ${outerError instanceof Error ? outerError.message : String(outerError)}`,
+              { sessionID: (event as { sessionID?: string } | null)?.sessionID },
+            );
           }
         }),
       );
@@ -802,9 +882,9 @@ const plugin = Plugin.define({
     // global is cleared between awaits. See issue #1.
     trackRegistration(
       await ctx.tool.hook("execute.before", async (event) => {
-        if (getActiveState() !== state) {
-          if (getActiveState() === null) {
-            await safeLog(
+        if (!isLive()) {
+          if (getLocationState(locationKey) === undefined) {
+            await safeLogQuietly(
               null,
               "warn",
               "[opencode-dev-framework] plugin state is not available; allowing tool call (fail-open after teardown)",
@@ -836,14 +916,17 @@ const plugin = Plugin.define({
           // One command parse per execute.before call (plan 33 WP-15):
           // the shell command string feeds the artifact duty and the
           // guardrail seam — parse once, share with both.
-          const editTarget = extractFilePath(input);
+          const editTargets = FILE_TOOLS.has(toolName) ? extractFilePaths(input) : [];
+          const editBases =
+            editTargets.length > 0 ? basesForResources(editTargets) : [state.directory];
+          const editCandidates = [
+            ...new Set(editTargets.flatMap((t) => editBases.map((b) => toAbsolutePath(t, b)))),
+          ];
           const shellCommand = SHELL_TOOLS.has(toolName) ? extractCommand(input) : undefined;
           const redirectTargets =
             shellCommand !== undefined ? extractRedirectTargets(shellCommand) : [];
           const writesArtifact =
-            (editTarget !== undefined &&
-              FILE_TOOLS.has(toolName) &&
-              isReviewArtifact(editTarget, state.directory)) ||
+            editCandidates.some((c) => isReviewArtifact(c, state.directory)) ||
             (shellCommand !== undefined &&
               redirectTargets.some((t) => isReviewArtifact(t, state.directory)));
           if (writesArtifact) {
@@ -863,17 +946,25 @@ const plugin = Plugin.define({
 
           // Pre-flight harness: when `preflight:` tasks are configured, file
           // edits are denied (standard/strict) until the pre-flight artifact
-          // exists. This is a true hard gate — it runs before the edit lands.
-          // Eligibility first: ineligible calls skip the artifact read
-          // (plan 33 WP-06.1).
-          if (
-            preflightCheckNeeded(state.config, toolName, extractFilePath(input), state.directory)
-          ) {
+          // exists. Every non-artifact target keeps the gate active (a patch
+          // whose first hunk is the artifact still gates its other files).
+          const nonExemptPreflight = editTargets.filter((t) =>
+            editBases.some((b) =>
+              preflightCheckNeeded(state.config, toolName, toAbsolutePath(t, b), state.directory),
+            ),
+          );
+          const preflightNeeded =
+            editTargets.length > 0
+              ? nonExemptPreflight.length > 0
+              : preflightCheckNeeded(state.config, toolName, undefined, state.directory);
+          if (preflightNeeded) {
             const artifact = await artifactStateFirst(state.directory, PREFLIGHT_RELS);
             const reason = preflightBlockReason(
               state.config,
               toolName,
-              extractFilePath(input),
+              nonExemptPreflight[0] !== undefined
+                ? toAbsolutePath(nonExemptPreflight[0], state.directory)
+                : undefined,
               artifact,
               state.directory,
             );
@@ -889,10 +980,27 @@ const plugin = Plugin.define({
           }
 
           // hostPermissions: not available in V2 permission model; pass undefined (conservative — still guard)
-          const result = checkToolCall(state.config, toolName, input, state.directory, undefined, {
-            command: shellCommand,
-            redirectTargets,
-          });
+          let result: ReturnType<typeof checkToolCall> = { decision: "allow" };
+          if (FILE_TOOLS.has(toolName)) {
+            for (const candidate of editCandidates) {
+              const fileVerdict = decideFileGuard(
+                state.config,
+                candidate,
+                state.directory,
+                undefined,
+                toolName,
+              );
+              if (fileVerdict.decision !== "allow") {
+                result = fileVerdict;
+                break;
+              }
+            }
+          } else {
+            result = checkToolCall(state.config, toolName, input, state.directory, undefined, {
+              command: shellCommand,
+              redirectTargets,
+            });
+          }
           if (result.decision === "allow") return;
           const message = result.reason ?? "blocked by guardrails";
           const extra = { tool: toolName, sessionID, pattern: result.matchedPattern };
@@ -927,32 +1035,54 @@ const plugin = Plugin.define({
     );
 
     // 2b) Per-edit lint — `tool.execute.after` (primary; the
-    // `filesystem.changed` branch below stays as a fallback this release).
-    // Edit tools with `completed` status are tracked + linted via the shared
-    // flow; `error` status tracks without linting (the tool failed, so there
-    // is nothing reliable to lint); read-only tools never touch the tracker.
-    // The edit already landed, so this hook only reports — it never throws.
+    // `filesystem.changed` branch below is a best-effort fallback only — core
+    // publishes `filesystem.changed` for `.git/HEAD` and explicit `fs.watch`
+    // subscriptions, not ordinary tool edits).
+    // File tools (including `patch`, whose paths come from `patchText` headers)
+    // with `completed` status are tracked + linted via the shared flow; `error`
+    // status tracks without linting. Never throws into the host: `execute.after`
+    // is wrapped in `Effect.promise` by the adapter, so a rejection is a defect
+    // that fails the model step AFTER the edit has already landed.
     trackRegistration(
       await ctx.tool.hook("execute.after", async (event) => {
-        if (getActiveState() !== state) return;
-        await reloadConfigIfChanged(state);
-        if (state.config.profile === "off") return;
-        const filePath = extractFilePath(event.input);
-        if (!filePath) return;
-        if (!FILE_TOOLS.has(event.tool)) return;
-        // Out-of-tree absolute paths (sibling repos, home dir) are outside
-        // the gate's jurisdiction: not tracked, not linted.
-        if (!state.tracker.add(filePath, state.directory)) return;
-        if (event.status !== "completed") {
-          await safeLog(
+        if (!isLive()) return;
+        try {
+          await reloadConfigIfChanged(state);
+          if (state.config.profile === "off") return;
+          if (!FILE_TOOLS.has(event.tool)) return;
+          const filePaths = extractFilePaths(event.input);
+          for (const filePath of filePaths) {
+            try {
+              // Out-of-tree absolute paths (sibling repos, home dir) are outside
+              // the gate's jurisdiction: `tracker.add` returns false for them.
+              if (!state.tracker.add(filePath, state.directory)) continue;
+              if (event.status !== "completed") {
+                await safeLogQuietly(
+                  state,
+                  "debug",
+                  `tracked ${filePath} from failed ${event.tool} call (lint skipped)`,
+                  { tool: event.tool, sessionID: event.sessionID, filePath },
+                );
+                continue;
+              }
+              await runPerEditLint(state, filePath);
+            } catch (error) {
+              await safeLogQuietly(
+                state,
+                "warn",
+                `per-edit lint error for ${filePath} (ignored after edit): ${error instanceof Error ? error.message : String(error)}`,
+                { tool: event.tool, sessionID: event.sessionID, filePath },
+              );
+            }
+          }
+        } catch (error) {
+          await safeLogQuietly(
             state,
-            "debug",
-            `tracked ${filePath} from failed ${event.tool} call (lint skipped)`,
-            { tool: event.tool, sessionID: event.sessionID, filePath },
+            "warn",
+            `execute.after hook error (ignored after edit): ${error instanceof Error ? error.message : String(error)}`,
+            { tool: event.tool, sessionID: event.sessionID },
           );
-          return;
         }
-        await runPerEditLint(state, filePath);
       }),
     );
 
@@ -1034,10 +1164,11 @@ const plugin = Plugin.define({
               state.config = newConfig;
               state.constitution = newConstitution;
             }
-            const liveState = getActiveState();
-            if (liveState && liveState !== state && liveState.directory === targetDir) {
-              liveState.config = newConfig;
-              liveState.constitution = newConstitution;
+            for (const liveState of liveStatesForDirectory(targetDir)) {
+              if (liveState !== state) {
+                liveState.config = newConfig;
+                liveState.constitution = newConstitution;
+              }
             }
             return { content: `${message} Change applied immediately.` };
           },
@@ -1084,8 +1215,7 @@ const plugin = Plugin.define({
             if (!validated.ok) return { content: validated.error };
             const { directory: requestedDirectory, ...parsed } = validated.args;
             const targetDir = requestedDirectory ?? directory;
-            const liveState = getActiveState();
-            const live = liveState && liveState.directory === targetDir ? liveState : null;
+            const live = findLiveStateForDirectory(targetDir);
             const own = state.directory === targetDir ? state : null;
             const holder = live ?? own;
             if (holder === null && parsed.patterns.length > 0 && !parsed.store) {
@@ -1135,8 +1265,7 @@ const plugin = Plugin.define({
             const { sessionVerifyCache, verifyGate } = await import("../../core/commands.js");
             const args = input as { directory?: string };
             const targetDir = args.directory ?? directory;
-            const liveState = getActiveState();
-            const live = liveState && liveState.directory === targetDir ? liveState : null;
+            const live = findLiveStateForDirectory(targetDir);
             const own = state.directory === targetDir ? state : null;
             const holder = live ?? own;
             // Live tracker's changed files beat the TUI's empty default: a
@@ -1178,8 +1307,7 @@ const plugin = Plugin.define({
             const { renderStatus } = await import("../../core/format-status.js");
             const args = input as { directory?: string };
             const targetDir = args.directory ?? directory;
-            const liveState = getActiveState();
-            const live = liveState && liveState.directory === targetDir ? liveState : null;
+            const live = findLiveStateForDirectory(targetDir);
             const own = state.directory === targetDir ? state : null;
             const cfg = (live ?? own)?.config ?? loadConfig(targetDir);
             // renderStatus expects HookState? pass live ?? own (may be null for other dirs)
@@ -1210,8 +1338,7 @@ const plugin = Plugin.define({
             const { applyAllTemplateUpdates } = await import("../../core/update.js");
             const args = input as { directory?: string };
             const targetDir = args.directory ?? directory;
-            const liveState = getActiveState();
-            const live = liveState && liveState.directory === targetDir ? liveState : null;
+            const live = findLiveStateForDirectory(targetDir);
             const own = state.directory === targetDir ? state : null;
             const holder = live ?? own;
             const cfg =
@@ -1270,7 +1397,7 @@ const plugin = Plugin.define({
             description:
               "Start a verified native goal: appends a dev_framework_verify contract to the objective and delegates to native /goal exactly once. Requires native /goal, a blocking profile, and at least one configured completion check.",
             execute: async (invocation) => {
-              if (getActiveState() !== state) {
+              if (!isLive()) {
                 throw new Error(
                   "Cannot start a verified goal: the plugin session state changed " +
                     "(teardown or reload raced the command); retry /df-goal.",
@@ -1341,7 +1468,7 @@ const plugin = Plugin.define({
             description:
               "Set up opencode-dev-framework for the current project: scaffold templates, write the detected config, trial-run it, and hand the brief to the agent. Safe to re-run; reports status when already configured.",
             execute: async (invocation) => {
-              if (getActiveState() !== state) {
+              if (!isLive()) {
                 throw new Error(
                   "Cannot start project setup: the plugin session state changed " +
                     "(teardown or reload raced the command); retry /df-init.",
@@ -1353,7 +1480,7 @@ const plugin = Plugin.define({
                 run: state.run,
                 delivery: invocation.delivery,
                 checkAlive: () => {
-                  if (getActiveState() !== state) {
+                  if (!isLive()) {
                     throw new Error(
                       "Project setup was superseded mid-scaffold (teardown or reload raced the command); " +
                         "retry /df-init — a re-run reports status without touching anything.",
@@ -1425,7 +1552,7 @@ const plugin = Plugin.define({
               name: commandName,
               description: spec.description,
               execute: async (invocation) => {
-                if (getActiveState() !== state) {
+                if (!isLive()) {
                   throw new Error(
                     `Cannot wire ${spec.kind} attribution: the plugin session state changed ` +
                       `(teardown or reload raced the command); retry /${commandName}.`,
@@ -1450,7 +1577,7 @@ const plugin = Plugin.define({
                   run: state.run,
                   delivery: invocation.delivery,
                   checkAlive: () => {
-                    if (getActiveState() !== state) {
+                    if (!isLive()) {
                       throw new Error(
                         `${spec.supersededLabel} wiring was superseded mid-run (teardown or reload raced the command); ` +
                           `retry /${commandName} — a re-run reports status without touching anything.`,
@@ -1570,7 +1697,7 @@ const plugin = Plugin.define({
             description:
               "Apply all drift between the project's installed templates and the shipped set now, then report. Backs up overwritten files first.",
             execute: async (invocation) => {
-              if (getActiveState() !== state) {
+              if (!isLive()) {
                 throw new Error(
                   "Cannot apply updates: the plugin session state changed " +
                     "(teardown or reload raced the command); retry /df-update.",
@@ -1582,7 +1709,7 @@ const plugin = Plugin.define({
                 delivery: invocation.delivery,
                 exclude: state.config.update.exclude,
                 checkAlive: () => {
-                  if (getActiveState() !== state) {
+                  if (!isLive()) {
                     throw new Error(
                       "Update was superseded mid-run (teardown or reload raced the command); " +
                         "retry /df-update.",
@@ -1631,7 +1758,7 @@ const plugin = Plugin.define({
         for await (const rawEvent of ctx.event.subscribe({ signal: controller.signal })) {
           // Stale-loop guard: a previous setup's loop must exit rather than
           // hijack a newer setup's state (duplicate gate re-prompts / lint).
-          if (getActiveState() !== state) return;
+          if (!isLive()) return;
           const event = rawEvent as { type: string; data?: unknown; properties?: unknown } & Record<
             string,
             unknown
@@ -1662,7 +1789,7 @@ const plugin = Plugin.define({
           }
 
           if (isFilesystemChangedEvent(type)) {
-            if (getActiveState() !== state) return;
+            if (!isLive()) return;
             await reloadConfigIfChanged(state);
             if (state.config.profile === "off") continue;
             const filePath = getEventFilePath(event);
@@ -1685,7 +1812,7 @@ const plugin = Plugin.define({
           }
 
           if (isIdleEvent(event as { type: string; data?: unknown; properties?: unknown })) {
-            if (getActiveState() !== state) return;
+            if (!isLive()) return;
             await reloadConfigIfChanged(state);
             if (state.config.profile === "off") continue;
             if (!state.config.gate) {
@@ -1757,7 +1884,7 @@ const plugin = Plugin.define({
               try {
                 // Stale-loop recheck: a teardown + newer setup() mid-gate owns
                 // this boundary now — do not admit with stale state/verdict.
-                if (getActiveState() !== state) return;
+                if (!isLive()) return;
                 // Prefer synthetic (quiet wake, no user turn); fallback to prompt if synthetic not available
                 if (typeof ctx.session.synthetic === "function") {
                   await ctx.session.synthetic({ sessionID, text: message });
@@ -1807,7 +1934,7 @@ const plugin = Plugin.define({
       // Unregister every hook/transform registered by this setup() so a
       // teardown/reload (e.g. session_move into a worktree) does not leave
       // stale closures alive. Disposal failures are ignored — the
-      // stale-hook guard (`getActiveState() !== state` → no-op / fail-open) keeps
+      // per-location stale-hook guard (`!isLive()` → no-op / fail-open) keeps
       // the session usable regardless.
       for (const registration of registrations) {
         try {
@@ -1820,11 +1947,9 @@ const plugin = Plugin.define({
       // "armed" stamp at registration is fire-and-forget, and a landing
       // write racing the caller's directory removal surfaces as ENOTEMPTY.
       await drainRuntimeStatusWrites(state.directory);
-      // Only clear the singleton if it is still ours; a newer setup() may
-      // already have replaced it (reload race).
-      if (getActiveState() === state) {
-        setActiveState(null);
-      }
+      // Release only this Location's entry if still ours; sibling Locations
+      // and a newer setup() for this Location are never disturbed.
+      releaseLocationState(locationKey, state);
     };
   },
 });

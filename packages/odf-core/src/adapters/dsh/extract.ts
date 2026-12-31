@@ -8,7 +8,7 @@
  * from core (`decideFileGuard`/`decideShellGuard`) — never built here.
  */
 
-import { extractCommand, extractFilePath } from "../../core/protect.js";
+import { extractCommand, extractFilePath, extractPatchPaths } from "../../core/protect.js";
 
 /** Host session header parentage (structural — no DSH imports).
  * Shared by `DshExec["agent"]` and the adapter's `DshAgent` so the two
@@ -76,16 +76,7 @@ export function extractDshPaths(exec: DshExec): string[] {
     if (typeof input !== "string") {
       return [];
     }
-    const paths: string[] = [];
-    for (const m of input.matchAll(
-      /^\*\*\* (?:Add File|Update File|Move to|Delete File): (.+)$/gm,
-    )) {
-      const p = m[1].trim();
-      if (p !== "") {
-        paths.push(p);
-      }
-    }
-    return paths;
+    return extractPatchPaths(input);
   }
   return [];
 }
