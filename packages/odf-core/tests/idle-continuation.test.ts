@@ -184,7 +184,7 @@ describe("idle-first continuation (§12 cutover)", () => {
     if (fn() < want) throw new Error(`timed out waiting for ${want} calls`);
   }
 
-  it("registers experimental.idle plus the idle alias", async () => {
+  it("registers experimental.idle (and the inert defensive idle key)", async () => {
     const { sessionHooks } = await setupWith(FAILING_YML);
     expect(sessionHooks.has("experimental.idle"), "landed hook registered").toBe(true);
     expect(sessionHooks.has("idle"), "forward-compat alias registered").toBe(true);

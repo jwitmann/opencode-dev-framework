@@ -61,7 +61,7 @@ describe("constitution injection on context and compaction hooks", () => {
     return { ctx, sessionHooks, toolHooks, disposers };
   }
 
-  it("registers context, compaction, experimental.idle (+ idle alias) and execute.before hooks (no generate/title)", async () => {
+  it("registers context, compaction, experimental.idle (+ inert idle key) and execute.before hooks (no generate/title)", async () => {
     const { ctx, sessionHooks, toolHooks } = createMockCtx();
     const mod = plugin as unknown as { setup: (c: unknown) => Promise<unknown> };
 

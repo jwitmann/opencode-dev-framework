@@ -4,11 +4,16 @@
  * V2 framework (opencode v2): Plugin.define({ id, setup(ctx) })
  * - ctx.session.hook("context"/"compaction", ...) -> constitution injection
  * - ctx.permission.hook("evaluate", ...) -> native permission layer (Phase 25;
- *   observe-only spike in 25.1, enforcing mapper from 25.2)
+ *   enforcing mapper; sole guardrail backstop for Code Mode `file()`/`Bun` writes)
  * - ctx.tool.hook("execute.before", ...) -> guardrails (backstop from Phase 25)
  * - ctx.tool.hook("execute.after", ...) -> per-edit lint + change tracking
- *   (`filesystem.changed` stays as a fallback this release; see Phase 24)
- * - ctx.event.subscribe() -> file tracking + gate enforcement via re-prompt
+ *   (covers `edit`/`write`/`patch`; `filesystem.changed` is a best-effort
+ *   fallback only — core emits it for `.git/HEAD` and `fs.watch` targets, not
+ *   ordinary tool edits)
+ * - ctx.event.subscribe({ types }) -> session.created/deleted bookkeeping,
+ *   user-interrupt gate abort (`session.execution.interrupted`), and gate
+ *   enforcement net on `session.execution.succeeded` (real v2 terminal event;
+ *   `session.idle`/`session.status` never published on v2 bus)
  * - ctx.tool.transform(...) -> custom tools
  * - ctx.command.transform(...) -> server-side `/df-goal` verified-goal
  *   wrapper (thin adapter delegating to native `/goal`; see src/core/goal.ts)
@@ -22,8 +27,11 @@
  * (same execution) we run the gate and if it fails inside budget we admit
  * `ctx.session.synthetic({ sessionID, text: stoppingMessage })` — the
  * continuation runs before the session goes idle (see
- * docs/plans/12-idle-hook-cutover.md). The `event.subscribe` idle net
- * stays as a deduped fallback for the boundaries the hook skips.
+ * docs/plans/12-idle-hook-cutover.md). While own subagent/codemode jobs are
+ * still running (`event.background`) we defer so their completion wakes the
+ * session first, and a user interrupt (`session.execution.interrupted`)
+ * aborts in-flight gate evaluation and blocks post-interrupt continuation.
+ * State is tracked per Location (`location-state.ts`), never one global.
  */
 
 import { statSync } from "node:fs";
@@ -37,7 +45,7 @@ import {
   runMissingInitFlowCommand,
 } from "../../core/attribution.js";
 import { createBlockStore, createStuckSnapshotStore } from "../../core/block-store.js";
-import { toAbsolutePath } from "../../core/command-utils.js";
+import { normalizeProjectPath, toAbsolutePath } from "../../core/command-utils.js";
 import { CONFIG_FILE_PRECEDENCE, loadConfig } from "../../core/config.js";
 import { createChangedFileTracker } from "../../core/gate.js";
 import type { GoalDelegate } from "../../core/goal.js";
@@ -160,26 +168,27 @@ function getEventFilePath(event: unknown): string | undefined {
 }
 
 function isIdleEvent(event: { type: string; data?: unknown; properties?: unknown }): boolean {
+  // Real OpenCode v2 settled-execution terminal event (published when drain
+  // completes without admitted continuation input). `session.idle` and
+  // `session.status` schemas remain in the server manifest for compatibility
+  // but core never publishes them (verified 2.6.0..2.7.0..dev 2026-12-31).
+  if (event.type === "session.execution.succeeded") return true;
   if (event.type === "session.idle") return true;
   if (event.type === "session.status") {
-    const d = (event as { data?: { status?: { type?: string } } }).data;
-    const p = (event as { properties?: { status?: { type?: string } } }).properties;
-    const statusType =
-      d?.status?.type ??
-      p?.status?.type ??
-      (event as unknown as { status?: { type?: string } }).status?.type;
+    const d = (event as { data?: { status?: { type?: string } | string } }).data;
+    const p = (event as { properties?: { status?: { type?: string } | string } }).properties;
+    if (typeof d?.status === "string") return d.status === "idle";
+    if (typeof p?.status === "string") return p.status === "idle";
+    const statusType = d?.status?.type ?? (p?.status as { type?: string } | undefined)?.type;
     return statusType === "idle";
-  }
-  if (event.type === "session.status") {
-    // also handle flattened shape where data is {status: "idle"}? check
-    const d2 = (event as { data?: { status?: string } }).data;
-    if (d2?.status === "idle") return true;
   }
   return false;
 }
 
 function isFilesystemChangedEvent(type: string): boolean {
-  return type === "filesystem.changed" || type === "file.edited" || type === "file.changed";
+  // Only `filesystem.changed` is public on the server bus; `file.edited` is V1
+  // non-public and `file.changed` does not exist upstream.
+  return type === "filesystem.changed";
 }
 
 function isSessionDeletedEvent(type: string): boolean {
@@ -189,6 +198,45 @@ function isSessionDeletedEvent(type: string): boolean {
 function isSessionCreatedEvent(type: string): boolean {
   return type === "session.created";
 }
+
+/**
+ * Background kinds owned by this session whose completion wakes this session
+ * with a notice and re-fires `experimental.idle` (upstream `SessionIdle` JSDoc
+ * and `plugin/goal.ts` idle deferral rule): subagent, image, video, codemode.
+ * Background shells are intentionally NOT deferred on (a dev server may run
+ * indefinitely; upstream shows them to `/goal` rather than waiting), and
+ * descendant-owned work wakes its own parent, not this session.
+ */
+const IDLE_BLOCKING_BACKGROUND_KINDS = new Set(["subagent", "image", "video", "codemode"]);
+
+function hasOwnBlockingBackground(background: unknown, sessionID: string): boolean {
+  if (!Array.isArray(background)) return false;
+  return background.some((work) => {
+    if (work === null || typeof work !== "object") return false;
+    const w = work as { kind?: unknown; sessionID?: unknown };
+    return (
+      typeof w.kind === "string" &&
+      IDLE_BLOCKING_BACKGROUND_KINDS.has(w.kind) &&
+      w.sessionID === sessionID
+    );
+  });
+}
+
+/**
+ * Event types requested from `ctx.event.subscribe({ types })`. Every entry is
+ * in `EventManifest.Server` so host `bus.subscribe` subscribes typed PubSubs
+ * (filtering at the bus before our queue, instead of buffering every
+ * `session.text.delta` in an unbounded PubSub during long gate runs).
+ */
+const GATE_EVENT_SUBSCRIBE_TYPES = [
+  "session.created",
+  "session.deleted",
+  "session.execution.succeeded",
+  "session.execution.interrupted",
+  "session.idle",
+  "session.status",
+  "filesystem.changed",
+] as const;
 
 const NEUTRAL_SESSION_TOOLS = new Set([
   "read",
@@ -334,6 +382,41 @@ const plugin = Plugin.define({
       }
       return [state.directory];
     };
+    const isEventForThisLocation = (event: unknown): boolean => {
+      const loc = (event as { location?: { directory?: unknown } | null } | null)?.location;
+      if (loc && typeof loc.directory === "string" && loc.directory !== "") {
+        const locDir = resolve(loc.directory);
+        return locDir === locationDirectory || locDir === state.directory;
+      }
+      return true;
+    };
+    // Ownership check for net gate runs when envelope `location` is absent
+    // (`ctx.event.subscribe` is global across locations for Promise plugins
+    // because plugin activation strips ambient `Location.Service`). Called
+    // only right before an actual net evaluation after cheap dedup checks.
+    const sessionDomain = ctx.session as unknown as {
+      get?: (input: { sessionID: string }) => Promise<unknown>;
+    };
+    const sessionGet =
+      typeof sessionDomain.get === "function" ? sessionDomain.get.bind(ctx.session) : undefined;
+    const sessionBelongsToThisLocation = async (sessionID: string): Promise<boolean> => {
+      if (sessionGet === undefined) return true;
+      try {
+        const info = (await sessionGet({ sessionID })) as {
+          location?: { directory?: unknown };
+        } | null;
+        const ownerDir = info?.location?.directory;
+        if (typeof ownerDir !== "string" || ownerDir === "") return true;
+        return resolve(ownerDir) === locationDirectory || resolve(ownerDir) === state.directory;
+      } catch {
+        // Lookup failure: do not block net fallback when ownership unknown.
+        return true;
+      }
+    };
+    // Per-location gate lifecycle bookkeeping (never shared across Locations).
+    const gateAbortControllers = new Map<string, AbortController>();
+    const interruptEpoch = new Map<string, number>();
+    const deferredBackgroundSessions = new Set<string>();
 
     // Surface a broken storage backend early (best-effort, never thrown).
     // With the stop-level hydration gone there is no setup-time storage
@@ -490,51 +573,128 @@ const plugin = Plugin.define({
       }),
     );
 
-    // 1b) Idle-first completion gate — `experimental.idle` (landed upstream
-    // via anomalyco/opencode#59437; see docs/plans/12-idle-hook-cutover.md).
-    // Fires where a session would otherwise go idle, inside the same
-    // execution: a blocked verdict admits a synthetic continuation and the
-    // runner re-checks the inbox instead of idling. Pass/stand-down admit
-    // nothing. Registered defensively: on builds without core support the
-    // hook is simply never dispatched, and the session.idle event net below
-    // provides re-prompt enforcement instead (deduped via lastIdleHandled).
-    // Both the current `experimental.idle` key and the unprefixed `idle`
-    // alias are registered so a future stabilization rename is a non-event;
-    // the same-boundary double-fire guard below makes that safe. Never
-    // `prompt` here — only `synthetic` keeps the same execution.
-    // DEFENSIVE: any-cast because the installed @opencode/plugin may predate
-    // the hook; fires only on builds dispatching it.
-    // idleHookVia feeds the runtime-status snapshot (`/df-runtime`): which
-    // key the core accepted, so the TUI can report the hook method.
+    // 1b) Completion gate levers — `experimental.idle` hook (same execution)
+    // plus `event.subscribe` net on real terminal events (`session.execution.succeeded`
+    // on v2). Shared `evaluateAndContinue` so both levers use identical verdict,
+    // cancel, interrupt-epoch, and stale-state guards. Never `prompt` in the hook —
+    // only `synthetic` keeps the same execution.
     let idleHookVia: IdleHookVia = "none";
+    const evaluateAndContinue = async (
+      sessionID: string,
+      lever: "idle" | "fallback",
+    ): Promise<void> => {
+      if (!isLive()) return;
+      const startEpoch = interruptEpoch.get(sessionID) ?? 0;
+      // Checked-and-set synchronously — no await between check and add.
+      if (state.inFlightGate.has(sessionID)) return;
+      state.inFlightGate.add(sessionID);
+      const gateController = new AbortController();
+      gateAbortControllers.set(sessionID, gateController);
+      const wasInterrupted = () =>
+        gateController.signal.aborted ||
+        (interruptEpoch.get(sessionID) ?? 0) !== startEpoch ||
+        !isLive();
+      try {
+        const verdict: CompletionVerdict = await runCompletion(
+          state,
+          sessionID,
+          gateController.signal,
+        );
+        // Cancelled/interrupted evaluations record nothing, admit nothing, and
+        // stay unstamped: after user Esc nothing re-prompts; non-interrupt host
+        // cancellations leave the boundary open for the next boundary.
+        if (verdict.decision === "cancelled" || wasInterrupted()) {
+          return;
+        }
+        const message = await actOnVerdict(state, verdict);
+        if (wasInterrupted()) return;
+        if (verdict.decision === "notice") {
+          stampIdleHandled(state, sessionID);
+          state.continuationLevel = lever;
+          return;
+        }
+        if (message === null || verdict.decision !== "blocked") {
+          stampIdleHandled(state, sessionID);
+          state.continuationLevel = lever;
+          stampRuntimeStatus(
+            state.directory,
+            idleHookVia,
+            lever,
+            undefined,
+            state.config.update.exclude,
+          );
+          return;
+        }
+        // Blocked: admit continuation. Hook uses `synthetic` only (same execution);
+        // net prefers `synthetic` (quiet wake) with `prompt` fallback.
+        const canSynthetic = typeof ctx.session.synthetic === "function";
+        const canPrompt = typeof ctx.session.prompt === "function";
+        if (lever === "idle" ? !canSynthetic : !canSynthetic && !canPrompt) {
+          await safeLogQuietly(
+            state,
+            "warn",
+            "gate blocked but no session continuation API available",
+            {
+              sessionID,
+              lever,
+            },
+          );
+          return;
+        }
+        if (wasInterrupted()) return;
+        if (canSynthetic) {
+          await ctx.session.synthetic({ sessionID, text: message });
+        } else {
+          await ctx.session.prompt({ sessionID, text: message });
+        }
+        stampIdleHandled(state, sessionID);
+        state.continuationLevel = lever;
+        stampRuntimeStatus(
+          state.directory,
+          idleHookVia,
+          lever,
+          undefined,
+          state.config.update.exclude,
+        );
+        await safeLogQuietly(
+          state,
+          "info",
+          lever === "idle"
+            ? `completion gate continued session ${sessionID} via idle hook`
+            : `completion gate continued session ${sessionID} via execution-event net`,
+          {
+            sessionID,
+            blockCount: verdict.blockCount,
+            maxBlocks: verdict.maxBlocks,
+            lever,
+          },
+        );
+      } finally {
+        if (gateAbortControllers.get(sessionID) === gateController) {
+          gateAbortControllers.delete(sessionID);
+        }
+        state.inFlightGate.delete(sessionID);
+      }
+    };
+
     const handleIdleContinuation = async (event: unknown): Promise<void> => {
       if (!isLive()) return;
-      if (event === null || typeof event !== "object") return;
-      // Never let a gate failure escape into core: an uncaught throw fails
-      // the drain (Failed terminal), it does NOT fail open to idle. So on
-      // any error — including a hostile event shape blowing up sessionID
-      // resolution — abstain (admit nothing) and leave unstamped; the
-      // subscriber net retries at the next idle.
+      // Never let a gate failure escape into core: session hook errors are
+      // Effect defects that fail the drain rather than failing open to idle.
+      // Abstain unstamped so the `session.execution.succeeded` net retries.
       let sessionID: string | undefined;
       try {
+        if (event === null || typeof event !== "object") return;
         sessionID =
           (typeof (event as { sessionID?: unknown }).sessionID === "string" &&
             ((event as { sessionID: string }).sessionID as string)) ||
           getEventSessionID(event);
-        if (!sessionID) return;
-        // Child sessions owe no review duty (plan 23 phase 1): the review
-        // artifact belongs to the top-level session, so a child idling on
-        // a dirty tree must never be blocked or told to write it. Skip
-        // before any gate work; both levers share this predicate. The
-        // tripwire depth (plan 24) rides the same walk, so this costs one
-        // cached lookup per session lifetime — never two.
+        if (!sessionID || !isEventForThisLocation(event)) return;
+        // Child sessions owe no review duty (plan 23 phase 1) — includes
+        // primed `/btw` side threads. Parent answers for the tree.
         const child = await resolveChildSession(sessionID, sessionGetter);
         if (child.isChild) {
-          // Tripwire (plan 24): log the chain depth on every child-gated
-          // decision. Depth 1 is the entire world at core's default
-          // `experimental.subagent_depth`; anything deeper means nesting
-          // arrived via a raised limit or a non-tool creation path.
-          await safeLog(
+          await safeLogQuietly(
             state,
             "debug",
             "completion gate skipped: child session owes no review duty",
@@ -548,7 +708,7 @@ const plugin = Plugin.define({
         await reloadConfigIfChanged(state);
         if (state.config.profile === "off") return;
         if (!state.config.gate) {
-          await safeLog(
+          await safeLogQuietly(
             state,
             "warn",
             "plugin config is incomplete (missing gate section), skipping completion gate",
@@ -556,99 +716,41 @@ const plugin = Plugin.define({
           );
           return;
         }
-        // Same-boundary double-fire guard for the dual key registration
-        // above (a future core dispatching both names for one boundary).
-        // Short window on purpose: any legitimate re-fire needs a full
-        // model round-trip first, which never lands inside a second.
         if (wasIdleHandledRecently(state, sessionID, 1_000)) return;
-        // In-flight guard: a second lever firing while this session's gate
-        // is still running sees no completion stamp yet and would start a
-        // second full suite (2× commands, 2× block increments, 2× prompts).
-        // Checked-and-set synchronously — no await between check and add.
-        if (state.inFlightGate.has(sessionID)) return;
-        state.inFlightGate.add(sessionID);
-        try {
-          const verdict = await runCompletion(state, sessionID);
-          // A cancelled evaluation records nothing and admits nothing
-          // (plan 33 WP-13.3): no verdict, no counters, no handled-stamp,
-          // no continuation. The boundary stays open so a later idle
-          // re-evaluates from scratch. The in-flight slot releases
-          // through the finally below.
-          if (verdict.decision === "cancelled") {
-            return;
-          }
-          const message = await actOnVerdict(state, verdict);
-          if (verdict.decision === "notice") {
-            // Foreign dirt is a user decision, not an agent continuation.
-            // Mark this boundary handled so the fallback net cannot repeat it.
-            stampIdleHandled(state, sessionID);
-            state.continuationLevel = "idle";
-            return;
-          }
-          if (message === null || verdict.decision !== "blocked") {
-            // Pass/stand-down: completed evaluation, nothing to admit.
-            stampIdleHandled(state, sessionID);
-            state.continuationLevel = "idle";
-            stampRuntimeStatus(
-              state.directory,
-              idleHookVia,
-              "idle",
-              undefined,
-              state.config.update.exclude,
-            );
-            return;
-          }
-          // Blocked: admit a synthetic continuation (same execution).
-          // `background` is intentionally ignored — the gate evaluates the
-          // working tree, it never waits on running work.
-          if (typeof ctx.session.synthetic !== "function") {
-            await safeLog(state, "warn", "gate blocked but no session.synthetic API available", {
-              sessionID,
-            });
-            return;
-          }
-          // Stale-closure recheck: a teardown + newer setup() mid-evaluation
-          // owns this boundary now — do not admit with stale state/verdict.
-          if (!isLive()) return;
-          await ctx.session.synthetic({ sessionID, text: message });
-          stampIdleHandled(state, sessionID);
-          state.continuationLevel = "idle";
-          stampRuntimeStatus(
-            state.directory,
-            idleHookVia,
-            "idle",
-            undefined,
-            state.config.update.exclude,
-          );
-          await safeLog(
+        // Defer while the session's OWN subagent/codemode jobs are still
+        // running: their completion wakes the session and re-fires this hook
+        // with fresh work done. Do NOT stamp `lastIdleHandled` (net must not
+        // run on the interim `session.execution.succeeded` either — it skips
+        // via `deferredBackgroundSessions`). This is the upstream `SessionIdle`
+        // contract, mirrored from upstream `plugin/goal.ts`.
+        if (hasOwnBlockingBackground((event as { background?: unknown }).background, sessionID)) {
+          deferredBackgroundSessions.add(sessionID);
+          await safeLogQuietly(
             state,
-            "info",
-            `completion gate continued session ${sessionID} via idle hook`,
-            {
-              sessionID,
-              blockCount: verdict.blockCount,
-              maxBlocks: verdict.maxBlocks,
-            },
+            "debug",
+            "completion gate deferred: own background subagent/codemode work still running",
+            { sessionID },
           );
-        } finally {
-          state.inFlightGate.delete(sessionID);
+          return;
         }
+        deferredBackgroundSessions.delete(sessionID);
+        await evaluateAndContinue(sessionID, "idle");
       } catch (error) {
-        try {
-          await safeLog(
-            state,
-            "warn",
-            "idle continuation failed; abstaining (subscriber net retries)",
-            {
-              sessionID,
-              error: error instanceof Error ? error.message : String(error),
-            },
-          );
-        } catch {
-          // best-effort only — the abstain itself must not throw
-        }
+        await safeLogQuietly(
+          state,
+          "warn",
+          "idle continuation failed; abstaining (subscriber net retries)",
+          {
+            sessionID,
+            error: error instanceof Error ? error.message : String(error),
+          },
+        );
       }
     };
+    // Register `experimental.idle` (the hook core triggers). The unprefixed
+    // `idle` key is kept as an inert defensive registration for hypothetical
+    // future cores — on current cores `hooks.register` never validates names
+    // and nothing triggers `session.idle`, so it never fires (never double-runs).
     for (const name of ["experimental.idle", "idle"] as const) {
       try {
         trackRegistration(
@@ -657,11 +759,11 @@ const plugin = Plugin.define({
         );
         if (idleHookVia === "none") idleHookVia = name;
       } catch {
-        await safeLog(state, "warn", `could not register session hook ${name}`, { hook: name });
+        await safeLogQuietly(state, "warn", `could not register session hook ${name}`, {
+          hook: name,
+        });
       }
     }
-    // Record the registration outcome for `/df-runtime` even before the
-    // first dispatch: "armed" is a real state, not a missing one.
     stampRuntimeStatus(
       state.directory,
       idleHookVia,
@@ -672,7 +774,7 @@ const plugin = Plugin.define({
     await safeLog(
       state,
       "info",
-      "registered experimental.idle hook (+ idle alias); gate failures continue the same execution via synthetic",
+      "registered experimental.idle hook; gate failures continue the same execution via synthetic",
     );
 
     // 2a) Native permission layer (Phase 25): `permission.evaluate` fires
@@ -1746,183 +1848,167 @@ const plugin = Plugin.define({
       );
     }
 
-    // 4) Event subscription — file tracking + gate enforcement net.
-    // Runs the gate on `session.idle` for the boundaries the §1b hook
-    // skipped (interruption, failure, steer-parked drains) or for builds
-    // without the hook. Skips when the hook just handled the same boundary
-    // (dedup map). Synthetic-first admit: after the execution ended, a
-    // synthetic message is the quietest wake; prompt is the fallback.
+    // 4) Event subscription (`ctx.event.subscribe({ types })`):
+    // - `session.execution.interrupted`: abort in-flight gate for that session
+    //   and bump its interrupt epoch so a detached post-interrupt `synthetic`
+    //   is never admitted. Handled SYNCHRONOUSLY inline in the consume loop so
+    //   user Esc never queues behind a running gate task.
+    // - `session.execution.succeeded` (plus legacy/test `session.idle`/`status`):
+    //   deduped gate net for boundaries where `experimental.idle` admitted
+    //   nothing and settled (hook threw, synthetic failed, Parked drains, etc.).
+    //   Never re-prompts on `interrupted` or `failed` (user/model stop stays stopped).
+    // - Heavy handlers run as tracked non-blocking tasks so the consume loop
+    //   keeps receiving interrupts and `session.deleted` during long gates.
+    //   Promise plugins' `event.subscribe` is global across Locations (plugin
+    //   activation strips ambient `Location.Service`), so every event is
+    //   filtered by `event.location` (and net verifies session ownership).
     const controller = new AbortController();
+    const netTasks = new Set<Promise<void>>();
+    const handleBusEvent = async (
+      event: { type: string; data?: unknown; properties?: unknown } & Record<string, unknown>,
+    ): Promise<void> => {
+      const type = event.type;
+      if (!isEventForThisLocation(event)) return;
+
+      if (isSessionDeletedEvent(type)) {
+        const sid = getEventSessionID(event);
+        if (sid) {
+          // All synchronous cache/registry evictions BEFORE the first await:
+          // `handleBusEvent` runs synchronously up to its first await when
+          // dispatched, so a `session.deleted` immediately followed by a
+          // session's idle event always sees the evicted registries.
+          gateAbortControllers.get(sid)?.abort();
+          gateAbortControllers.delete(sid);
+          interruptEpoch.delete(sid);
+          deferredBackgroundSessions.delete(sid);
+          state.lastIdleHandled.delete(sid);
+          state.noticeKeys.delete(sid);
+          clearSessionActivity(state.sessionActivity, sid);
+          if (state.lastNotice?.sessionID === sid) state.lastNotice = undefined;
+          clearSessionDirectory(sid);
+          await state.blocks.clear(sid);
+          await state.stuckSnapshots.clear(sid);
+        }
+        return;
+      }
+
+      if (isFilesystemChangedEvent(type)) {
+        if (!isLive()) return;
+        await reloadConfigIfChanged(state);
+        if (state.config.profile === "off") return;
+        const filePath = getEventFilePath(event);
+        if (!filePath) return;
+        const norm = normalizeProjectPath(filePath, state.directory);
+        // `.git/HEAD` branch-switch events are the main real emitter of
+        // `filesystem.changed` — never track or lint `.git` internals.
+        if (norm === ".git" || norm.startsWith(".git/")) return;
+        if (state.tracker.has(filePath, state.directory)) {
+          await safeLogQuietly(
+            state,
+            "debug",
+            `already tracked ${filePath} (skipping fallback lint; execute.after is primary)`,
+            { filePath },
+          );
+          return;
+        }
+        // Honor `tracker.add` containment: out-of-tree paths are neither
+        // tracked nor linted.
+        if (!state.tracker.add(filePath, state.directory)) return;
+        try {
+          await runPerEditLint(state, filePath);
+        } catch (error) {
+          await safeLogQuietly(
+            state,
+            "warn",
+            `fallback per-edit lint error for ${filePath} (ignored): ${error instanceof Error ? error.message : String(error)}`,
+            { filePath },
+          );
+        }
+        return;
+      }
+
+      if (isIdleEvent(event)) {
+        if (!isLive()) return;
+        await reloadConfigIfChanged(state);
+        if (state.config.profile === "off") return;
+        if (!state.config.gate) {
+          await safeLogQuietly(
+            state,
+            "warn",
+            "plugin config is incomplete (missing gate section), skipping completion gate",
+            { directory: state.directory },
+          );
+          return;
+        }
+        const sessionID = getEventSessionID(event);
+        if (!sessionID) return;
+        // Hook intentionally deferred on running background work: do not
+        // override that deferral on the interim `succeeded` terminal event.
+        if (deferredBackgroundSessions.has(sessionID)) return;
+        // Hook completed an evaluation recently — one boundary, one gate run.
+        if (wasIdleHandledRecently(state, sessionID)) return;
+        const child = await resolveChildSession(sessionID, sessionGetter);
+        if (child.isChild) {
+          await safeLogQuietly(
+            state,
+            "debug",
+            "completion gate skipped: child session owes no review duty",
+            { sessionID, depth: child.depth },
+          );
+          return;
+        }
+        if (!(await sessionBelongsToThisLocation(sessionID))) return;
+        // Re-check after awaits (hook may have finished meanwhile).
+        if (wasIdleHandledRecently(state, sessionID)) return;
+        if (!isLive()) return;
+        await evaluateAndContinue(sessionID, "fallback");
+      }
+    };
+
     const eventLoop = (async () => {
       try {
-        for await (const rawEvent of ctx.event.subscribe({ signal: controller.signal })) {
-          // Stale-loop guard: a previous setup's loop must exit rather than
-          // hijack a newer setup's state (duplicate gate re-prompts / lint).
+        for await (const rawEvent of ctx.event.subscribe({
+          signal: controller.signal,
+          types: [...GATE_EVENT_SUBSCRIBE_TYPES],
+        })) {
+          // Stale-loop guard is per Location: exits only when THIS Location's
+          // state was replaced or released, never on sibling location setups.
           if (!isLive()) return;
-          const event = rawEvent as { type: string; data?: unknown; properties?: unknown } & Record<
-            string,
-            unknown
-          >;
-          const type = event.type;
-
-          if (isSessionCreatedEvent(type)) {
+          const event = rawEvent as { type: string } & Record<string, unknown>;
+          if (!isEventForThisLocation(event)) continue;
+          if (event.type === "session.execution.interrupted") {
+            const sid = getEventSessionID(event);
+            if (sid) {
+              interruptEpoch.set(sid, (interruptEpoch.get(sid) ?? 0) + 1);
+              gateAbortControllers.get(sid)?.abort();
+            }
+            continue;
+          }
+          if (isSessionCreatedEvent(event.type)) {
             const sid = getEventSessionID(event);
             if (sid) markSessionCreated(state.sessionActivity, sid);
             continue;
           }
-
-          if (isSessionDeletedEvent(type)) {
-            // session.deleted: cleanup block counts + stuck snapshots
-            // (memory + storage), the idle dedup stamp, and the startup
-            // registries (directory mapping + drift-mention seen-set).
-            const sid = getEventSessionID(event);
-            if (sid) {
-              await state.blocks.clear(sid);
-              await state.stuckSnapshots.clear(sid);
-              state.lastIdleHandled.delete(sid);
-              state.noticeKeys.delete(sid);
-              clearSessionActivity(state.sessionActivity, sid);
-              if (state.lastNotice?.sessionID === sid) state.lastNotice = undefined;
-              clearSessionDirectory(sid);
-            }
-            continue;
-          }
-
-          if (isFilesystemChangedEvent(type)) {
-            if (!isLive()) return;
-            await reloadConfigIfChanged(state);
-            if (state.config.profile === "off") continue;
-            const filePath = getEventFilePath(event);
-            if (!filePath) continue;
-            // Fallback path (primary is `execute.after` since Phase 24): the
-            // tracker is add-idempotent, so a file already seen via
-            // `execute.after` just logs at debug instead of linting twice.
-            if (state.tracker.has(filePath, state.directory)) {
-              await safeLog(
-                state,
-                "debug",
-                `already tracked ${filePath} (skipping fallback lint; execute.after is primary)`,
-                { filePath },
-              );
-              continue;
-            }
-            state.tracker.add(filePath, state.directory);
-            await runPerEditLint(state, filePath);
-            continue;
-          }
-
-          if (isIdleEvent(event as { type: string; data?: unknown; properties?: unknown })) {
-            if (!isLive()) return;
-            await reloadConfigIfChanged(state);
-            if (state.config.profile === "off") continue;
-            if (!state.config.gate) {
-              await safeLog(
-                state,
-                "warn",
-                "plugin config is incomplete (missing gate section), skipping completion gate",
-                {
-                  directory: state.directory,
-                },
-              );
-              continue;
-            }
-            const sessionID = getEventSessionID(event);
-            if (!sessionID) continue;
-            // Same child-session skip as the hook lever above: no duty, no
-            // verdict, no re-prompt — the parent answers for the tree.
-            const child = await resolveChildSession(sessionID, sessionGetter);
-            if (child.isChild) {
-              await safeLog(
-                state,
-                "debug",
-                "completion gate skipped: child session owes no review duty",
-                { sessionID, depth: child.depth },
-              );
-              continue;
-            }
-            // The §1b hook completed an evaluation for this boundary — one
-            // boundary, one gate run. (Deliberately not stamped here: only
-            // the hook stamps, so a hook that never fires can never be
-            // starved by the net.)
-            if (wasIdleHandledRecently(state, sessionID)) continue;
-            // In-flight guard (mirrors the hook lever): a hook evaluation
-            // still running for this session means this boundary is already
-            // being evaluated — do not start a second suite. Held through
-            // the admit below: a hook firing mid-admit must see this
-            // boundary as in-flight, not start a second suite.
-            if (state.inFlightGate.has(sessionID)) continue;
-            state.inFlightGate.add(sessionID);
-            try {
-              const verdict: CompletionVerdict = await runCompletion(state, sessionID);
-              // Cancelled evaluations abstain like hook throws (plan 33
-              // WP-13.3): unstamped, so a later boundary retries.
-              if (verdict.decision === "cancelled") {
-                continue;
-              }
-              if (verdict.decision === "notice") {
-                await actOnVerdict(state, verdict);
-                continue;
-              }
-              if (state.continuationLevel === undefined) {
-                state.continuationLevel = "fallback";
-                stampRuntimeStatus(
-                  state.directory,
-                  idleHookVia,
-                  "fallback",
-                  undefined,
-                  state.config.update.exclude,
-                );
-              }
-              const message = await actOnVerdict(state, verdict);
-              if (message === null) continue;
-              const blockInfo =
-                verdict.decision === "blocked"
-                  ? ` (block ${verdict.blockCount}/${verdict.maxBlocks})`
-                  : "";
-              // blocked -> admit a continuation (net for the boundaries the
-              // hook skipped: interruption, failure, steer-parked drains).
-              try {
-                // Stale-loop recheck: a teardown + newer setup() mid-gate owns
-                // this boundary now — do not admit with stale state/verdict.
-                if (!isLive()) return;
-                // Prefer synthetic (quiet wake, no user turn); fallback to prompt if synthetic not available
-                if (typeof ctx.session.synthetic === "function") {
-                  await ctx.session.synthetic({ sessionID, text: message });
-                } else if (typeof ctx.session.prompt === "function") {
-                  await ctx.session.prompt({ sessionID, text: message });
-                } else {
-                  await safeLog(
-                    state,
-                    "error",
-                    `gate blocked but no session prompt API available: ${message}`,
-                  );
-                }
-                await safeLog(
-                  state,
-                  "info",
-                  `completion gate re-prompted session ${sessionID}${blockInfo}`,
-                );
-              } catch (err) {
-                await safeLog(
-                  state,
-                  "error",
-                  `failed to re-prompt session ${sessionID} after gate block: ${String(err)}`,
-                  {
-                    sessionID,
-                  },
-                );
-              }
-            } finally {
-              state.inFlightGate.delete(sessionID);
-            }
-          }
+          const task: Promise<void> = handleBusEvent(
+            event as { type: string; data?: unknown; properties?: unknown } & Record<
+              string,
+              unknown
+            >,
+          ).catch((err) =>
+            safeLogQuietly(state, "error", `event loop handler error: ${String(err)}`),
+          );
+          netTasks.add(task);
+          void task.then(
+            () => netTasks.delete(task),
+            () => netTasks.delete(task),
+          );
         }
       } catch (err) {
         if ((err as Error)?.name === "AbortError") {
           // normal on dispose
           return;
         }
-        await safeLog(state, "error", `event loop error: ${String(err)}`);
+        await safeLogQuietly(state, "error", `event loop error: ${String(err)}`);
       }
     })();
 
@@ -1931,6 +2017,12 @@ const plugin = Plugin.define({
 
     return async () => {
       controller.abort();
+      // Abort in-flight gate subprocesses started by this Location so plugin
+      // teardown never leaves detached gate runs admitting into new sessions.
+      for (const c of gateAbortControllers.values()) c.abort();
+      gateAbortControllers.clear();
+      deferredBackgroundSessions.clear();
+      interruptEpoch.clear();
       // Unregister every hook/transform registered by this setup() so a
       // teardown/reload (e.g. session_move into a worktree) does not leave
       // stale closures alive. Disposal failures are ignored — the
@@ -1950,6 +2042,7 @@ const plugin = Plugin.define({
       // Release only this Location's entry if still ours; sibling Locations
       // and a newer setup() for this Location are never disturbed.
       releaseLocationState(locationKey, state);
+      await Promise.allSettled([...netTasks]);
     };
   },
 });
