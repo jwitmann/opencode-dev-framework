@@ -46,7 +46,11 @@ interface StubLocation {
   subscribeOptions: Array<{ signal?: AbortSignal; types?: string[] }>;
 }
 
-function makeConfigYml(profile = "standard", typecheckCommand = "true"): string {
+function makeConfigYml(
+  profile = "standard",
+  typecheckCommand = "true",
+  skipUnchanged = false,
+): string {
   return [
     `profile: ${profile}`,
     "protect:",
@@ -57,7 +61,7 @@ function makeConfigYml(profile = "standard", typecheckCommand = "true"): string 
     "  require_review: false",
     "  run_typecheck: true",
     "  run_tests: false",
-    "  skip_unchanged: false",
+    `  skip_unchanged: ${skipUnchanged}`,
     "",
   ].join("\n");
 }
@@ -295,7 +299,11 @@ describe("OpenCode multi-location state isolation", () => {
     const rootDir = join(baseDir, "repo-tools");
     const subDir = join(rootDir, "packages", "pkg");
     mkdirSync(subDir, { recursive: true });
-    writeFileSync(join(rootDir, ".dev-framework.yml"), makeConfigYml("standard"), "utf8");
+    writeFileSync(
+      join(rootDir, ".dev-framework.yml"),
+      makeConfigYml("standard", "true", true),
+      "utf8",
+    );
 
     const root = createLocationCtx(rootDir, rootDir);
     const sub = createLocationCtx(subDir, rootDir);
@@ -333,14 +341,12 @@ describe("OpenCode multi-location state isolation", () => {
     if (rootState === undefined || subState === undefined) {
       throw new Error("expected both Location states");
     }
-    // verify consults this Location's config, not the first live sibling's.
-    rootState.config.commands.typecheck = "root-verify-cmd";
-    subState.config.commands.typecheck = "sub-verify-cmd";
+    // verify consults this Location's tracker: subState has changed files,
+    // rootState is empty, so skip_unchanged runs only if own state is used.
     runLog.calls = [];
     const verifyTool = sub.addedTools.get("dev_framework_verify");
     await verifyTool?.execute({});
-    expect(runLog.calls.some((c) => c.command[0] === "sub-verify-cmd")).toBe(true);
-    expect(runLog.calls.some((c) => c.command[0] === "root-verify-cmd")).toBe(false);
+    expect(runLog.calls.some((c) => c.command[0] === "true")).toBe(true);
 
     // update records applied templates in this Location's tracker, not root's.
     const rootFilesBefore = rootState.tracker.getChangedFiles().length;
@@ -408,12 +414,13 @@ describe("OpenCode multi-location state isolation", () => {
     await setupLocation(root);
     const ignoreTool = root.addedTools.get("dev_framework_ignore");
     const refused = await ignoreTool?.execute({
-      directory: otherDir,
+      directory: `${otherDir}/`,
       patterns: ["scratch/**"],
     });
-    expect(refused?.content).toContain(`No live session for ${otherDir}`);
+    expect(refused?.content.startsWith(`No live session for ${otherDir}:`)).toBe(true);
+    expect(refused?.content).not.toContain("Ignored for this session");
     const stored = await ignoreTool?.execute({
-      directory: otherDir,
+      directory: `${otherDir}/`,
       patterns: ["scratch/**"],
       store: true,
     });
