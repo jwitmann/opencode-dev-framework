@@ -185,6 +185,36 @@ resolutions, and write the artifact fresh after the final edit. While review is 
 runs the commands on the next evaluation. Command failures remain separate: fix
 red typecheck or tests before finalizing the review.
 
+## Gate reports "working tree changed" during checks
+
+A gate evaluation or `dev_framework_verify` re-proves the tree after its
+commands and review read finish (content fingerprints of changed files plus
+review/pre-flight artifacts, Git changed-file set, and tracker generation).
+If anything gate-relevant changed mid-run, it refuses to pass or bank a
+cached pass and reports `working tree changed while completion checks were
+running` with `[gate] stability no result` (no `Rerun` is offered — re-running
+checks on a moved tree is not a test rerun, it is a fresh evaluation).
+
+The summary and stability step reason include a parenthesized detail naming
+what moved:
+
+- `file fingerprints changed: <paths>` or `review/preflight artifact fingerprint changed` — files or artifacts edited mid-run;
+- `tracker generation <a>→<b>` — tracker recorded a write during the run (names follow in parentheses);
+- `fingerprint unreadable: <paths>` — a path could not be read at revalidation.
+
+Most common cause in agent sessions: **batching edits in parallel with gate
+verification.** Tool calls in one parallel assistant tool block run
+concurrently on OpenCode — calling `edit`/`write` (or a file-writing shell
+command) in the same block as `dev_framework_verify` guarantees files land
+while the gate is reading. Similarly, another agent session, editor autosave,
+or code generator writing source files during a gate run trips this guard
+intentionally.
+
+Fix: let all file writers finish, run `dev_framework_verify` **alone on its own
+sequential tool call** with no parallel writes, and once it passes make no
+further edits before summarizing. Never bypass or ignore a stability abort to
+force a pass.
+
 ## Plugin loaded but nothing happens (broken or stale build)
 
 A session can run with no constitution, no guardrails, and no gate while

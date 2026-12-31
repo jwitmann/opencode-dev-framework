@@ -1,5 +1,5 @@
 import { mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -3110,6 +3110,154 @@ describe("passCache", () => {
     expect(inspection.summary).toContain("Findings (1 blocking):\n- [gate] stability no result");
     // The evidence is stale: retry-the-gate is the call, not a rerun.
     expect(inspection.summary).not.toContain("Rerun:");
+  });
+
+  it("stability failure names the changed file paths and tracker set delta", async () => {
+    const tracker = createChangedFileTracker();
+    tracker.add("a.ts", dir);
+    await writeFile(join(dir, "a.ts"), "const x = 1;\n");
+    const { run } = stubRun((cmd) => {
+      if (cmd[0] === "git") return NO_GIT();
+      writeFileSync(join(dir, "a.ts"), "const x = 99; // mid-run edit\n");
+      writeFileSync(join(dir, "b.ts"), "export const b = true;\n");
+      tracker.add("b.ts", dir);
+      return {};
+    });
+    const inspection = await inspectCompletion({
+      run,
+      config: cacheableConfig(),
+      directory: dir,
+      trackerFiles: tracker.getChangedFiles(),
+      getTrackerFiles: () => tracker.getChangedFiles(),
+      getTrackerGeneration: () => tracker.getGeneration(),
+      passCache: createPassCache(),
+    });
+    expect(inspection.ok).toBe(false);
+    expect(inspection.report.failedSteps.map((s) => s.name)).toContain("stability");
+    const step = inspection.report.failedSteps.find((s) => s.name === "stability");
+    expect(step?.reason).toContain("b.ts");
+    expect(step?.reason).toContain("a.ts");
+    expect(inspection.summary).toContain("b.ts");
+    expect(inspection.summary).toContain("a.ts");
+  });
+
+  it("stability failure from in-place rewrite names the tracker generation bump when bytes match", async () => {
+    const tracker = createChangedFileTracker();
+    tracker.add("a.ts", dir);
+    await writeFile(join(dir, "a.ts"), "const same = true;\n");
+    const { run } = stubRun((cmd) => {
+      if (cmd[0] === "git") return NO_GIT();
+      // Same bytes rewritten mid-run: content fingerprint unchanged, only tracker generation moves.
+      writeFileSync(join(dir, "a.ts"), "const same = true;\n");
+      tracker.add("a.ts", dir);
+      return {};
+    });
+    const inspection = await inspectCompletion({
+      run,
+      config: cacheableConfig(),
+      directory: dir,
+      trackerFiles: tracker.getChangedFiles(),
+      getTrackerFiles: () => tracker.getChangedFiles(),
+      getTrackerGeneration: () => tracker.getGeneration(),
+      passCache: createPassCache(),
+    });
+    expect(inspection.ok).toBe(false);
+    const step = inspection.report.failedSteps.find((s) => s.name === "stability");
+    expect(step).toBeDefined();
+    expect(step?.reason).toContain("generation");
+    expect(step?.reason).toContain("a.ts");
+  });
+
+  it("stability failure from mid-run review edit names review fingerprint without tracker move", async () => {
+    const tracker = createChangedFileTracker();
+    tracker.add("a.ts", dir);
+    await writeFile(join(dir, "a.ts"), "const x = 1;\n");
+    await mkdir(join(dir, ".dev-framework"), { recursive: true });
+    await writeFile(join(dir, REVIEW_ARTIFACT_REL), REVIEW_BODY);
+    const { run } = stubRun((cmd) => {
+      if (cmd[0] === "git") return NO_GIT();
+      writeFileSync(
+        join(dir, REVIEW_ARTIFACT_REL),
+        `${REVIEW_BODY} Concurrent mid-run review edit.\n`,
+      );
+      return {};
+    });
+    const inspection = await inspectCompletion({
+      run,
+      config: resolve({
+        profile: "standard",
+        commands: { test: "npm test" },
+        gate: { run_typecheck: false, require_review: true },
+      }),
+      directory: dir,
+      trackerFiles: tracker.getChangedFiles(),
+      getTrackerFiles: () => tracker.getChangedFiles(),
+      getTrackerGeneration: () => tracker.getGeneration(),
+      passCache: createPassCache(),
+    });
+    expect(inspection.ok).toBe(false);
+    const step = inspection.report.failedSteps.find((s) => s.name === "stability");
+    expect(step).toBeDefined();
+    expect(step?.reason).toContain("review/preflight artifact fingerprint changed");
+    expect(inspection.summary).toContain("review/preflight artifact fingerprint changed");
+  });
+
+  it("names the tracker generation detail on an unstable cache hit", async () => {
+    const config = cacheableConfig();
+    const { run } = stubRun((cmd) => (cmd[0] === "git" ? NO_GIT() : {}));
+    const passCache = createPassCache();
+    let reads = 0;
+    const getTrackerGeneration = () => {
+      reads += 1;
+      return reads <= 3 ? 0 : 1;
+    };
+    const deps = {
+      run,
+      config,
+      directory: dir,
+      trackerFiles: ["a.ts"],
+      getTrackerFiles: () => ["a.ts"],
+      getTrackerGeneration,
+      passCache,
+    };
+
+    const first = await inspectCompletion(deps);
+    expect(first.ok).toBe(true);
+    expect(passCache.key).not.toBeNull();
+
+    const unstableHit = await inspectCompletion(deps);
+    expect(unstableHit.ok).toBe(false);
+    expect(unstableHit.cache).not.toBe("hit");
+    expect(unstableHit.report.failedSteps.map((s) => s.name)).toEqual(["stability"]);
+    expect(passCache.key).toBeNull();
+    const step = unstableHit.report.failedSteps.find((s) => s.name === "stability");
+    expect(step?.reason).toContain("tracker generation 0→1");
+    expect(unstableHit.summary).toContain("tracker generation 0→1");
+  });
+
+  it("names unreadable files when a tracked file becomes unreadable mid-run", async () => {
+    const config = cacheableConfig();
+    let looped = false;
+    const run: RunCommand = async (command) => {
+      if (command[0] !== "git" && !looped) {
+        looped = true;
+        // Self-referential symlink: stat fails with ELOOP (never root-permission bypass).
+        await rm(join(dir, "a.ts"));
+        await symlink("a.ts", join(dir, "a.ts"));
+      }
+      return { stdout: "", stderr: "", exitCode: 0, timedOut: false };
+    };
+    const inspection = await inspectCompletion({
+      run,
+      config,
+      directory: dir,
+      trackerFiles: ["a.ts"],
+      passCache: createPassCache(),
+    });
+    expect(inspection.ok).toBe(false);
+    const step = inspection.report.failedSteps.find((s) => s.name === "stability");
+    expect(step?.reason).toContain("fingerprint unreadable: a.ts");
+    expect(inspection.summary).toContain("fingerprint unreadable: a.ts");
   });
 
   it("revalidates a cache hit before clearing the live tracker", async () => {

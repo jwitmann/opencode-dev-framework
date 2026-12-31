@@ -29,7 +29,10 @@ Those details, along with registration and host-only setup behavior, live in the
   cancellation signal, the run stays detached.
 
 The corresponding `dev_framework_verify` agent tool is the explicit final-tree
-check used by agents and verified goals.
+check used by agents and verified goals. Invoke it without parallel file-writing
+tool calls in the same batch: concurrent edits during its run fail its
+tree-stability check (see
+[Gate reports "working tree changed" during checks](troubleshooting.md#gate-reports-working-tree-changed-during-checks)).
 
 `df baseline` manages the accepted-failures baseline for legacy-red
 adoption (see [Accepted failures](enforcement.md#accepted-failures-failure-baseline)).

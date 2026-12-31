@@ -967,6 +967,41 @@ export type CacheDecision = "hit" | "stored" | "cleared" | "miss" | "unused" | "
  */
 const MAX_FINGERPRINT_PARALLEL = 4;
 
+interface FileFingerprintSnapshot {
+  map: Map<string, string>;
+  unreadable: string[];
+}
+
+/** Per-file content fingerprints for stability diff reporting (sorted, bounded). */
+async function collectFileFingerprints(
+  directory: string,
+  files: readonly string[],
+): Promise<FileFingerprintSnapshot> {
+  const entries = await mapBounded([...files].sort(), MAX_FINGERPRINT_PARALLEL, async (file) => ({
+    file,
+    fp: await fingerprintPath(directory, file),
+  }));
+  const map = new Map<string, string>();
+  const unreadable: string[] = [];
+  for (const { file, fp } of entries) {
+    if (fp === null) unreadable.push(file);
+    else map.set(file, fp);
+  }
+  return { map, unreadable };
+}
+
+interface PassFingerprint {
+  key: string | null;
+  files: Map<string, string>;
+  unreadable: string[];
+}
+
+/** First `max` names formatted with a remainder count for bounded diagnostic text. */
+function summarizeNames(names: readonly string[], max = 5): string {
+  const shown = names.slice(0, max).join(", ");
+  return names.length > max ? `${shown} (+${names.length - max} more)` : shown || "none";
+}
+
 /**
  * Content fingerprint of one path for cache comparison (plan 31 §8
  * content-hash hardening). Files hash by content: a touch or same-tick
@@ -1004,20 +1039,22 @@ export async function fingerprintPath(directory: string, rel: string): Promise<s
 }
 
 /**
- * Fingerprint the current tree state for cache comparison. Returns null
- * when any input is unreadable — an unreadable file can never prove the
- * tree unchanged, so null forces a re-run (the safe direction). Covers
- * every live input to `runGate` (commands, gate options, `exclude`) plus
- * the review artifact, so any behavior-changing config edit misses. Files
- * hash by content (see `fingerprintPath`); unchanged-HEAD files never
+ * Fingerprint the current tree state for cache comparison, returning the
+ * pass key plus the per-file fingerprint map and unreadable list so failed
+ * revalidation can report detail without re-hashing. The returned `key` is
+ * null when any input is unreadable — an unreadable file can never prove
+ * the tree unchanged, so a null key forces a re-run (the safe direction).
+ * Covers every live input to `runGate` (commands, gate options, `exclude`)
+ * plus the review artifact, so any behavior-changing config edit misses.
+ * Files hash by content (see `fingerprintPath`); unchanged-HEAD files never
  * enter the key at all, since only tracker/Git-changed files are listed.
  */
-async function passCacheKey(
+async function buildPassFingerprint(
   config: ResolvedConfig,
   directory: string,
   changedFiles: string[],
   reviewRequired: boolean,
-): Promise<string | null> {
+): Promise<PassFingerprint> {
   const gateConfig = JSON.stringify({
     commands: config.commands,
     gate: config.gate,
@@ -1026,24 +1063,15 @@ async function passCacheKey(
     // set of duties must never replay under another.
     preflight: config.preflight,
   });
-  const parts: string[] = [];
-  // Independent per-file content fingerprints, assembled in input order
-  // (sorted, like the sequential read): completion order never changes
-  // the key. A null anywhere still aborts the whole key — an unreadable
-  // input can never prove the tree unchanged.
-  const fingerprinted = await mapBounded(
-    [...changedFiles].sort(),
-    MAX_FINGERPRINT_PARALLEL,
-    (file) => fingerprintPath(directory, file),
-  );
-  for (const fingerprintedFile of fingerprinted) {
-    if (fingerprintedFile === null) return null;
-    parts.push(fingerprintedFile);
-  }
+  const collected = await collectFileFingerprints(directory, changedFiles);
+  const files = collected.map;
+  const parts = [...files.values()];
+  if (collected.unreadable.length > 0)
+    return { key: null, files, unreadable: collected.unreadable };
   let review = "not-required";
   if (reviewRequired) {
     const fingerprinted = await fingerprintArtifactRels(directory, REVIEW_RELS);
-    if (fingerprinted === null) return null;
+    if (fingerprinted === null) return { key: null, files, unreadable: collected.unreadable };
     review = fingerprinted;
   }
   // The backstop's duty must be fingerprinted like the review's: a pass
@@ -1052,10 +1080,23 @@ async function passCacheKey(
   let preflight = "not-required";
   if (config.preflight.length > 0) {
     const fingerprinted = await fingerprintArtifactRels(directory, PREFLIGHT_RELS);
-    if (fingerprinted === null) return null;
+    if (fingerprinted === null) return { key: null, files, unreadable: collected.unreadable };
     preflight = fingerprinted;
   }
-  return `${gateConfig}\n${parts.join("\n")}\nreview:${review}\npreflight:${preflight}`;
+  return {
+    key: `${gateConfig}\n${parts.join("\n")}\nreview:${review}\npreflight:${preflight}`,
+    files,
+    unreadable: collected.unreadable,
+  };
+}
+
+async function passCacheKey(
+  config: ResolvedConfig,
+  directory: string,
+  changedFiles: string[],
+  reviewRequired: boolean,
+): Promise<string | null> {
+  return (await buildPassFingerprint(config, directory, changedFiles, reviewRequired)).key;
 }
 
 /**
@@ -1603,10 +1644,12 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
   // Fingerprint the tree the gate is about to validate, once. A hit replays
   // the cached pass; an uncached run revalidates this key after its awaits
   // before it may pass or store a cache entry.
-  const fingerprint =
+  const initialPass =
     deps.passCache !== undefined
-      ? await passCacheKey(config, directory, changedFiles, reviewRequired)
+      ? await buildPassFingerprint(config, directory, changedFiles, reviewRequired)
       : null;
+  const fingerprint = initialPass?.key ?? null;
+  const initialFileFps = initialPass?.files;
   if (isAbortedSignal(deps.signal)) return cancelledInspection(changedFiles);
 
   // Failure-memo key (plan 35): reuse the pass fingerprint when computed so
@@ -1619,16 +1662,22 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
       : null);
   if (isAbortedSignal(deps.signal)) return cancelledInspection(changedFiles);
 
-  const stabilityStep = {
+  const makeStabilityStep = (detail?: string): GateReport["steps"][number] => ({
     name: "stability",
     skipped: false,
-    reason: "working tree changed while completion checks were running",
-  };
-  const staleSummary =
-    "working tree changed while completion checks were running; the result is stale — retry the completion gate";
+    reason: detail
+      ? `working tree changed while completion checks were running (${detail})`
+      : "working tree changed while completion checks were running",
+  });
+  const staleSummaryFor = (detail?: string): string =>
+    `working tree changed while completion checks were running; the result is stale — retry the completion gate${detail ? ` (${detail})` : ""}`;
 
   /** Re-read every live input after an await boundary, for cache hits too. */
-  const revalidate = async (): Promise<{ stable: boolean; currentFiles: string[] }> => {
+  const revalidate = async (): Promise<{
+    stable: boolean;
+    currentFiles: string[];
+    detail?: string;
+  }> => {
     if (deps.passCache === undefined || fingerprint === null) {
       return { stable: true, currentFiles: changedFiles };
     }
@@ -1641,13 +1690,15 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
       directory,
     );
     if (isAbortedSignal(deps.signal)) return { stable: false, currentFiles };
-    const currentFingerprint = await passCacheKey(config, directory, currentFiles, reviewRequired);
+    const currentPass = await buildPassFingerprint(config, directory, currentFiles, reviewRequired);
+    const currentFingerprint = currentPass.key;
     // The Git/stat awaits above are themselves race windows. Read the live
     // tracker again synchronously after the last await: its generation
     // catches repeated edits to an already-tracked file, while the list
     // comparison catches additions even for callers without a generation.
     const finalTrackerFiles = deps.getTrackerFiles?.() ?? latestTrackerFiles;
-    const generationStable = deps.getTrackerGeneration?.() === trackerGeneration;
+    const currentTrackerGen = deps.getTrackerGeneration?.();
+    const generationStable = currentTrackerGen === trackerGeneration;
     const fileSetStable =
       finalTrackerFiles.length === latestTrackerFiles.length &&
       finalTrackerFiles.every((file, index) => file === latestTrackerFiles[index]);
@@ -1659,13 +1710,65 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
           mergeChangedFiles(finalTrackerFiles, latestGitFiles),
           directory,
         );
+    const stable =
+      generationStable &&
+      fileSetStable &&
+      currentFingerprint !== null &&
+      currentFingerprint === fingerprint;
+    if (stable) return { stable: true, currentFiles: stableFiles };
+
+    const details: string[] = [];
+    const initialTrackerSet = new Set(trackerFiles);
+    const finalTrackerSet = new Set(finalTrackerFiles);
+    const trackerAddedVsInitial = finalTrackerFiles.filter((f) => !initialTrackerSet.has(f));
+    const trackerRemovedVsInitial = trackerFiles.filter((f) => !finalTrackerSet.has(f));
+    if (!generationStable) {
+      const delta =
+        trackerAddedVsInitial.length > 0 || trackerRemovedVsInitial.length > 0
+          ? ` (+${summarizeNames(trackerAddedVsInitial)}, -${summarizeNames(trackerRemovedVsInitial)})`
+          : ` (in-place rewrite or removal/re-add on: ${summarizeNames([...finalTrackerSet].sort())})`;
+      details.push(
+        `tracker generation ${String(trackerGeneration)}→${String(currentTrackerGen)}${delta}`,
+      );
+    }
+    if (!fileSetStable) {
+      const latestSet = new Set(latestTrackerFiles);
+      const finalSet = new Set(finalTrackerFiles);
+      const addedMidCheck = finalTrackerFiles.filter((f) => !latestSet.has(f));
+      const removedMidCheck = latestTrackerFiles.filter((f) => !finalSet.has(f));
+      details.push(
+        `tracker set changed during recheck (+${summarizeNames(addedMidCheck)}, -${summarizeNames(removedMidCheck)})`,
+      );
+    }
+    if (currentFingerprint === null) {
+      details.push(
+        currentPass.unreadable.length > 0
+          ? `fingerprint unreadable: ${summarizeNames(currentPass.unreadable)}`
+          : "fingerprint unreadable: review or preflight artifact path",
+      );
+    } else if (currentFingerprint !== fingerprint) {
+      const beforeMap = initialFileFps;
+      const changedPaths = new Set<string>();
+      for (const [file, fp] of currentPass.files) {
+        if (beforeMap?.get(file) !== fp) changedPaths.add(file);
+      }
+      if (beforeMap) {
+        for (const file of beforeMap.keys()) {
+          if (!currentPass.files.has(file)) changedPaths.add(file);
+        }
+      }
+      const reviewTailOf = (key: string): string => key.slice(key.lastIndexOf("\nreview:"));
+      const tailChanged = reviewTailOf(currentFingerprint) !== reviewTailOf(fingerprint);
+      if (changedPaths.size > 0) {
+        details.push(`file fingerprints changed: ${summarizeNames([...changedPaths].sort())}`);
+      }
+      if (tailChanged) details.push("review/preflight artifact fingerprint changed");
+      if (details.length === 0) details.push("pass fingerprint key changed");
+    }
     return {
-      stable:
-        generationStable &&
-        fileSetStable &&
-        currentFingerprint !== null &&
-        currentFingerprint === fingerprint,
+      stable: false,
       currentFiles: stableFiles,
+      detail: details.join("; ") || "tree state changed during gate run",
     };
   };
 
@@ -1683,7 +1786,7 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
     !weakened
   ) {
     if (fingerprint !== null && fingerprint === cachedKey) {
-      const { stable, currentFiles } = await revalidate();
+      const { stable, currentFiles, detail } = await revalidate();
       if (isAbortedSignal(deps.signal)) return cancelledInspection(currentFiles);
       if (stable) {
         return {
@@ -1700,13 +1803,14 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
           cache: "hit",
         };
       }
+      const step = makeStabilityStep(detail);
       if (deps.passCache !== undefined) {
         deps.passCache.key = null;
         deps.passCache.summary = null;
       }
       return {
         changedFiles: currentFiles,
-        report: { ran: true, steps: [stabilityStep], ok: false, failedSteps: [stabilityStep] },
+        report: { ran: true, steps: [step], ok: false, failedSteps: [step] },
         reviewRequired,
         reviewState: "present",
         reviewMissing: false,
@@ -1715,13 +1819,13 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
         weakenings,
         ok: false,
         summary: appendFindingsBlock(
-          staleSummary,
+          staleSummaryFor(detail),
           renderFindings({
             report: {
               ran: true,
-              steps: [stabilityStep],
+              steps: [step],
               ok: false,
-              failedSteps: [stabilityStep],
+              failedSteps: [step],
             },
             reviewState: "present",
             reviewMissing: false,
@@ -1810,7 +1914,7 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
   // live tracker, Git set, file stats, config inputs, and review artifact
   // after every gate/review await: an edit landing mid-run must retry, not
   // settle as PASS and store a cache entry over stale evidence.
-  const { stable, currentFiles } = await revalidate();
+  const { stable, currentFiles, detail } = await revalidate();
   if (isAbortedSignal(deps.signal)) return cancelledInspection(currentFiles);
 
   // Settle-time pre-flight backstop: the `tool.execute.before` hook gates
@@ -1834,14 +1938,15 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
     return cancelledInspection(currentFiles);
   }
 
+  const failedStabilityStep = makeStabilityStep(detail);
   const effectiveReport: GateReport = stable
     ? report
     : {
         ...report,
         ran: true,
         ok: false,
-        steps: [...report.steps, stabilityStep],
-        failedSteps: [...report.failedSteps, stabilityStep],
+        steps: [...report.steps, failedStabilityStep],
+        failedSteps: [...report.failedSteps, failedStabilityStep],
         // The gate rows counted files from the pre-edit snapshot;
         // dropping them keeps the previous evaluation's rows (the
         // seeding guard leaves the holder untouched) instead of
@@ -1858,7 +1963,7 @@ export async function inspectCompletion(deps: InspectionDeps): Promise<Completio
     : effectiveReport;
   const ok = stable && !gateFailed && !reviewMissing && !preflightOpen && !weakened;
   const baseSummary = !stable
-    ? staleSummary
+    ? staleSummaryFor(detail)
     : gateFailed
       ? summarizeGate(reported)
       : preflightOpen
