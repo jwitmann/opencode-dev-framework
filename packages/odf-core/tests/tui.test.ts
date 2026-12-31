@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import tuiModule from "../tui.tsx";
 
 describe("TUI plugin module", () => {
@@ -269,5 +269,102 @@ describe("TUI plugin module", () => {
       details: { type: "rpc.other-plugin.toast", data: { message: "nope", variant: "info" } },
     });
     expect(shown).toHaveLength(1);
+  });
+
+  function createToastCtx(unsubscribe: () => void, useSlot: boolean) {
+    const listeners: Array<(event: { details: unknown }) => void> = [];
+    const shown: unknown[] = [];
+    const ctx: Record<string, unknown> = {
+      location: { directory: "/project/a" },
+      data: {
+        location: { default: () => ({ directory: "/project/a" }) },
+        listen: (fn: (event: { details: unknown }) => void) => {
+          listeners.push(fn);
+          return unsubscribe;
+        },
+      },
+      keymap: { layer: () => {} },
+      ui: {
+        ...(useSlot
+          ? {
+              slot: (claim: { append: string; render: () => unknown }) => {
+                claim.render();
+              },
+            }
+          : {}),
+        dialog: { alert: async () => {}, select: async () => undefined, set: () => {} },
+        toast: {
+          show: (opts: unknown) => {
+            shown.push(opts);
+          },
+        },
+      },
+    };
+    return { ctx, listeners, shown };
+  }
+
+  it.each([
+    ["fallback path", false],
+    ["slot path", true],
+  ])("returns setup cleanup that unsubscribes data.listen (%s)", async (_label, useSlot) => {
+    const unsubscribe = vi.fn();
+    const { ctx } = createToastCtx(unsubscribe, useSlot);
+    const mod = tuiModule as unknown as {
+      setup: (c: unknown) => Promise<(() => void) | undefined>;
+    };
+    const cleanup = await mod.setup(ctx);
+    expect(typeof cleanup).toBe("function");
+    cleanup?.();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores toast RPC events from another location directory, accepts own or unlocated", async () => {
+    const unsubscribe = vi.fn();
+    const { ctx, listeners, shown } = createToastCtx(unsubscribe, false);
+    const mod = tuiModule as unknown as { setup: (c: unknown) => Promise<unknown> };
+    await mod.setup(ctx);
+    expect(listeners).toHaveLength(1);
+    const fire = listeners[0];
+
+    fire({
+      details: {
+        type: "rpc.opencode-dev-framework.toast",
+        location: { directory: "/project/b" },
+        data: { title: "other", message: "other project", variant: "info" },
+      },
+    });
+    expect(shown).toHaveLength(0);
+
+    fire({
+      details: {
+        type: "rpc.opencode-dev-framework.toast",
+        location: { directory: "/project/a" },
+        data: { title: "own", message: "own project", variant: "info" },
+      },
+    });
+    expect(shown).toHaveLength(1);
+
+    fire({
+      details: {
+        type: "rpc.opencode-dev-framework.toast",
+        data: { title: "unlocated", message: "no location field", variant: "info" },
+      },
+    });
+    expect(shown).toHaveLength(2);
+  });
+
+  it("stages TUI declarations inside build-staging before atomic commit (nothing writes post-swap)", () => {
+    const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
+      scripts: Record<string, string>;
+    };
+    const build = pkg.scripts.build ?? "";
+    expect(build.endsWith("build-staging.mjs commit")).toBe(true);
+    expect(build).toContain("npm run build:tui:staging");
+    const stagingScript = pkg.scripts["build:tui:staging"] ?? "";
+    expect(stagingScript).toContain("tsconfig.tui.json");
+    expect(stagingScript).toContain("--outDir dist.staging");
+    expect(build.indexOf("npm run build:tui:staging")).toBeLessThan(
+      build.indexOf("build-staging.mjs commit"),
+    );
   });
 });

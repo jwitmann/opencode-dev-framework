@@ -11,17 +11,21 @@ The plugin provides:
 - Constitution / rule injection per model request (`session.hook("context")`), with local override and
   style-guide auto-discovery.
 - Protected-path guardrails and dangerous-command blocking (`tool.hook("execute.before")`).
-- Per-edit lint feedback, with optional `pre-commit` delegation (`event.subscribe` on `filesystem.changed`).
+- Per-edit lint feedback on `tool.hook("execute.after")` (covering `edit`/`write`/`patch`, with optional `pre-commit` delegation; OpenCode `filesystem.changed` is only a narrow best-effort fallback).
 - Review freshness by content identity (`readReviewAssessment` records a fresh review's content with its covered files in `.dev-framework/review-freshness.json`; metadata-only touches by gate commands do not stale it).
 - A completion gate (tests / type-check / lint) that runs at the would-go-idle
   boundary (`session.hook("experimental.idle")`, same execution via
-  `session.synthetic`) with an `event.subscribe` idle net for the boundaries
-  the hook skips — on failure inside `gate.max_blocks`, admits a synthetic
-  continuation (synthetic-first, `prompt` only as fallback).
+  `session.synthetic`; defers while the session's own `background` subagent/
+  codemode jobs run) with an `event.subscribe` net on real `session.execution.succeeded`
+  for settled boundaries where the hook admitted nothing — on failure inside
+  `gate.max_blocks`, admits a continuation (`synthetic` in the hook; `synthetic`
+  then `prompt` fallback in the net).
 
 There is no synchronous pre-stop veto — the gate continues the turn via
 `synthetic` at the idle boundary (same execution), with the event net as
-fallback for skip paths. `gate.max_blocks` is plugin-owned (no core 3-cap).
+fallback for settled completions the hook left unstamped. User interruption
+(`session.execution.interrupted`) aborts an in-flight gate and never re-prompts.
+`gate.max_blocks` is plugin-owned (no core 3-cap).
 See `docs/plans/12-idle-hook-cutover.md` and `docs/plans/04-hook-mapping.md`.
 
 ## Tech stack
@@ -146,8 +150,10 @@ OpenCode loads the plugin via Bun at runtime, but all development and CI on this
   The gate continues the turn via `synthetic` at the idle boundary (same
   execution), bounded by `gate.max_blocks` (plugin-owned, no core 3-cap) —
   it is a **bounded continuation**, not a veto, and the user can still close
-  the session. The `event.subscribe` idle net covers the boundaries the hook
-  skips (see `/df-status` `Continuation (idle)`). The
+  the session. The `event.subscribe` net listens on real `session.execution.succeeded`
+  (OpenCode v2 never publishes `session.idle`/`session.status` on its bus) for settled
+  boundaries the hook left unstamped, never after user interruption (see `/df-status`
+  `Continuation (idle)`). The
   **pre-flight** gate, by contrast, genuinely hard-blocks: it denies edit
   tools in `tool.execute.before` before the edit lands.
 - Don't add heavy dependencies without discussing.

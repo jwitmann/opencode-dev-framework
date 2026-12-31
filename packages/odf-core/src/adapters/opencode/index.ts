@@ -45,7 +45,7 @@ import {
   runMissingInitFlowCommand,
 } from "../../core/attribution.js";
 import { createBlockStore, createStuckSnapshotStore } from "../../core/block-store.js";
-import { normalizeProjectPath, toAbsolutePath } from "../../core/command-utils.js";
+import { isPathWithin, normalizeProjectPath, toAbsolutePath } from "../../core/command-utils.js";
 import { CONFIG_FILE_PRECEDENCE, loadConfig } from "../../core/config.js";
 import { createChangedFileTracker } from "../../core/gate.js";
 import type { GoalDelegate } from "../../core/goal.js";
@@ -839,19 +839,34 @@ const plugin = Plugin.define({
                 ...new Set(fileResources.flatMap((r) => bases.map((b) => toAbsolutePath(r, b)))),
               ];
               // Pre-flight (mirrors execute.before; the artifact itself stays
-              // writable, but a batch containing other targets is still gated).
+              // writable, but a batch containing other in-project targets is
+              // still gated). Evaluate on resolved in-project candidates so a
+              // relative `..` path reaching the root artifact from a subdirectory
+              // session is exempt (out-of-root candidates never map to it).
               // Eligibility first: ineligible calls skip the artifact read.
-              const preflightTargets = fileResources.filter((r) =>
-                bases.some((b) =>
-                  preflightCheckNeeded(state.config, "edit", toAbsolutePath(r, b), state.directory),
-                ),
+              const inProjectCandidates = editCandidates.filter((c) =>
+                isPathWithin(c, state.directory),
               );
-              if (action === "edit" && preflightTargets.length > 0 && fileResources.length > 0) {
+              const preflightTargets = inProjectCandidates.filter((c) =>
+                preflightCheckNeeded(state.config, "edit", c, state.directory),
+              );
+              const preflightNeeded =
+                action === "edit" &&
+                editCandidates.length > 0 &&
+                (inProjectCandidates.length > 0
+                  ? preflightTargets.length > 0
+                  : preflightCheckNeeded(
+                      state.config,
+                      "edit",
+                      editCandidates[0] as string,
+                      state.directory,
+                    ));
+              if (preflightNeeded) {
                 const artifact = await artifactStateFirst(state.directory, PREFLIGHT_RELS);
                 const reason = preflightBlockReason(
                   state.config,
                   "edit",
-                  toAbsolutePath(preflightTargets[0] as string, state.directory),
+                  preflightTargets[0] ?? editCandidates[0],
                   artifact,
                   state.directory,
                 );
@@ -1050,23 +1065,24 @@ const plugin = Plugin.define({
           // edits are denied (standard/strict) until the pre-flight artifact
           // exists. Every non-artifact target keeps the gate active (a patch
           // whose first hunk is the artifact still gates its other files).
-          const nonExemptPreflight = editTargets.filter((t) =>
-            editBases.some((b) =>
-              preflightCheckNeeded(state.config, toolName, toAbsolutePath(t, b), state.directory),
-            ),
+          const inProjectCandidates = editCandidates.filter((c) =>
+            isPathWithin(c, state.directory),
+          );
+          const nonExemptPreflight = inProjectCandidates.filter((c) =>
+            preflightCheckNeeded(state.config, toolName, c, state.directory),
           );
           const preflightNeeded =
-            editTargets.length > 0
-              ? nonExemptPreflight.length > 0
+            editCandidates.length > 0
+              ? inProjectCandidates.length > 0
+                ? nonExemptPreflight.length > 0
+                : preflightCheckNeeded(state.config, toolName, editCandidates[0], state.directory)
               : preflightCheckNeeded(state.config, toolName, undefined, state.directory);
           if (preflightNeeded) {
             const artifact = await artifactStateFirst(state.directory, PREFLIGHT_RELS);
             const reason = preflightBlockReason(
               state.config,
               toolName,
-              nonExemptPreflight[0] !== undefined
-                ? toAbsolutePath(nonExemptPreflight[0], state.directory)
-                : undefined,
+              nonExemptPreflight[0] ?? editCandidates[0],
               artifact,
               state.directory,
             );
@@ -1193,6 +1209,7 @@ const plugin = Plugin.define({
       await ctx.tool.transform((editor) => {
         editor.add({
           name: "dev_framework_init",
+          options: { codemode: false },
           description:
             "Scaffold opencode-dev-framework project files (agents, skills, commands, default config) into the current project. Missing files are created; existing files are skipped unless overwrite is true. With wizard:true, appends a wizard brief (detection, trial-run, Makefile targets, open questions) when the scaffold changed anything, or a status note when already configured — follow the project-config skill to resolve it and present the config for review.",
           input: {
@@ -1228,6 +1245,7 @@ const plugin = Plugin.define({
 
         editor.add({
           name: "dev_framework_set_profile",
+          options: { codemode: false },
           description:
             "Change the opencode-dev-framework profile (off, advisory, standard, strict) for the current project and apply it immediately without restarting OpenCode.",
           input: {
@@ -1278,6 +1296,7 @@ const plugin = Plugin.define({
 
         editor.add({
           name: "dev_framework_ignore",
+          options: { codemode: false },
           description:
             "Add glob patterns to the completion-gate ignore hotlist (e.g. scratch notes, generated output) so the gate skips them. Session-scoped by default; pass store:true to persist to gate.ignore in the config file. Use list:true to show session and stored patterns, or remove:[...] to drop session patterns (removals never touch stored config).",
           input: {
@@ -1351,6 +1370,7 @@ const plugin = Plugin.define({
 
         editor.add({
           name: "dev_framework_verify",
+          options: { codemode: false },
           description:
             "Run the full opencode-dev-framework completion contract now (typecheck, tests, changed-file lint, peer-review state) and return the summary. The first line is DEV_FRAMEWORK_VERDICT: PASS or FAIL, reporting the raw inspection outcome. Use for a mid-session gate check without waiting for session idle; unlike the idle gate this never re-prompts, it only reports, and it never mutates retry state.",
           input: {
@@ -1393,6 +1413,7 @@ const plugin = Plugin.define({
 
         editor.add({
           name: "dev_framework_status",
+          options: { codemode: false },
           description:
             "Show the current opencode-dev-framework state for the project: active profile, guardrails, completion gate, on-edit behavior, tracked changed files, and block counts.",
           input: {
@@ -1424,6 +1445,7 @@ const plugin = Plugin.define({
 
         editor.add({
           name: "dev_framework_update",
+          options: { codemode: false },
           description:
             "Apply all opencode-dev-framework template drift now (the call is the consent — no approval rounds): back up overwritten files to .dev-framework/backup/ (single backup, replaced each run), refresh every drifted bundled template including the skill set, respect update.exclude, and report. Use when the setup may be stale; one call does the whole update.",
           input: {
@@ -1459,6 +1481,7 @@ const plugin = Plugin.define({
 
         editor.add({
           name: "dev_framework_runtime",
+          options: { codemode: false },
           description:
             "Show the live framework runtime snapshot for the project (hook registration, gate continuation posture, template drift). Read-only; use to inspect gate state mid-session.",
           input: {

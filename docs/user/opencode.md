@@ -60,16 +60,63 @@ deleting any project files.
 
 How the plugin enforces on OpenCode `v2` (idle hook landed via
 [`anomalyco/opencode#59437`](https://github.com/anomalyco/opencode/pull/59437)).
+Mechanism table verified against OpenCode `v2.7.0` (`12b55fa5d9`, installed host
+and source) and upstream `dev` (`7daf7e7199`) source on 2026-12-31.
 Profiles and the host-independent semantics are in the shared
 [enforcement contract](enforcement.md).
 
 | Mechanism | Primary layer | Backstop / fallback | Strength |
 | --------- | ------------- | ------------------- | -------- |
-| Pre-flight gate | `tool.execute.before` deny | — | **Hard block** on every build: the edit never lands. |
-| Protected paths + dangerous commands | `tool.execute.before` deny/throw (load-bearing: the pipeline runs before-hooks first) | `permission.evaluate` native layer (deny) as defense-in-depth — it only ever sees calls the primary already passed; matters if core ever reorders the pipeline | **Hard block** via the primary deny; the native layer is belt-and-braces, never a weakening (it only denies or abstains). |
-| Per-edit lint | `tool.execute.after` track + lint | `filesystem.changed` event | Report-only: the edit already landed, so failures log loudly but never throw. |
-| Completion gate | `session.hook("experimental.idle")` (+ `idle` alias) → `session.synthetic` (same execution) | `event.subscribe` idle net for the boundaries the hook skips (deduped; synthetic-first, `prompt` fallback) | **Async, bounded** by `gate.max_blocks`. `/df-status` shows `Continuation (idle): active` once the hook has completed an evaluation, else the event-subscribe fallback. `execute.before` stays the only true hard wall. |
+| Pre-flight gate | `tool.execute.before` deny (every non-artifact target in a `patch` counts) | `permission.evaluate` deny (`preflight` artifact target only is exempt, never a whole batch) | **Hard block** on every build: the edit never lands. |
+| Protected paths + dangerous commands | `tool.execute.before` deny/throw (load-bearing: the pipeline runs before-hooks first; covers `patch` header paths) | `permission.evaluate` native layer (deny) — checks **all** `resources` (multi-file `patch` targets, all shell segments) and is the sole ODF guardrail layer for Code Mode `file()`/`Bun` writes | **Hard block** via the primary deny; the native layer never weakens host/engine enforcement (it only denies, warns per profile, or abstains). |
+| Per-edit lint | `tool.execute.after` track + lint (`edit`/`write`/`patch` — paths parsed from `patchText` headers) | `filesystem.changed` is narrow best-effort only (core emits it for `.git/HEAD` or explicit `fs.watch` targets, not ordinary tool edits) | Report-only: the edit already landed, so failures log loudly and never throw. |
+| Completion gate | `session.hook("experimental.idle")` → `session.synthetic` (same execution; defers while own `background` subagent/codemode jobs run) | `event.subscribe` net on real `session.execution.succeeded` for settled boundaries where the hook admitted nothing (deduped; `synthetic` then `prompt` fallback on net only) | **Async, bounded** by `gate.max_blocks`. User interruption (`session.execution.interrupted`) aborts in-flight gate checks and never re-prompts. `/df-status` shows `Continuation (idle): active` once the hook has completed an evaluation, else the event-subscribe fallback. `execute.before` stays the only true hard wall. |
 | Session duty roster | `context` hook injection at session start | — | **Legibility only, never blocks**: a checklist of the duties above (steps, scope, review, block budget) so the agent sees the whole contract upfront. `off` produces no roster. |
+
+OpenCode-specific details verified on v2.7.0 / `dev` (2026-12-31):
+
+- **`session.idle` / `session.status` bus events are never published by OpenCode v2**
+  (schemas remain in the manifest only). Real terminal events are
+  `session.execution.succeeded`, `session.execution.interrupted`, and
+  `session.execution.failed`; ODF's event net listens on `session.execution.succeeded`
+  (typed `types` filter) and deliberately never re-prompts on interrupt or model failure.
+- **Promise hook interruption is detach-prone upstream:** OpenCode wraps Promise
+  session hooks in a zero-argument `Effect.promise(() => …)` with no signal, so
+  pressing Esc interrupts core's runner while a running JS gate handler would keep
+  executing detached. ODF subscribes to `session.execution.interrupted` synchronously,
+  aborts each in-flight gate's `AbortSignal` passed into `runCompletion`, tracks a
+  per-session interrupt epoch, and re-checks it before any `synthetic` admission — so
+  an Esc during gate does not wake the agent back up after checks finish. Very narrow
+  residual upstream window: a `synthetic` steer admitted microseconds before Esc but
+  not yet promoted cannot be deleted through `SessionDomain` (it stays unpromoted and
+  can ride a later wake, though upstream's doorbell silence stops it waking on Esc).
+- **Code Mode `full` (`full_codemode`) writes via `file()` or `Bun` globals:** they
+  write through `FileWrite.authorize` + `FileMutation` directly and never emit
+  `tool.execute.before`/`after` for inner writes (outer `execute` shows only `{ code }`).
+  ODF guards them in `permission.evaluate` (`action: "edit"` with all target
+  `resources`), but per-edit lint does not run for them because `execute.after` does
+  not fire. Inner `tools.edit(...)` / `tools.write(...)` calls inside Code Mode **do**
+  fire tool hooks normally. On `v2.7.0` release channel `full_codemode` defaults off;
+  on upstream `dev` (`2b34d46772`) it defaults on for allowlisted model families.
+- **Subdirectory sessions/locations use project-root config and cwd:** `ctx.location.directory`
+  can be a subdirectory; ODF walks up to `location.project.directory` (project root)
+  for `.dev-framework.yml` (or legacy `.opencode-dev-framework.*`) and keeps gate/lint
+  cwd and `.dev-framework/` state at that root directory. Hook state is tracked per
+  Location so multiple locations in one shared server never silence each other.
+- **Multi-project `serve --service` net isolation:** for Promise plugins OpenCode
+  strips ambient `Location.Service` during plugin activation, making `ctx.event.subscribe`
+  receive public bus events from all loaded locations; ODF filters by `event.location.directory`
+  and verifies session ownership via `ctx.session.get` before running a net gate.
+- **Local checkout dogfooding and build churn:** ODF's `pretest` and `pretypecheck`
+  run `npm run build` so tests always run against fresh `dist/`. Upstream watches local
+  plugin directories recursively and ignores only `node_modules`/`.git`/virtualenv
+  folders — `dist.staging`, `dist.build-lock`, and `.dev-framework/` are watched too, and
+  plugin `revision` includes entrypoint `package.json` mtimes. Building on a locally
+  loaded checkout therefore causes upstream `activate` passes and occasional reloads
+  (`loading plugin` log lines alone are often cache no-ops; `watcher stopped`/`started`
+  on `AGENTS.md`/`CLAUDE.md` and ODF's `registered experimental.idle hook` line indicate
+  real scope reloads). ODF builds `tui.d.ts` inside `dist.staging` before `commit` so each
+  build is one atomic directory swap with no post-swap `.d.ts` writes into `dist/`.
 
 ## Flow
 
@@ -86,8 +133,8 @@ flowchart TD
     R -- FAIL --> A
     D --> S{"session idle"}
     S --> GT["completion gate\nsame full contract"]
-    S -. "boundary the\nhook skips" .-> EN["event-subscribe\nidle net"]
-    EN -. "prompt fallback,\ndeduped" .-> GT
+    S -. "boundary the\nhook skips" .-> EN["execution-event\nexec net"]
+    EN -. "synthetic-first,\ndeduped" .-> GT
     GT -- PASS --> DONE["done"]
     GT -- "FAIL, within max_blocks" --> SYN["synthetic continuation"]
     SYN --> A
@@ -268,25 +315,33 @@ the shared [troubleshooting guide](troubleshooting.md).
 
 ### Duplicate plugin ID
 
-Each project must register the plugin **exactly once**. Plugin arrays **merge**
-across config files (global `~/.config/opencode/cli.json` `"plugins"` list,
-global `opencode.jsonc`, project `./opencode.jsonc`,
-`./.opencode/opencode.json[c]`), so a second entry in another file — even one
-pointing at a different path of the same repo such as `packages/odf-core/dist/` — loads the same
-plugin ID twice and the duplicate fails. A leftover `tui.json` entry for the
-same path is the same bug: current OpenCode auto-resolves the `./tui`
-companion from the server entry (local paths included), so the old
-local-dev workaround of listing the repo in both `opencode.json[c]` and
-`tui.json` now double-loads the plugin ID and the duplicate fails. Keep the
-single package entry in `opencode.json[c]` and remove the `tui.json` entry.
-Check all locations, and verify with:
+Each project must register the server plugin **exactly once**. Server `"plugins"`
+arrays **merge** across server config files — global
+`~/.config/opencode/opencode.json` / `opencode.jsonc`, project `./opencode.json` /
+`./opencode.jsonc`, and `./.opencode/opencode.json` / `./.opencode/opencode.jsonc`
+(and the legacy singular `"plugin"` key is also merged) — and plugins auto-discovered
+under `plugin/` or `plugins/` directories (`~/.config/opencode/plugin(s)/`,
+project `.opencode/plugin(s)/`). A second entry in another merged location — even
+one pointing at a different path of the same package such as `packages/odf-core` vs
+a `node_modules` copy — produces `Duplicate plugin ID` (later duplicate reported as
+`failed`). Point at the package directory containing `package.json`, not `dist/`.
+
+`cli.json` (global TUI/CLI config) and legacy `tui.json` are **TUI-only** files:
+OpenCode core's server config loader reads only `opencode.json` / `opencode.jsonc`,
+so `cli.json`/`tui.json` `"plugins"` never merge into server plugin IDs. You also do
+not need a separate TUI `plugins` entry for ODF at all: the server entry's `./tui`
+companion is advertised automatically (`features.tui` on `plugin.list`), so listing
+ODF in both server `plugins` and TUI `cli.json` `plugins` is redundant. Keep one
+server package entry in `opencode.json[c]`. Check all server config locations,
+and verify with:
 
 ```bash
 opencode api get "/api/plugin?location[directory]=/path/to/project"
 ```
 
-The server log only shows harmless `loading plugin` lines for both entries —
-the API view is the one that tells the truth.
+The server log prints `loading plugin` on every `modules.load` pass before its
+content-digest cache check (including no-op passes that do not re-import or reload
+anything) — the API view is the one that tells the truth about plugin state.
 
 ### TUI commands never load
 

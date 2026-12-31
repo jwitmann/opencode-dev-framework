@@ -25,7 +25,10 @@ describe("Phase 26.1: dev_framework_verify tool (server-side gate, reshaped ship
   function createMockCtx() {
     const addedTools = new Map<
       string,
-      { execute: (input: unknown) => Promise<{ content: string }> }
+      {
+        options?: { codemode?: boolean };
+        execute: (input: unknown) => Promise<{ content: string }>;
+      }
     >();
     const ctx = {
       location: { directory },
@@ -41,8 +44,11 @@ describe("Phase 26.1: dev_framework_verify tool (server-side gate, reshaped ship
         hook: vi.fn(async () => ({ dispose: async () => {} })),
         transform: vi.fn(async (callback: (editor: { add: (t: unknown) => void }) => void) => {
           callback({
-            add: (t: { name: string; execute: (input: unknown) => Promise<{ content: string }> }) =>
-              addedTools.set(t.name, t),
+            add: (t: {
+              name: string;
+              options?: { codemode?: boolean };
+              execute: (input: unknown) => Promise<{ content: string }>;
+            }) => addedTools.set(t.name, t),
           });
           return { dispose: async () => {} };
         }),
@@ -83,6 +89,25 @@ describe("Phase 26.1: dev_framework_verify tool (server-side gate, reshaped ship
     expect(addedTools.has("dev_framework_verify")).toBe(true);
     expect(addedTools.has("dev_framework_update")).toBe(true);
     expect(addedTools.has("dev_framework_runtime")).toBe(true);
+  });
+
+  it("marks all dev_framework_* custom tools with options.codemode = false (direct tool definitions)", async () => {
+    writeConfig(gateConfig());
+    const { ctx, addedTools } = createMockCtx();
+    const mod = plugin as unknown as { setup: (c: unknown) => Promise<unknown> };
+    cleanup = (await mod.setup(ctx)) as () => Promise<void> | void;
+    const expectedNames = [
+      "dev_framework_init",
+      "dev_framework_set_profile",
+      "dev_framework_ignore",
+      "dev_framework_verify",
+      "dev_framework_status",
+      "dev_framework_update",
+      "dev_framework_runtime",
+    ];
+    for (const name of expectedNames) {
+      expect(addedTools.get(name)?.options?.codemode, name).toBe(false);
+    }
   });
 
   it("returns readable validation errors for malformed dev_framework_ignore input", async () => {

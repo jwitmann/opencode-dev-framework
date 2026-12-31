@@ -60,7 +60,7 @@ fixtures and dogfooding, trimmed to the plugin-relevant lines.
 
 **On OpenCode:**
 
-Requires OpenCode `v2.x` (live-verified on `v2.0.26`, `v2.2.0`, and `v2.5.1`). V1 agent frontmatter and the V1 plugin API are deprecated upstream and unsupported — agent names come from filenames.
+Requires OpenCode `v2.x` (live-verified on `v2.0.26`, `v2.2.0`, `v2.5.1`, and `v2.7.0`). V1 agent frontmatter and the V1 plugin API are deprecated upstream and unsupported — agent names come from filenames.
 
 ```bash
 opencode plugin add opencode-dev-framework

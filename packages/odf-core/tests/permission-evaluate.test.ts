@@ -317,6 +317,30 @@ describe("Phase 25: permission.hook(evaluate) native layer", () => {
     expect(worktreeRemove.effect).toBe("allow");
   });
 
+  it("preflight exemption reaches root preflight artifact via .. from a subdirectory session", async () => {
+    const sessionDir = join(directory, "packages", "sub");
+    mkdirSync(sessionDir, { recursive: true });
+    const { evaluateHook } = await setup(
+      'profile: standard\npreflight:\n  - "Review the diff before editing"\n',
+      sessionDir,
+    );
+    // Relative to packages/sub, "../../.dev-framework/preflight.md" IS the root artifact.
+    const rootArtifact = makeEvent({
+      action: "edit",
+      resources: ["../../.dev-framework/preflight.md"],
+    });
+    await evaluateHook(rootArtifact);
+    expect(rootArtifact.effect).toBe("allow");
+
+    // A normal sibling source file in that session is still preflight-blocked.
+    const siblingSource = makeEvent({
+      action: "edit",
+      resources: ["./a.ts"],
+    });
+    await evaluateHook(siblingSource);
+    expect(siblingSource.effect).toBe("deny");
+  });
+
   it("matches relative resources resolved against the session's location directory", async () => {
     const sessionDir = join(directory, "packages", "sub");
     mkdirSync(sessionDir, { recursive: true });

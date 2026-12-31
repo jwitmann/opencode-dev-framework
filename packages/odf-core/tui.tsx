@@ -38,24 +38,10 @@ function isOdfToastVariant(value: unknown): value is OdfToast["variant"] {
 export default Plugin.define({
   id: "opencode-dev-framework",
   setup(ctx) {
-    // Server→TUI toasts (`rpc.<id>.toast`, emitted by long server
-    // commands as interim feedback). Guarded: hosts without an event
-    // stream run the commands with no interim feedback, unchanged.
-    try {
-      const data = ctx.data as unknown as {
-        listen?: (handler: (event: { details: { type: string; data: unknown } }) => void) => void;
-      };
-      if (typeof data.listen === "function") {
-        data.listen((event) => {
-          if (event.details.type !== ODF_TOAST_EVENT) return;
-          const toast = parseOdfToast(event.details.data);
-          if (toast === null) return;
-          ctx.ui.toast.show({ ...toast, duration: 10_000 });
-        });
-      }
-    } catch {
-      // No event stream — toasts unavailable, commands still work.
-    }
+    const cleanups: Array<() => void> = [];
+    const cleanup = () => {
+      for (const dispose of cleanups) dispose();
+    };
 
     const getDirectory = (): string => {
       const loc = ctx.location as unknown as { directory?: string } | undefined;
@@ -70,6 +56,38 @@ export default Plugin.define({
       }
       return process.cwd();
     };
+
+    // Server→TUI toasts (`rpc.<id>.toast`, emitted by long server
+    // commands as interim feedback). Guarded: hosts without an event
+    // stream run the commands with no interim feedback, unchanged.
+    // `ctx.data` is passed raw by the host (not in `owned`), so return
+    // cleanup unsubscribing `data.listen` ourselves on deactivate/hot-reload.
+    try {
+      const data = ctx.data as unknown as {
+        listen?: (
+          handler: (event: {
+            details: { type: string; data: unknown; location?: { directory?: unknown } };
+          }) => void,
+        ) => (() => void) | undefined;
+      };
+      if (typeof data.listen === "function") {
+        const unsubscribe = data.listen((event) => {
+          if (event.details.type !== ODF_TOAST_EVENT) return;
+          // RPC events fan out across all server locations; scope toasts to ours.
+          const eventDir = event.details.location?.directory;
+          if (typeof eventDir === "string" && eventDir !== "") {
+            const norm = (d: string) => d.replace(/\\/g, "/").replace(/\/+$/, "");
+            if (norm(eventDir) !== norm(getDirectory())) return;
+          }
+          const toast = parseOdfToast(event.details.data);
+          if (toast === null) return;
+          ctx.ui.toast.show({ ...toast, duration: 10_000 });
+        });
+        if (typeof unsubscribe === "function") cleanups.push(unsubscribe);
+      }
+    } catch {
+      // No event stream — toasts unavailable, commands still work.
+    }
 
     const register = () => {
       try {
@@ -247,12 +265,13 @@ export default Plugin.define({
             return null as unknown as null;
           },
         });
-        return;
+        return cleanup;
       }
     } catch {
       // ignore, fallback below
     }
 
     register();
+    return cleanup;
   },
 });
