@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import plugin from "../src/adapters/opencode/index";
+import { getLocationState, opencodeLocationKey } from "../src/adapters/opencode/location-state";
 import type { StorageLike } from "../src/core/block-store";
 import { clearConfigCache } from "../src/core/config";
 import { drainRuntimeStatusWrites } from "../src/core/runtime-status";
@@ -18,8 +19,8 @@ vi.mock("../src/core/host", async (importOriginal) => {
       options?: Parameters<typeof original.runCommand>[1],
     ) => {
       runLog.calls.push({ command: [...command], cwd: options?.cwd });
-      if (command[0] === "git") {
-        return { stdout: "", stderr: "", exitCode: 0, timedOut: false };
+      if (command[0] === "false") {
+        return { stdout: "", stderr: "", exitCode: 1, timedOut: false };
       }
       return { stdout: "", stderr: "", exitCode: 0, timedOut: false };
     },
@@ -45,13 +46,13 @@ interface StubLocation {
   subscribeOptions: Array<{ signal?: AbortSignal; types?: string[] }>;
 }
 
-function makeConfigYml(profile = "standard"): string {
+function makeConfigYml(profile = "standard", typecheckCommand = "true"): string {
   return [
     `profile: ${profile}`,
     "protect:",
     '  - ".env*"',
     "commands:",
-    '  typecheck: "true"',
+    `  typecheck: "${typecheckCommand}"`,
     "gate:",
     "  require_review: false",
     "  run_typecheck: true",
@@ -223,9 +224,6 @@ describe("OpenCode multi-location state isolation", () => {
     await expect(
       guardA({ tool: "edit", sessionID: "ses_a", input: { path: join(dirA, ".env") } }),
     ).rejects.toThrow(/protected path/);
-    await expect(
-      guardA({ tool: "edit", sessionID: "ses_a", input: { path: join(dirA, ".env") } }),
-    ).rejects.toThrow(/protected path/);
 
     const ctxHookA = a.sessionHooks.get("context") as (e: unknown) => Promise<void>;
     const sysA: Array<{ type: string; text: string }> = [];
@@ -291,5 +289,109 @@ describe("OpenCode multi-location state isolation", () => {
     });
     await waitFor(() => a.storageRemove.mock.calls.length > 0);
     expect(a.storageRemove).toHaveBeenCalledWith("df:blocks:ses_a_delete");
+  });
+
+  it("tools prefer this Location's own state over a sibling sharing the project root", async () => {
+    const rootDir = join(baseDir, "repo-tools");
+    const subDir = join(rootDir, "packages", "pkg");
+    mkdirSync(subDir, { recursive: true });
+    writeFileSync(join(rootDir, ".dev-framework.yml"), makeConfigYml("standard"), "utf8");
+
+    const root = createLocationCtx(rootDir, rootDir);
+    const sub = createLocationCtx(subDir, rootDir);
+    await setupLocation(root);
+    await setupLocation(sub);
+
+    const rootState = getLocationState(opencodeLocationKey({ directory: rootDir }));
+    const subState = getLocationState(opencodeLocationKey({ directory: subDir }));
+    expect(rootState).toBeDefined();
+    expect(subState).toBeDefined();
+    expect(subState?.directory).toBe(rootDir);
+
+    const ignoreTool = sub.addedTools.get("dev_framework_ignore");
+    expect(ignoreTool).toBeDefined();
+    await ignoreTool?.execute({ patterns: ["scratch/**"] });
+    expect(subState?.sessionIgnores).toEqual(["scratch/**"]);
+    expect(rootState?.sessionIgnores).toEqual([]);
+
+    const afterHook = sub.toolHooks.get("execute.after") as (e: unknown) => Promise<unknown>;
+    await afterHook({
+      tool: "edit",
+      sessionID: "ses_sub_tools",
+      input: { filePath: "src/a.ts" },
+      status: "completed",
+      result: {},
+    });
+    expect(subState?.tracker.getChangedFiles()).toContain("packages/pkg/src/a.ts");
+    expect(rootState?.tracker.getChangedFiles()).toEqual([]);
+    const statusTool = sub.addedTools.get("dev_framework_status");
+    const status = await statusTool?.execute({});
+    expect(status?.content).toContain("packages/pkg/src/a.ts");
+  });
+
+  it("gates a root-Location session event only in the root Location, not a subdirectory sibling", async () => {
+    const rootDir = join(baseDir, "repo-events");
+    const subDir = join(rootDir, "packages", "pkg");
+    mkdirSync(subDir, { recursive: true });
+    writeFileSync(join(rootDir, ".dev-framework.yml"), makeConfigYml("standard", "false"), "utf8");
+
+    const root = createLocationCtx(rootDir, rootDir);
+    const sub = createLocationCtx(subDir, rootDir);
+    await setupLocation(root);
+    await setupLocation(sub);
+
+    // `ctx.event.subscribe` is global across Locations: every Location's
+    // subscriber receives the same bus event.
+    const succeeded = {
+      type: "session.execution.succeeded",
+      data: { sessionID: "ses_root_event" },
+      location: { directory: rootDir },
+    };
+    root.pushEvent(succeeded);
+    sub.pushEvent(succeeded);
+    await waitFor(() => root.synthetic.mock.calls.length > 0);
+    // Give the sibling Location's loop time to (wrongly) claim the same event.
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(root.synthetic).toHaveBeenCalledTimes(1);
+    expect(sub.synthetic).not.toHaveBeenCalled();
+
+    // `filesystem.changed` skips session-ownership checks, so it isolates the
+    // Location filter itself: only the root Location may track the file.
+    const fsEvent = {
+      type: "filesystem.changed",
+      data: { file: join(rootDir, "root-note.md") },
+      location: { directory: rootDir },
+    };
+    root.pushEvent(fsEvent);
+    sub.pushEvent(fsEvent);
+    const rootState = getLocationState(opencodeLocationKey({ directory: rootDir }));
+    const subState = getLocationState(opencodeLocationKey({ directory: subDir }));
+    await waitFor(() => rootState?.tracker.has("root-note.md", rootDir) === true);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(subState?.tracker.has("root-note.md", rootDir)).toBe(false);
+  });
+
+  it("ignores events stamped for another Location directory", async () => {
+    const dirA = join(baseDir, "projA-foreign");
+    mkdirSync(dirA, { recursive: true });
+    writeFileSync(join(dirA, ".dev-framework.yml"), makeConfigYml("standard"), "utf8");
+    const a = createLocationCtx(dirA, dirA);
+    await setupLocation(a);
+
+    a.pushEvent({
+      type: "session.deleted",
+      data: { sessionID: "ses_foreign" },
+      location: { directory: join(baseDir, "somewhere-else") },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(a.storageRemove).not.toHaveBeenCalled();
+
+    a.pushEvent({
+      type: "session.deleted",
+      data: { sessionID: "ses_own" },
+      location: { directory: dirA },
+    });
+    await waitFor(() => a.storageRemove.mock.calls.length > 0);
+    expect(a.storageRemove).toHaveBeenCalledWith("df:blocks:ses_own");
   });
 });

@@ -41,7 +41,7 @@ describe("Phase 24: per-edit lint via tool.hook(execute.after)", () => {
     );
   }
 
-  function createMockCtx() {
+  function createMockCtx(locationDirectory = directory, projectDirectory?: string) {
     const sessionHooks = new Map<string, (event: never) => Promise<void> | void>();
     const toolHooks = new Map<string, (event: never) => Promise<void> | void>();
     const addedTools = new Map<
@@ -55,7 +55,12 @@ describe("Phase 24: per-edit lint via tool.hook(execute.after)", () => {
       return registration;
     };
     const ctx = {
-      location: { directory },
+      location: {
+        directory: locationDirectory,
+        ...(projectDirectory !== undefined
+          ? { project: { directory: projectDirectory, id: "proj-1", canonical: projectDirectory } }
+          : {}),
+      },
       session: {
         hook: vi.fn(async (name: string, callback: (event: never) => Promise<void> | void) => {
           sessionHooks.set(name, callback);
@@ -87,9 +92,13 @@ describe("Phase 24: per-edit lint via tool.hook(execute.after)", () => {
     return { ctx, sessionHooks, toolHooks, addedTools, disposers };
   }
 
-  async function setup(profile = "standard", lintCommand?: string) {
+  async function setup(
+    profile = "standard",
+    lintCommand?: string,
+    location?: { directory: string; project: string },
+  ) {
     writeConfig(profile, lintCommand);
-    const mocks = createMockCtx();
+    const mocks = createMockCtx(location?.directory, location?.project);
     const mod = plugin as unknown as { setup: (c: unknown) => Promise<unknown> };
     cleanup = (await mod.setup(mocks.ctx)) as () => Promise<void> | void;
     const after = mocks.toolHooks.get("execute.after");
@@ -328,5 +337,36 @@ describe("Phase 24: per-edit lint via tool.hook(execute.after)", () => {
     expect(await statusContent(addedTools)).toContain("src/first.ts");
     expect(await statusContent(addedTools)).toContain("src/second.ts");
     expect(existsSync(markerPath())).toBe(true);
+  });
+
+  it("subdirectory Location tracks and lints edit paths against the Location directory", async () => {
+    const subDir = join(directory, "packages", "pkg");
+    mkdirSync(join(subDir, "src"), { recursive: true });
+    writeFileSync(join(subDir, "src", "sub-a.ts"), "export const a = 1;\n", "utf8");
+    const logPath = join(directory, "lint-log-sub.txt");
+    const recorder = join(directory, "lint-recorder-sub.mjs");
+    writeFileSync(
+      recorder,
+      `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(logPath)}, process.argv[2] + "\\n");\n`,
+      "utf8",
+    );
+    const { afterHook, addedTools } = await setup("standard", `node ${recorder} {file}`, {
+      directory: subDir,
+      project: directory,
+    });
+
+    await afterHook({
+      tool: "edit",
+      sessionID: "lint-after-subdir",
+      agent: "build",
+      messageID: "m1",
+      id: "call-sub",
+      input: { filePath: "src/sub-a.ts" },
+      status: "completed",
+      result: {},
+    });
+
+    expect(await statusContent(addedTools)).toContain("packages/pkg/src/sub-a.ts");
+    expect(readFileSync(logPath, "utf8").trim()).toBe("packages/pkg/src/sub-a.ts");
   });
 });

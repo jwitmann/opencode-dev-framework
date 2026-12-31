@@ -8,7 +8,7 @@ troubleshooting. The shared [configuration](configuration.md),
 ## Mount
 
 Install through the [README](../../README.md#install). Requires OpenCode
-`v2.x` (live-verified on `v2.0.26`, `v2.2.0`, and `v2.5.1`). V1 agent frontmatter and
+`v2.x` (live-verified on `v2.0.26`, `v2.2.0`, `v2.5.1`, and `v2.7.0`). V1 agent frontmatter and
 the V1 plugin API are deprecated upstream and unsupported.
 
 Point the plugin entry at the package — the registry name, or the
@@ -101,12 +101,16 @@ OpenCode-specific details verified on v2.7.0 / `dev` (2026-12-31):
 - **Subdirectory sessions/locations use project-root config and cwd:** `ctx.location.directory`
   can be a subdirectory; ODF walks up to `location.project.directory` (project root)
   for `.dev-framework.yml` (or legacy `.opencode-dev-framework.*`) and keeps gate/lint
-  cwd and `.dev-framework/` state at that root directory. Hook state is tracked per
-  Location so multiple locations in one shared server never silence each other.
+  cwd and `.dev-framework/` state at that root directory, while relative tool-input,
+  permission, and shell-redirect paths resolve against the Location directory first.
+  Hook state is tracked per Location so multiple locations in one shared server never
+  silence each other.
 - **Multi-project `serve --service` net isolation:** for Promise plugins OpenCode
   strips ambient `Location.Service` during plugin activation, making `ctx.event.subscribe`
-  receive public bus events from all loaded locations; ODF filters by `event.location.directory`
-  and verifies session ownership via `ctx.session.get` before running a net gate.
+  receive public bus events from all loaded locations; ODF keeps only events whose
+  `event.location.directory` equals this exact Location directory and verifies session
+  ownership via `ctx.session.get` before running a net gate (root and subdirectory
+  Locations can share one project root, so matching the root would double-gate).
 - **Local checkout dogfooding and build churn:** ODF's `pretest` and `pretypecheck`
   run `npm run build` so tests always run against fresh `dist/`. Upstream watches local
   plugin directories recursively and ignores only `node_modules`/`.git`/virtualenv
@@ -115,8 +119,9 @@ OpenCode-specific details verified on v2.7.0 / `dev` (2026-12-31):
   loaded checkout therefore causes upstream `activate` passes and occasional reloads
   (`loading plugin` log lines alone are often cache no-ops; `watcher stopped`/`started`
   on `AGENTS.md`/`CLAUDE.md` and ODF's `registered experimental.idle hook` line indicate
-  real scope reloads). ODF builds `tui.d.ts` inside `dist.staging` before `commit` so each
-  build is one atomic directory swap with no post-swap `.d.ts` writes into `dist/`.
+  real scope reloads). The JS entries swap atomically (`dist.staging` → `dist`); `tui.d.ts`
+  still emits just after `commit` (`build:tui`) because `tui.tsx` imports `./dist/...` and a
+  clean checkout has no prior `dist/` to resolve against.
 
 ## Flow
 
@@ -495,7 +500,7 @@ opencode run --standalone --model <model> --agent build "<task>"
 ### Version matrix
 
 Requires OpenCode `v2.x` (`@opencode/plugin` `^2`) — tested on `v2.0.26`,
-`v2.2.0`, and `v2.5.1`. On `v1.18.18–1.18.31` use the `v1` branch of this plugin (`plugin`
+`v2.2.0`, `v2.5.1`, and `v2.7.0`. On `v1.18.18–1.18.31` use the `v1` branch of this plugin (`plugin`
 key). The `./tui` companion is auto-discovered from the server entry on `v2`
 (npm and local-path entries alike) — no separate `tui.json` needed.
 

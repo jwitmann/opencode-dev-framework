@@ -51,10 +51,12 @@ import { checkTemplateUpdates, summarizeDrift } from "./update.js";
 import type { EnforceableSnapshot } from "./weakening.js";
 
 // ---------------------------------------------------------------------------
-// Internal state — single plugin instance per location.directory.
-// HookState is kept in module scope, not in a registry keyed by directory,
-// because V2 Context is already per-location. The registry map is still
-// used for legacy test helpers (buildHooks) that inject a fake directory.
+// Internal state — DSH and Pi keep one plugin instance per process, so they
+// use this module-scope singleton. OpenCode tracks `HookState` per Location
+// in `adapters/opencode/location-state.ts`: package installs share one module
+// instance across Locations, so a module singleton let one Location silence
+// another. The registry map is still used for legacy test helpers
+// (buildHooks) that inject a fake directory.
 // ---------------------------------------------------------------------------
 
 export interface HookState {
@@ -186,6 +188,9 @@ export interface HookState {
  * `getActiveState()` (writes go through `setActiveState`), mirroring the
  * `registry.ts` getter/setter idiom. Never exported mutable: an ESM live
  * `let` binding would let any importer assign past the setter.
+ *
+ * DSH and Pi use this module-scope singleton; OpenCode tracks per-Location
+ * state in `adapters/opencode/location-state.ts`.
  */
 let activeState: HookState | null = null;
 export function getActiveState(): HookState | null {

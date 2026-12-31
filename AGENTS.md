@@ -189,7 +189,8 @@ opencode-dev-framework/          # npm-workspaces monorepo (plan 42)
 │   │   │   └── …               # commands, rules, registry, logger, types, …
 │   │   ├── adapters/
 │   │   │   ├── opencode/       # OpenCode registration (Plugin.define, thin)
-│   │   │   │   └── index.ts    # Plugin entry point (package main)
+│   │   │   │   ├── index.ts    # Plugin entry point (package main)
+│   │   │   │   └── location-state.ts # Per-Location HookState + project-root resolution
 │   │   │   ├── dsh/            # DSH Cordis wiring over core (plan 25)
 │   │   │       ├── index.ts    # apply(ctx): pre/post-execute, turn-stopping
 │   │   │       └── extract.ts  # DSH envelope → core guard inputs (pure)

@@ -11,6 +11,7 @@ const hostControl = vi.hoisted(() => ({
   runs: [] as Array<{ command: string[]; cwd?: string; hadSignal: boolean }>,
   slowMode: "ignore" as "ignore" | "honor",
   slowMs: 150,
+  signalAborts: 0,
 }));
 
 const completionCalls = vi.hoisted(() => ({ count: 0 }));
@@ -54,6 +55,7 @@ vi.mock("../src/core/host", async (importOriginal) => {
           options?.signal?.addEventListener(
             "abort",
             () => {
+              hostControl.signalAborts += 1;
               clearTimeout(timer);
               resolve({ stdout: "", stderr: "", exitCode: 1, timedOut: false, cancelled: true });
             },
@@ -220,6 +222,7 @@ describe("OpenCode gate lifecycle (background, interrupt, execution-event net)",
     completionCalls.count = 0;
     hostControl.slowMode = "ignore";
     hostControl.slowMs = 150;
+    hostControl.signalAborts = 0;
     directory = mkdtempSync(join(tmpdir(), "df-oc-gate-lc-"));
     cleanups = [];
   });
@@ -348,8 +351,42 @@ describe("OpenCode gate lifecycle (background, interrupt, execution-event net)",
     });
 
     await gateRun;
+    // The in-flight command must observe the abort on its signal — the epoch
+    // check alone would also suppress synthetic and mask a missing abort.
+    expect(hostControl.signalAborts).toBeGreaterThan(0);
     expect(stub.synthetic).not.toHaveBeenCalled();
     expect(stub.prompt).not.toHaveBeenCalled();
+  });
+
+  it("does not start or admit a gate when user Esc lands before the idle boundary evaluation begins", async () => {
+    const stub = createStubSession(directory);
+    let releaseGet: (() => void) | undefined;
+    const getGate = new Promise<void>((resolve) => {
+      releaseGet = resolve;
+    });
+    (stub.ctx as { session: { get: ReturnType<typeof vi.fn> } }).session.get = vi.fn(
+      async ({ sessionID }: { sessionID: string }) => {
+        await getGate;
+        return { id: sessionID, location: { directory } };
+      },
+    );
+    const { hook } = await mount(FAIL_CMD_YML, stub);
+
+    const gateRun = hook({ sessionID: "s-esc-pre", background: [] });
+    await delay(20);
+    stub.pushEvent({
+      type: "session.execution.interrupted",
+      data: { sessionID: "s-esc-pre", reason: "user" },
+      location: { directory },
+    });
+    await delay(20);
+    releaseGet?.();
+    await gateRun;
+    await delay(100);
+
+    expect(completionCalls.count).toBe(0);
+    expect(stub.synthetic).not.toHaveBeenCalled();
+    expect(hostControl.runs.some((r) => r.command[0] === "false")).toBe(false);
   });
 
   it("execution.succeeded net runs gate for hook-skipped boundaries", async () => {

@@ -67,6 +67,7 @@ describe("Phase 25: permission.hook(evaluate) native layer", () => {
 
   function createMockCtx(sessionLocationDir?: string) {
     const permissionHooks = new Map<string, (event: never) => Promise<void> | void>();
+    const toolHooks = new Map<string, (event: never) => Promise<void> | void>();
     const ctx = {
       location: {
         directory: sessionLocationDir ?? directory,
@@ -84,7 +85,10 @@ describe("Phase 25: permission.hook(evaluate) native layer", () => {
         }),
       },
       tool: {
-        hook: vi.fn(async () => ({ dispose: async () => {} })),
+        hook: vi.fn(async (name: string, callback: (event: never) => Promise<void> | void) => {
+          toolHooks.set(name, callback);
+          return { dispose: async () => {} };
+        }),
         transform: vi.fn(async (callback: (editor: { add: (t: unknown) => void }) => void) => {
           callback({ add: () => {} });
           return { dispose: async () => {} };
@@ -97,7 +101,7 @@ describe("Phase 25: permission.hook(evaluate) native layer", () => {
       },
       app: { version: "2.0.26" },
     };
-    return { ctx, permissionHooks };
+    return { ctx, permissionHooks, toolHooks };
   }
 
   async function setup(configBody: string, sessionLocationDir?: string) {
@@ -107,7 +111,13 @@ describe("Phase 25: permission.hook(evaluate) native layer", () => {
     cleanup = (await mod.setup(mocks.ctx)) as () => Promise<void> | void;
     const evaluate = mocks.permissionHooks.get("evaluate");
     expect(evaluate).toBeDefined();
-    return { ...mocks, evaluateHook: evaluate as (event: EvalEvent) => Promise<void> };
+    const executeBefore = mocks.toolHooks.get("execute.before");
+    expect(executeBefore).toBeDefined();
+    return {
+      ...mocks,
+      evaluateHook: evaluate as (event: EvalEvent) => Promise<void>,
+      executeBeforeHook: executeBefore as (event: unknown) => Promise<unknown>,
+    };
   }
 
   function makeEvent(over: Partial<EvalEvent> & { action: string }): EvalEvent {
@@ -377,5 +387,76 @@ describe("Phase 25: permission.hook(evaluate) native layer", () => {
     const advisoryEvent = makeEvent({ action: "edit", resources: ["src/a.ts"] });
     await expect(advisory.evaluateHook(advisoryEvent)).resolves.toBeUndefined();
     expect(advisoryEvent.effect).toBe("allow");
+  });
+
+  it("execute.before guard checks every target path in a multi-file patch", async () => {
+    const { executeBeforeHook } = await setup(standardConfig());
+    const patchText = [
+      "*** Begin Patch",
+      "*** Update File: src/safe.ts",
+      "@@",
+      "-a",
+      "+b",
+      "*** Update File: .env.local",
+      "@@",
+      "-a",
+      "+b",
+      "*** End Patch",
+      "",
+    ].join("\n");
+    await expect(
+      executeBeforeHook({
+        tool: "patch",
+        sessionID: "perm-patch",
+        input: { patchText },
+      }),
+    ).rejects.toThrow(/protected path/);
+  });
+
+  it("shell redirects resolve against the session's Location directory at both guard layers", async () => {
+    const sessionDir = join(directory, "packages", "sub");
+    mkdirSync(sessionDir, { recursive: true });
+    const { evaluateHook, executeBeforeHook } = await setup(
+      'profile: standard\nprotect:\n  - "packages/sub/.secret"\n',
+      sessionDir,
+    );
+    const event = makeEvent({ action: "shell", resources: ["echo x > .secret"] });
+    await evaluateHook(event);
+    expect(event.effect).toBe("deny");
+    await expect(
+      executeBeforeHook({
+        tool: "bash",
+        sessionID: "perm-shell-sub",
+        input: { command: "echo x > .secret" },
+      }),
+    ).rejects.toThrow(/protected path/);
+  });
+
+  it("resolves relative edit resources against the Location directory only (file/directory collision)", async () => {
+    const sessionDir = join(directory, "packages", "sub");
+    mkdirSync(join(directory, "foo"), { recursive: true });
+    mkdirSync(sessionDir, { recursive: true });
+    writeFileSync(join(sessionDir, "foo"), "export {};\n", "utf8");
+    const { evaluateHook } = await setup(
+      'profile: standard\nprotect:\n  - "packages/sub/foo"\n',
+      sessionDir,
+    );
+    const event = makeEvent({ action: "edit", resources: ["foo"] });
+    await evaluateHook(event);
+    expect(event.effect).toBe("deny");
+    expect(event.message).toContain("protected path");
+  });
+
+  it("does not deny a subdirectory file for a root-anchored pattern that only matches the root base", async () => {
+    const sessionDir = join(directory, "packages", "sub");
+    mkdirSync(sessionDir, { recursive: true });
+    const { evaluateHook } = await setup(
+      'profile: standard\nprotect:\n  - "secrets/**"\n',
+      sessionDir,
+    );
+    const event = makeEvent({ action: "edit", resources: ["secrets/x.ts"] });
+    await evaluateHook(event);
+    expect(event.effect).toBe("allow");
+    expect(event.message).toBeUndefined();
   });
 });

@@ -1,7 +1,8 @@
 /** @jsxImportSource @opentui/solid */
 
+import { resolve } from "node:path";
 import { Plugin } from "@opencode/plugin/tui";
-import { ODF_TOAST_EVENT } from "./dist/adapters/opencode/notifications.js";
+import { ODF_TOAST_EVENT, type OdfToast } from "./dist/adapters/opencode/notifications.js";
 import {
   type BaselineAction,
   changeProfile,
@@ -16,12 +17,6 @@ import { readRuntimeStatus } from "./dist/core/runtime-status.js";
 import type { Profile } from "./dist/core/types.js";
 
 const PROFILES: Profile[] = ["off", "advisory", "standard", "strict"];
-
-type OdfToast = {
-  readonly title: string;
-  readonly message: string;
-  readonly variant: "info" | "success" | "warning" | "error";
-};
 
 function parseOdfToast(value: unknown): OdfToast | null {
   if (value === null || typeof value !== "object") return null;
@@ -73,11 +68,11 @@ export default Plugin.define({
       if (typeof data.listen === "function") {
         const unsubscribe = data.listen((event) => {
           if (event.details.type !== ODF_TOAST_EVENT) return;
-          // RPC events fan out across all server locations; scope toasts to ours.
+          // RPC events fan out across all server locations; scope toasts to ours
+          // with the same exact resolved-Location match the server adapter uses.
           const eventDir = event.details.location?.directory;
           if (typeof eventDir === "string" && eventDir !== "") {
-            const norm = (d: string) => d.replace(/\\/g, "/").replace(/\/+$/, "");
-            if (norm(eventDir) !== norm(getDirectory())) return;
+            if (resolve(eventDir) !== resolve(getDirectory())) return;
           }
           const toast = parseOdfToast(event.details.data);
           if (toast === null) return;
@@ -249,7 +244,9 @@ export default Plugin.define({
       } catch (e) {
         try {
           console.warn("[opencode-dev-framework:tui] keymap registration failed:", String(e));
-        } catch {}
+        } catch {
+          // console may be unavailable in this host; keymap failure stays silent.
+        }
       }
     };
 

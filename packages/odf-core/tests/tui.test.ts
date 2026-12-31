@@ -353,18 +353,20 @@ describe("TUI plugin module", () => {
     expect(shown).toHaveLength(2);
   });
 
-  it("stages TUI declarations inside build-staging before atomic commit (nothing writes post-swap)", () => {
+  it("emits TUI declarations after the atomic swap (tui.tsx resolves ./dist, absent on a clean checkout)", () => {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
       scripts: Record<string, string>;
     };
     const build = pkg.scripts.build ?? "";
-    expect(build.endsWith("build-staging.mjs commit")).toBe(true);
-    expect(build).toContain("npm run build:tui:staging");
-    const stagingScript = pkg.scripts["build:tui:staging"] ?? "";
-    expect(stagingScript).toContain("tsconfig.tui.json");
-    expect(stagingScript).toContain("--outDir dist.staging");
-    expect(build.indexOf("npm run build:tui:staging")).toBeLessThan(
-      build.indexOf("build-staging.mjs commit"),
-    );
+    const commitAt = build.indexOf("build-staging.mjs commit");
+    expect(commitAt).toBeGreaterThanOrEqual(0);
+    expect(build).toContain("npm run build:tui");
+    expect(build.indexOf("npm run build:tui")).toBeGreaterThan(commitAt);
+    // Pre-commit declaration emit breaks a clean checkout: tui.tsx imports
+    // `./dist/...` and CI has no prior dist to resolve against (2026-12-13).
+    expect(build).not.toContain("build:tui:staging");
+    const tuiScript = pkg.scripts["build:tui"] ?? "";
+    expect(tuiScript).toContain("tsconfig.tui.json");
+    expect(tuiScript).toContain("--outDir dist");
   });
 });

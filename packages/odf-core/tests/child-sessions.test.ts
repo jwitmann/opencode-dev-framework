@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -380,13 +380,19 @@ describe("child sessions never touch the parent review artifact", () => {
     vi.restoreAllMocks();
   });
 
-  function createMockCtx(sessionGet: (id: string) => Promise<{ parentID?: string | null }>) {
+  function createMockCtx(
+    sessionGet: (id: string) => Promise<{ parentID?: string | null }>,
+    location: { directory: string; project?: string } = { directory },
+  ) {
     const sessionHooks = new Map<string, (event: never) => Promise<void> | void>();
     const toolHooks = new Map<string, (event: never) => Promise<void> | void>();
     const permissionHooks = new Map<string, (event: never) => Promise<void> | void>();
     const makeRegistration = () => ({ dispose: vi.fn(async () => {}) });
     const ctx = {
-      location: { directory },
+      location: {
+        directory: location.directory,
+        ...(location.project !== undefined ? { project: { directory: location.project } } : {}),
+      },
       session: {
         hook: vi.fn(async (name: string, callback: (event: never) => Promise<void> | void) => {
           sessionHooks.set(name, callback);
@@ -429,11 +435,18 @@ describe("child sessions never touch the parent review artifact", () => {
     return { ctx, sessionHooks, toolHooks, permissionHooks };
   }
 
-  async function setupWith(parents: Record<string, string | null>, profile = "standard") {
+  async function setupWith(
+    parents: Record<string, string | null>,
+    profile = "standard",
+    location: { directory: string; project?: string } = { directory },
+  ) {
     writeFileSync(join(directory, ".opencode-dev-framework.yml"), `profile: ${profile}\n`);
-    const { ctx, sessionHooks, toolHooks, permissionHooks } = createMockCtx(async (id) => ({
-      parentID: parents[id] ?? null,
-    }));
+    const { ctx, sessionHooks, toolHooks, permissionHooks } = createMockCtx(
+      async (id) => ({
+        parentID: parents[id] ?? null,
+      }),
+      location,
+    );
     const mod = plugin as unknown as { setup: (c: unknown) => Promise<unknown> };
     const result = await mod.setup(ctx);
     return {
@@ -748,6 +761,36 @@ describe("child sessions never touch the parent review artifact", () => {
       await permissionEvaluate?.(childEvent as never);
       expect(childEvent.effect).toBe("allow");
       expect(logText()).toContain("child sessions never write");
+    } finally {
+      if (typeof h.dispose === "function") await h.dispose();
+    }
+  });
+
+  it("denies child shell redirects to the root review artifact from a subdirectory Location", async () => {
+    const subDir = join(directory, "packages", "sub");
+    mkdirSync(subDir, { recursive: true });
+    const h = await setupWith({ ses_child: "ses_parent" }, "standard", {
+      directory: subDir,
+      project: directory,
+    });
+    try {
+      const executeBefore = h.toolHooks.get("execute.before");
+      await expect(
+        executeBefore?.({
+          tool: "bash",
+          sessionID: "ses_child",
+          input: { command: "echo hi > ../../.dev-framework/review.md" },
+        } as never),
+      ).rejects.toThrow(/child sessions never write/i);
+      const permissionEvaluate = h.permissionHooks.get("evaluate");
+      const redirectEvent = {
+        action: "shell",
+        resources: ["echo hi > ../../.dev-framework/review.md"],
+        effect: "allow",
+        sessionID: "ses_child",
+      };
+      await permissionEvaluate?.(redirectEvent as never);
+      expect(redirectEvent.effect).toBe("deny");
     } finally {
       if (typeof h.dispose === "function") await h.dispose();
     }

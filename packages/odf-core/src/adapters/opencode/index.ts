@@ -36,7 +36,7 @@
 
 import { statSync } from "node:fs";
 import { stat } from "node:fs/promises";
-import { isAbsolute, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { Plugin } from "@opencode/plugin";
 import type { Context } from "@opencode/plugin/promise/plugin";
 import {
@@ -279,16 +279,17 @@ async function safeLogQuietly(
   }
 }
 
-/** True when `resource` resolves to an existing directory under any of `bases`. */
-function resolvesToDirectory(resource: string, bases: readonly string[]): boolean {
-  for (const base of bases) {
-    try {
-      if (statSync(toAbsolutePath(resource, base)).isDirectory()) return true;
-    } catch {
-      // Missing path: a file target, not an existing directory.
-    }
+/**
+ * True when `resource` (relative to the session's Location directory) resolves
+ * to an existing directory under `base`.
+ */
+function resolvesToDirectory(resource: string, base: string): boolean {
+  try {
+    return statSync(toAbsolutePath(resource, base)).isDirectory();
+  } catch {
+    // Missing path: a file target, not an existing directory.
+    return false;
   }
-  return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -371,22 +372,22 @@ const plugin = Plugin.define({
     // one cached host lookup per session lifetime; undefined on older
     // cores, where every session reads as top-level (behavior unchanged).
     const sessionGetter = childSessionGetter(ctx);
-    // Permission `resources` and tool `input.path` strings are relative to the
-    // session's location directory, which is `ctx.location.directory` for this
-    // Location's hooks. When that is a subdirectory of `state.directory` (the
-    // resolved project root), check both bases — pure sync, no `session.get`
-    // calls (preserves hot-path lookup invariants and test lookup counts).
-    const basesForResources = (values: readonly string[]): string[] => {
-      if (locationDirectory !== state.directory && values.some((v) => !isAbsolute(v))) {
-        return [locationDirectory, state.directory];
-      }
-      return [state.directory];
-    };
+    // Permission `resources`, shell redirects, and tool `input.path` strings
+    // are relative to the session's Location directory (`ctx.location.directory`),
+    // while guards, tracker, and lint work in project-root coordinates
+    // (`state.directory`, resolved via `resolveOpenCodeProjectDirectory`).
+    // `projectPath` maps an incoming path through the Location base into a
+    // root-relative form; absolute paths pass through and out-of-tree paths
+    // become `../…` (rejected by tracker containment).
+    const projectPath = (filePath: string): string =>
+      normalizeProjectPath(toAbsolutePath(filePath, locationDirectory), state.directory);
+    // Exact Location match only: `ctx.event.subscribe` is global across
+    // Locations, and a root + subdirectory Location can share one project
+    // `state.directory` — matching that would let both claim the same event.
     const isEventForThisLocation = (event: unknown): boolean => {
       const loc = (event as { location?: { directory?: unknown } | null } | null)?.location;
       if (loc && typeof loc.directory === "string" && loc.directory !== "") {
-        const locDir = resolve(loc.directory);
-        return locDir === locationDirectory || locDir === state.directory;
+        return resolve(loc.directory) === locationDirectory;
       }
       return true;
     };
@@ -407,7 +408,9 @@ const plugin = Plugin.define({
         } | null;
         const ownerDir = info?.location?.directory;
         if (typeof ownerDir !== "string" || ownerDir === "") return true;
-        return resolve(ownerDir) === locationDirectory || resolve(ownerDir) === state.directory;
+        // Exact Location ownership only (see `isEventForThisLocation`): a
+        // root + subdirectory Location share `state.directory`.
+        return resolve(ownerDir) === locationDirectory;
       } catch {
         // Lookup failure: do not block net fallback when ownership unknown.
         return true;
@@ -579,9 +582,12 @@ const plugin = Plugin.define({
     const evaluateAndContinue = async (
       sessionID: string,
       lever: "idle" | "fallback",
+      startEpoch: number,
     ): Promise<void> => {
       if (!isLive()) return;
-      const startEpoch = interruptEpoch.get(sessionID) ?? 0;
+      // User Esc landed while this boundary was still awaiting its pre-gate
+      // checks: never start a gate (or admit a continuation) for that turn.
+      if ((interruptEpoch.get(sessionID) ?? 0) !== startEpoch) return;
       // Checked-and-set synchronously — no await between check and add.
       if (state.inFlightGate.has(sessionID)) return;
       state.inFlightGate.add(sessionID);
@@ -687,6 +693,10 @@ const plugin = Plugin.define({
             ((event as { sessionID: string }).sessionID as string)) ||
           getEventSessionID(event);
         if (!sessionID || !isEventForThisLocation(event)) return;
+        // Snapshot the interrupt epoch before any await: an Esc during the
+        // pre-gate lookups must suppress this boundary (checked in
+        // `evaluateAndContinue`).
+        const startEpoch = interruptEpoch.get(sessionID) ?? 0;
         // Child sessions owe no review duty (plan 23 phase 1) — includes
         // primed `/btw` side threads. Parent answers for the tree.
         const child = await resolveChildSession(sessionID, sessionGetter);
@@ -731,7 +741,7 @@ const plugin = Plugin.define({
           return;
         }
         deferredBackgroundSessions.delete(sessionID);
-        await evaluateAndContinue(sessionID, "idle");
+        await evaluateAndContinue(sessionID, "idle", startEpoch);
       } catch (error) {
         await safeLogQuietly(
           state,
@@ -826,11 +836,12 @@ const plugin = Plugin.define({
               // asserts all targets in one request — check EVERY resource.
               // Exclude existing directories: `worktree_create`/`worktree_remove`
               // assert `action:"edit"` on a directory path (`opencode.ts`).
-              const bases = action === "edit" ? basesForResources(resources) : [state.directory];
               const fileResources =
-                action === "edit" ? resources.filter((r) => !resolvesToDirectory(r, bases)) : [];
+                action === "edit"
+                  ? resources.filter((r) => !resolvesToDirectory(r, locationDirectory))
+                  : [];
               const editCandidates = [
-                ...new Set(fileResources.flatMap((r) => bases.map((b) => toAbsolutePath(r, b)))),
+                ...new Set(fileResources.map((r) => toAbsolutePath(r, locationDirectory))),
               ];
               // Pre-flight (mirrors execute.before; the artifact itself stays
               // writable, but a batch containing other in-project targets is
@@ -882,10 +893,17 @@ const plugin = Plugin.define({
                 }
               }
               // Child sessions never write the parent's review artifact.
-              // Shell: parse every segment's redirects so later segments in a
-              // pipeline are not invisible to redirect checks.
-              const redirectTargets =
-                action === "shell" ? resources.flatMap((r) => extractRedirectTargets(r)) : [];
+              // Shell: parse every segment's redirects once, resolved through
+              // the Location base; later pipeline segments stay visible to both
+              // the artifact duty and the guard below.
+              const shellSegments =
+                action === "shell"
+                  ? resources.map((segment) => ({
+                      segment,
+                      redirectTargets: extractRedirectTargets(segment).map(projectPath),
+                    }))
+                  : [];
+              const redirectTargets = shellSegments.flatMap((s) => s.redirectTargets);
               {
                 let resourceHitsArtifact = false;
                 if (action === "edit") {
@@ -919,18 +937,21 @@ const plugin = Plugin.define({
                   }
                 }
               }
-              const verdict =
-                action === "edit"
-                  ? toPermissionGuard(state.config, "edit", editCandidates, state.directory)
-                  : toPermissionGuard(
-                      state.config,
-                      action,
-                      resources,
-                      state.directory,
-                      resources.length === 1
-                        ? { command: resources[0] as string, redirectTargets }
-                        : undefined,
-                    );
+              let verdict: ReturnType<typeof toPermissionGuard> = null;
+              if (action === "edit") {
+                verdict = toPermissionGuard(state.config, "edit", editCandidates, state.directory);
+              } else {
+                // Per segment: the shared mapper applies a preparsed shell
+                // only to its first resource, and each segment's redirect
+                // targets are Location-resolved above.
+                for (const { segment, redirectTargets: segmentTargets } of shellSegments) {
+                  verdict = toPermissionGuard(state.config, action, [segment], state.directory, {
+                    command: segment,
+                    redirectTargets: segmentTargets,
+                  });
+                  if (verdict !== null) break;
+                }
+              }
               if (verdict === null) {
                 return;
               }
@@ -1027,14 +1048,12 @@ const plugin = Plugin.define({
           // the shell command string feeds the artifact duty and the
           // guardrail seam — parse once, share with both.
           const editTargets = FILE_TOOLS.has(toolName) ? extractFilePaths(input) : [];
-          const editBases =
-            editTargets.length > 0 ? basesForResources(editTargets) : [state.directory];
           const editCandidates = [
-            ...new Set(editTargets.flatMap((t) => editBases.map((b) => toAbsolutePath(t, b)))),
+            ...new Set(editTargets.map((t) => toAbsolutePath(t, locationDirectory))),
           ];
           const shellCommand = SHELL_TOOLS.has(toolName) ? extractCommand(input) : undefined;
           const redirectTargets =
-            shellCommand !== undefined ? extractRedirectTargets(shellCommand) : [];
+            shellCommand !== undefined ? extractRedirectTargets(shellCommand).map(projectPath) : [];
           const writesArtifact =
             editCandidates.some((c) => isReviewArtifact(c, state.directory)) ||
             (shellCommand !== undefined &&
@@ -1046,9 +1065,9 @@ const plugin = Plugin.define({
               const reason = childArtifactDenial();
               const extra = { tool: toolName, sessionID, depth: child.depth };
               if (state.config.profile === "advisory") {
-                await safeLog(state, "warn", reason, extra);
+                await safeLogQuietly(state, "warn", reason, extra);
               } else {
-                await safeLog(state, "error", reason, extra);
+                await safeLogQuietly(state, "error", reason, extra);
                 throw new Error(`[opencode-dev-framework] ${reason}`);
               }
             }
@@ -1082,9 +1101,9 @@ const plugin = Plugin.define({
             if (reason !== null) {
               const extra = { tool: toolName, sessionID, artifact: PREFLIGHT_ARTIFACT_REL };
               if (state.config.profile === "advisory") {
-                await safeLog(state, "warn", reason, extra);
+                await safeLogQuietly(state, "warn", reason, extra);
               } else {
-                await safeLog(state, "error", reason, extra);
+                await safeLogQuietly(state, "error", reason, extra);
                 throw new Error(`[opencode-dev-framework] ${reason}`);
               }
             }
@@ -1116,10 +1135,10 @@ const plugin = Plugin.define({
           const message = result.reason ?? "blocked by guardrails";
           const extra = { tool: toolName, sessionID, pattern: result.matchedPattern };
           if (result.decision === "warn") {
-            await safeLog(state, "warn", message, extra);
+            await safeLogQuietly(state, "warn", message, extra);
             return;
           }
-          await safeLog(state, "error", message, extra);
+          await safeLogQuietly(state, "error", message, extra);
           throw new Error(`[opencode-dev-framework] ${message}`);
         } catch (error) {
           // Evaluation failure (not a verdict): profile-dependent, like
@@ -1131,13 +1150,13 @@ const plugin = Plugin.define({
           }
           const guardMessage = `execute.before guard error: ${error instanceof Error ? error.message : String(error)}`;
           if (guardErrorDecision(state.config.profile) === "deny") {
-            await safeLog(state, "error", guardMessage, {
+            await safeLogQuietly(state, "error", guardMessage, {
               tool: event.tool,
               sessionID: event.sessionID,
             });
             throw new Error(`[opencode-dev-framework] ${guardMessage}`);
           }
-          await safeLog(state, "warn", guardMessage, {
+          await safeLogQuietly(state, "warn", guardMessage, {
             tool: event.tool,
             sessionID: event.sessionID,
           });
@@ -1162,10 +1181,13 @@ const plugin = Plugin.define({
           if (state.config.profile === "off") return;
           if (!FILE_TOOLS.has(event.tool)) return;
           const filePaths = extractFilePaths(event.input);
-          for (const filePath of filePaths) {
+          for (const rawPath of filePaths) {
+            // Tool inputs are relative to the Location directory; tracker and
+            // lint work in project-root coordinates.
+            const filePath = projectPath(rawPath);
             try {
-              // Out-of-tree absolute paths (sibling repos, home dir) are outside
-              // the gate's jurisdiction: `tracker.add` returns false for them.
+              // Out-of-tree paths become `../…` and are outside the gate's
+              // jurisdiction: `tracker.add` returns false for them.
               if (!state.tracker.add(filePath, state.directory)) continue;
               if (event.status !== "completed") {
                 await safeLogQuietly(
@@ -1329,9 +1351,12 @@ const plugin = Plugin.define({
             if (!validated.ok) return { content: validated.error };
             const { directory: requestedDirectory, ...parsed } = validated.args;
             const targetDir = requestedDirectory ?? directory;
-            const live = findLiveStateForDirectory(targetDir);
+            // Prefer this tool's own Location state: root + subdirectory
+            // Locations can share one resolved project root, and a sibling
+            // lookup must never answer for this Location's session.
             const own = state.directory === targetDir ? state : null;
-            const holder = live ?? own;
+            const live = findLiveStateForDirectory(targetDir);
+            const holder = own ?? live;
             if (holder === null && parsed.patterns.length > 0 && !parsed.store) {
               return {
                 content: `No live session for ${targetDir}: session ignores have nowhere to live. Re-run with store:true to persist to gate.ignore instead.`,
@@ -1348,9 +1373,11 @@ const plugin = Plugin.define({
                 state.config = newConfig;
                 state.constitution = newConstitution;
               }
-              if (live && live !== state && live.directory === targetDir) {
-                live.config = newConfig;
-                live.constitution = newConstitution;
+              for (const liveState of liveStatesForDirectory(targetDir)) {
+                if (liveState !== state) {
+                  liveState.config = newConfig;
+                  liveState.constitution = newConstitution;
+                }
               }
             }
             let content = result.message;
@@ -1380,9 +1407,9 @@ const plugin = Plugin.define({
             const { sessionVerifyCache, verifyGate } = await import("../../core/commands.js");
             const args = input as { directory?: string };
             const targetDir = args.directory ?? directory;
-            const live = findLiveStateForDirectory(targetDir);
             const own = state.directory === targetDir ? state : null;
-            const holder = live ?? own;
+            const live = findLiveStateForDirectory(targetDir);
+            const holder = own ?? live;
             // Live tracker's changed files beat the TUI's empty default: a
             // mid-session verify scopes `changed` steps to real edits.
             const cfg = holder?.config ?? loadConfig(targetDir);
@@ -1423,15 +1450,13 @@ const plugin = Plugin.define({
             const { renderStatus } = await import("../../core/format-status.js");
             const args = input as { directory?: string };
             const targetDir = args.directory ?? directory;
-            const live = findLiveStateForDirectory(targetDir);
             const own = state.directory === targetDir ? state : null;
-            const cfg = (live ?? own)?.config ?? loadConfig(targetDir);
-            // renderStatus expects HookState? pass live ?? own (may be null for other dirs)
+            const live = findLiveStateForDirectory(targetDir);
+            const holder = own ?? live;
+            const cfg = holder?.config ?? loadConfig(targetDir);
+            // renderStatus expects HookState? pass holder (may be null for other dirs)
             return {
-              content: renderStatus(
-                cfg,
-                (live ?? own) as unknown as Parameters<typeof renderStatus>[1],
-              ),
+              content: renderStatus(cfg, holder as unknown as Parameters<typeof renderStatus>[1]),
             };
           },
         });
@@ -1455,9 +1480,9 @@ const plugin = Plugin.define({
             const { applyAllTemplateUpdates } = await import("../../core/update.js");
             const args = input as { directory?: string };
             const targetDir = args.directory ?? directory;
-            const live = findLiveStateForDirectory(targetDir);
             const own = state.directory === targetDir ? state : null;
-            const holder = live ?? own;
+            const live = findLiveStateForDirectory(targetDir);
+            const holder = own ?? live;
             const cfg =
               holder?.config ?? (await import("../../core/config.js")).loadConfig(targetDir);
             const { result, report } = await applyAllTemplateUpdates(
@@ -1912,32 +1937,33 @@ const plugin = Plugin.define({
         if (!isLive()) return;
         await reloadConfigIfChanged(state);
         if (state.config.profile === "off") return;
-        const filePath = getEventFilePath(event);
-        if (!filePath) return;
-        const norm = normalizeProjectPath(filePath, state.directory);
+        const rawPath = getEventFilePath(event);
+        if (!rawPath) return;
+        // Event paths may be Location-relative or absolute; map to project root.
+        const norm = projectPath(rawPath);
         // `.git/HEAD` branch-switch events are the main real emitter of
         // `filesystem.changed` — never track or lint `.git` internals.
         if (norm === ".git" || norm.startsWith(".git/")) return;
-        if (state.tracker.has(filePath, state.directory)) {
+        if (state.tracker.has(norm, state.directory)) {
           await safeLogQuietly(
             state,
             "debug",
-            `already tracked ${filePath} (skipping fallback lint; execute.after is primary)`,
-            { filePath },
+            `already tracked ${norm} (skipping fallback lint; execute.after is primary)`,
+            { filePath: norm },
           );
           return;
         }
         // Honor `tracker.add` containment: out-of-tree paths are neither
         // tracked nor linted.
-        if (!state.tracker.add(filePath, state.directory)) return;
+        if (!state.tracker.add(norm, state.directory)) return;
         try {
-          await runPerEditLint(state, filePath);
+          await runPerEditLint(state, norm);
         } catch (error) {
           await safeLogQuietly(
             state,
             "warn",
-            `fallback per-edit lint error for ${filePath} (ignored): ${error instanceof Error ? error.message : String(error)}`,
-            { filePath },
+            `fallback per-edit lint error for ${norm} (ignored): ${error instanceof Error ? error.message : String(error)}`,
+            { filePath: norm },
           );
         }
         return;
@@ -1945,6 +1971,11 @@ const plugin = Plugin.define({
 
       if (isIdleEvent(event)) {
         if (!isLive()) return;
+        const sessionID = getEventSessionID(event);
+        if (!sessionID) return;
+        // Snapshot before any await (config reload, ownership, child lookups):
+        // an Esc during those windows must suppress this boundary (see idle hook).
+        const startEpoch = interruptEpoch.get(sessionID) ?? 0;
         await reloadConfigIfChanged(state);
         if (state.config.profile === "off") return;
         if (!state.config.gate) {
@@ -1956,8 +1987,6 @@ const plugin = Plugin.define({
           );
           return;
         }
-        const sessionID = getEventSessionID(event);
-        if (!sessionID) return;
         // Hook intentionally deferred on running background work: do not
         // override that deferral on the interim `succeeded` terminal event.
         if (deferredBackgroundSessions.has(sessionID)) return;
@@ -1977,7 +2006,7 @@ const plugin = Plugin.define({
         // Re-check after awaits (hook may have finished meanwhile).
         if (wasIdleHandledRecently(state, sessionID)) return;
         if (!isLive()) return;
-        await evaluateAndContinue(sessionID, "fallback");
+        await evaluateAndContinue(sessionID, "fallback", startEpoch);
       }
     };
 
