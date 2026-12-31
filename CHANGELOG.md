@@ -6,6 +6,33 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [v1.32.0] - 2026-12-31
+
+### Features
+
+- exempt OpenCode /btw side threads from gate and review duty ([`ba19661`](https://github.com/jwitmann/opencode-dev-framework/commit/ba1966125e81767e1da1c5f7a872424fb0e67193))
+
+### Fixes
+
+- name failing causes in gate stability failure reasons ([`e839bbb`](https://github.com/jwitmann/opencode-dev-framework/commit/e839bbb24ec075fa418e222a280012619cb34579))
+- guard patch/multi-resource calls and isolate OpenCode state per location ([`2041db4`](https://github.com/jwitmann/opencode-dev-framework/commit/2041db4cb78ef2f0e10487e886c1ff09105d96e2))
+- defer OpenCode gate on own subagents, honor Esc interrupt, and use real execution net ([`be16161`](https://github.com/jwitmann/opencode-dev-framework/commit/be1616142d0eed7d0ae47a39dfe6cf1f9ee9d541))
+- make ODF tools direct, clean TUI subscriptions, and document OpenCode v2 contracts ([`2e0a4fa`](https://github.com/jwitmann/opencode-dev-framework/commit/2e0a4fa5853d57b7b7b93446d1c14bd99e8f3c18))
+- resolve review findings for location paths, location events, tool state, and clean builds ([`0aaa7f9`](https://github.com/jwitmann/opencode-dev-framework/commit/0aaa7f9f7b1ab72a9a4e5957874f2f2e7703838d))
+- close final review gaps in OpenCode adapter and tests ([`11cc151`](https://github.com/jwitmann/opencode-dev-framework/commit/11cc1516bc6d122040baf76c42300a369aaebe40))
+- align permission ordering and ground remaining review notes ([`f2083c1`](https://github.com/jwitmann/opencode-dev-framework/commit/f2083c15c3260f20dd89d091b9e8b19d9e09af88))
+
+### Documentation
+
+- document /btw side_threads flag default and handoff model tool ([`038c5fb`](https://github.com/jwitmann/opencode-dev-framework/commit/038c5fb809b5be70ff1ce5dc7ac70c2d05b7cf16))
+- align OpenCode adapter comments with current guard and net layers ([`818ac61`](https://github.com/jwitmann/opencode-dev-framework/commit/818ac613cb88f99892d92c1fe98a1613adf9e2be))
+- record v1.32.0 live check ([`c9062da`](https://github.com/jwitmann/opencode-dev-framework/commit/c9062daba9b7f24109872b5075353bbe163e6be4))
+
+### Other
+
+- poll for gate start instead of fixed sleep in OpenCode lifecycle tests ([`34f764e`](https://github.com/jwitmann/opencode-dev-framework/commit/34f764e2cdf294ba179c0acdd36219ee41d9e539))
+- ground verify own-state and no-live ignore refusal assertions ([`2997502`](https://github.com/jwitmann/opencode-dev-framework/commit/2997502e10fcef541716dcafb9e793c261e73f0a))
+
 ## [v1.31.2] - 2026-12-29
 
 ### Fixes
