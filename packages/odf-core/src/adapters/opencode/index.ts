@@ -843,6 +843,54 @@ const plugin = Plugin.define({
               const editCandidates = [
                 ...new Set(fileResources.map((r) => toAbsolutePath(r, locationDirectory))),
               ];
+              // Child sessions never write the parent's review artifact.
+              // Checked before pre-flight, matching execute.before: a child
+              // artifact write must report the child duty even when a mixed
+              // batch would also trip pre-flight. Shell: parse every segment's
+              // redirects once, resolved through the Location base; later
+              // pipeline segments stay visible to both the artifact duty and
+              // the guard below.
+              const shellSegments =
+                action === "shell"
+                  ? resources.map((segment) => ({
+                      segment,
+                      redirectTargets: extractRedirectTargets(segment).map(projectPath),
+                    }))
+                  : [];
+              const redirectTargets = shellSegments.flatMap((s) => s.redirectTargets);
+              {
+                let resourceHitsArtifact = false;
+                if (action === "edit") {
+                  resourceHitsArtifact = editCandidates.some((c) =>
+                    isReviewArtifact(c, state.directory),
+                  );
+                } else if (action === "shell") {
+                  resourceHitsArtifact = redirectTargets.some((t) =>
+                    isReviewArtifact(t, state.directory),
+                  );
+                }
+                if (resourceHitsArtifact) {
+                  const childID = typeof event.sessionID === "string" ? event.sessionID : "";
+                  const child = await resolveChildSession(childID, sessionGetter);
+                  if (child.isChild) {
+                    const reason = childArtifactDenial();
+                    if (state.config.profile === "advisory") {
+                      await safeLogQuietly(state, "debug", reason, {
+                        ...baseExtra,
+                        depth: child.depth,
+                      });
+                    } else {
+                      event.effect = "deny";
+                      event.message = reason;
+                      await safeLogQuietly(state, "error", reason, {
+                        ...baseExtra,
+                        depth: child.depth,
+                      });
+                    }
+                    return;
+                  }
+                }
+              }
               // Pre-flight (mirrors execute.before; the artifact itself stays
               // writable, but a batch containing other in-project targets is
               // still gated). Evaluate on resolved in-project candidates so a
@@ -890,51 +938,6 @@ const plugin = Plugin.define({
                     artifact: PREFLIGHT_ARTIFACT_REL,
                   });
                   return;
-                }
-              }
-              // Child sessions never write the parent's review artifact.
-              // Shell: parse every segment's redirects once, resolved through
-              // the Location base; later pipeline segments stay visible to both
-              // the artifact duty and the guard below.
-              const shellSegments =
-                action === "shell"
-                  ? resources.map((segment) => ({
-                      segment,
-                      redirectTargets: extractRedirectTargets(segment).map(projectPath),
-                    }))
-                  : [];
-              const redirectTargets = shellSegments.flatMap((s) => s.redirectTargets);
-              {
-                let resourceHitsArtifact = false;
-                if (action === "edit") {
-                  resourceHitsArtifact = editCandidates.some((c) =>
-                    isReviewArtifact(c, state.directory),
-                  );
-                } else if (action === "shell") {
-                  resourceHitsArtifact = redirectTargets.some((t) =>
-                    isReviewArtifact(t, state.directory),
-                  );
-                }
-                if (resourceHitsArtifact) {
-                  const childID = typeof event.sessionID === "string" ? event.sessionID : "";
-                  const child = await resolveChildSession(childID, sessionGetter);
-                  if (child.isChild) {
-                    const reason = childArtifactDenial();
-                    if (state.config.profile === "advisory") {
-                      await safeLogQuietly(state, "debug", reason, {
-                        ...baseExtra,
-                        depth: child.depth,
-                      });
-                    } else {
-                      event.effect = "deny";
-                      event.message = reason;
-                      await safeLogQuietly(state, "error", reason, {
-                        ...baseExtra,
-                        depth: child.depth,
-                      });
-                    }
-                    return;
-                  }
                 }
               }
               let verdict: ReturnType<typeof toPermissionGuard> = null;
@@ -1664,7 +1667,7 @@ const plugin = Plugin.define({
       );
     }
 
-    // 3c) Producer init commands — server-side `/df-init-*` through
+    // 3d) Producer init commands — server-side `/df-init-*` through
     // `ctx.command.transform`. Each runs the deterministic half in
     // code (preconditions, detection, trial-run, attribution write)
     // and submits the report back through `session.prompt` with the
@@ -1711,9 +1714,7 @@ const plugin = Plugin.define({
                     variant: "info",
                   }).catch(() => undefined);
                 }
-                const [{ extractObjectiveText }] = await Promise.all([
-                  import("../../core/goal.js"),
-                ]);
+                const { extractObjectiveText } = await import("../../core/goal.js");
                 const rawArgs = extractObjectiveText(invocation.prompt);
                 const initDeps: Omit<ProducerInitCommandDeps, "refresh"> = {
                   directory: state.directory,
@@ -1827,7 +1828,7 @@ const plugin = Plugin.define({
         'Wire a manually declared attribution entry into .dev-framework.yml: trial-run the declared producer through its declared translator, write the attribution block (active or inert), and hand the report to the agent. Declare with --check "..." --producer "..." --format <key> [--scope <dir>]. Safe to re-run; reports status when already wired. --refresh re-syncs from the re-declared quadruple.',
     });
 
-    // 3d) Template refresh — server-side `/df-update` through
+    // 3e) Template refresh — server-side `/df-update` through
     // `ctx.command.transform` (same shape as `/df-init`). Backs up,
     // applies every drifted template, and hands the report back through
     // `session.prompt` with the invocation delivery. The invocation is

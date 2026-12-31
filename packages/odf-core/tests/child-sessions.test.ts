@@ -439,8 +439,12 @@ describe("child sessions never touch the parent review artifact", () => {
     parents: Record<string, string | null>,
     profile = "standard",
     location: { directory: string; project?: string } = { directory },
+    configBody?: string,
   ) {
-    writeFileSync(join(directory, ".opencode-dev-framework.yml"), `profile: ${profile}\n`);
+    writeFileSync(
+      join(directory, ".opencode-dev-framework.yml"),
+      configBody ?? `profile: ${profile}\n`,
+    );
     const { ctx, sessionHooks, toolHooks, permissionHooks } = createMockCtx(
       async (id) => ({
         parentID: parents[id] ?? null,
@@ -761,6 +765,40 @@ describe("child sessions never touch the parent review artifact", () => {
       await permissionEvaluate?.(childEvent as never);
       expect(childEvent.effect).toBe("allow");
       expect(logText()).toContain("child sessions never write");
+    } finally {
+      if (typeof h.dispose === "function") await h.dispose();
+    }
+  });
+
+  it("denies child artifact writes before preflight in permission.evaluate", async () => {
+    const h = await setupWith(
+      { ses_child: "ses_parent", ses_top: null },
+      "standard",
+      { directory },
+      'profile: standard\npreflight:\n  - "Check the diff"\n',
+    );
+    try {
+      const permissionEvaluate = h.permissionHooks.get("evaluate");
+      const childEvent = {
+        action: "edit",
+        resources: [REVIEW, "src/a.ts"],
+        effect: "allow",
+        sessionID: "ses_child",
+      };
+      await permissionEvaluate?.(childEvent as never);
+      expect(childEvent.effect).toBe("deny");
+      expect(childEvent.message).toContain("child sessions never write");
+      expect(childEvent.message).not.toContain("pre-flight");
+
+      const topEvent = {
+        action: "edit",
+        resources: [REVIEW, "src/a.ts"],
+        effect: "allow",
+        sessionID: "ses_top",
+      };
+      await permissionEvaluate?.(topEvent as never);
+      expect(topEvent.effect).toBe("deny");
+      expect(topEvent.message).toContain("pre-flight");
     } finally {
       if (typeof h.dispose === "function") await h.dispose();
     }

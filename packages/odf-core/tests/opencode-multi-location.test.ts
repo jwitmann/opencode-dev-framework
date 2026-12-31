@@ -345,17 +345,27 @@ describe("OpenCode multi-location state isolation", () => {
     // rootState is empty, so skip_unchanged runs only if own state is used.
     runLog.calls = [];
     const verifyTool = sub.addedTools.get("dev_framework_verify");
-    await verifyTool?.execute({});
+    await verifyTool?.execute({ directory: `${rootDir}/` });
     expect(runLog.calls.some((c) => c.command[0] === "true")).toBe(true);
 
     // update records applied templates in this Location's tracker, not root's.
     const rootFilesBefore = rootState.tracker.getChangedFiles().length;
     const subFilesBefore = subState.tracker.getChangedFiles().length;
     const updateTool = sub.addedTools.get("dev_framework_update");
-    const updated = await updateTool?.execute({});
+    const updated = await updateTool?.execute({ directory: `${rootDir}/` });
     expect(updated?.content).toContain("Applied");
     expect(rootState.tracker.getChangedFiles().length).toBe(rootFilesBefore);
     expect(subState.tracker.getChangedFiles().length).toBeGreaterThan(subFilesBefore);
+
+    const initTool = sub.addedTools.get("dev_framework_init");
+    const initialized = await initTool?.execute({ directory: `${rootDir}/` });
+    expect(initialized?.content).toContain(`templates into ${rootDir}.`);
+    const setProfileTool = sub.addedTools.get("dev_framework_set_profile");
+    await setProfileTool?.execute({ profile: "advisory", directory: `${rootDir}/` });
+    expect(subState.config.profile).toBe("advisory");
+    const runtimeTool = sub.addedTools.get("dev_framework_runtime");
+    const runtime = await runtimeTool?.execute({ directory: `${rootDir}/` });
+    expect(runtime?.content.length).toBeGreaterThan(0);
   });
 
   it("net gate verifies session ownership against the exact Location under a shared root", async () => {

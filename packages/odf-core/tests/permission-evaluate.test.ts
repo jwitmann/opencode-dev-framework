@@ -3,12 +3,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import plugin from "../src/adapters/opencode/index";
+import { getLocationState, openCodeLocationKey } from "../src/adapters/opencode/location-state";
 import { clearConfigCache } from "../src/core/config";
 
 const artifactReadCounts = vi.hoisted(() => ({
   count: 0,
   failArtifact: false,
   failLog: false,
+  messages: [] as string[],
 }));
 
 // Counts pre-flight artifact-state reads (plan 33 WP-06.1): the wrapper
@@ -38,6 +40,9 @@ vi.mock("../src/core/logger", async (importOriginal) => {
         if (artifactReadCounts.failLog) {
           throw new Error("log sink boom");
         }
+        artifactReadCounts.messages.push(
+          args.map((arg) => (typeof arg === "string" ? arg : JSON.stringify(arg))).join(" "),
+        );
         return inner(...args);
       };
     },
@@ -134,6 +139,7 @@ describe("Phase 25: permission.hook(evaluate) native layer", () => {
     artifactReadCounts.count = 0;
     artifactReadCounts.failArtifact = false;
     artifactReadCounts.failLog = false;
+    artifactReadCounts.messages = [];
     directory = mkdtempSync(join(tmpdir(), "df-perm-"));
   });
 
@@ -387,6 +393,30 @@ describe("Phase 25: permission.hook(evaluate) native layer", () => {
     const advisoryEvent = makeEvent({ action: "edit", resources: ["src/a.ts"] });
     await expect(advisory.evaluateHook(advisoryEvent)).resolves.toBeUndefined();
     expect(advisoryEvent.effect).toBe("allow");
+  });
+
+  it("contains an outer permission hook error without rejecting into the host", async () => {
+    const { evaluateHook } = await setup(standardConfig());
+    const state = getLocationState(openCodeLocationKey({ directory }));
+    expect(state).toBeDefined();
+    if (state === undefined) return;
+    const original = Object.getOwnPropertyDescriptor(state, "config");
+    Object.defineProperty(state, "config", {
+      configurable: true,
+      get() {
+        throw new Error("config access boom");
+      },
+    });
+    try {
+      const event = makeEvent({ action: "edit", resources: ["src/a.ts"] });
+      await expect(evaluateHook(event)).resolves.toBeUndefined();
+      expect(event.effect).toBe("allow");
+      expect(artifactReadCounts.messages.join("\n")).toContain(
+        "permission.evaluate outer guard contained an error: config access boom",
+      );
+    } finally {
+      if (original !== undefined) Object.defineProperty(state, "config", original);
+    }
   });
 
   it("execute.before guard checks every target path in a multi-file patch", async () => {
