@@ -193,10 +193,14 @@ than displaying a modal:
   the normal gate. See
   [Foreign uncommitted changes](enforcement.md#foreign-uncommitted-changes-opencode).
 - **`/btw` side threads carry no review or gate duty on OpenCode ≥2.7.0.**
-  Persistent side threads opened via `/btw` (`Session.createSide`) cannot
-  edit files upstream (host blocks `edit` and non-`explore` subagents), so
-  ODF treats a positively confirmed side thread like a child subagent at its
-  four duty sites: completion gate (idle hook and idle event net) skips it,
+  Persistent side threads (`Session.createSide`) can be opened via `/btw` when
+  OpenCode's `side_threads` flag is enabled — on v2.7.0 release builds that flag
+  is **off by default**, so default `/btw` still opens the one-shot dialog (see
+  [Persistent /btw side threads and the side_threads flag](#persistent-btw-side-threads-and-the-side_threads-flag)).
+  Side threads cannot edit files upstream (host blocks `edit` and non-`explore`
+  subagents), so ODF treats a positively confirmed side thread like a child
+  subagent at its four duty sites: completion gate (idle hook and idle event net)
+  skips it,
   and review-artifact writes (`review.md`) are denied by `childArtifactDenial`
   (logged rather than denied in `advisory`). Protected paths, dangerous
   commands, constitution injection, and pre-flight stay active on side
@@ -204,8 +208,12 @@ than displaying a modal:
   `Info.fork` and can edit files, so they keep full top-level gate and review
   duties. ODF recognizes side threads **in-process** — with no HTTP calls and
   no service files — by observing passively in the `context` hook the
-  `handoff` tool definition OpenCode adds to a side thread's model-request
-  messages. OpenCode derives that addition from its persisted side flag in
+  `handoff` **model tool** definition OpenCode adds to a side thread's
+  model-request messages. (`handoff` is a tool the side-thread model calls
+  to pass a user-approved message back to the main session — not a CLI or
+  slash command. OpenCode offers it only when its DB-derived `side` flag is
+  true, so manual forks and child subagents never receive it; subagent
+  children already carry `parentID` and follow ODF's normal child walk.) OpenCode derives that addition from its persisted side flag in
   SQLite on every primary model step; it is synthesized per request (never
   stored in message rows, so manual forks never inherit it) and re-emitted
   after compaction. The confirmed verdict is cached for the session's
@@ -221,11 +229,14 @@ than displaying a modal:
   removes it. Such side threads never carry the marker, and OpenCode's public
   session info strips the side flag, making them indistinguishable from
   manual `/fork` branches in-process; ODF deliberately keeps full gate and
-  review duty on them for their lifetime so manual forks are never wrongly
-  exempted. If a future OpenCode release changes this marker mechanism, ODF
-  likewise falls back to normal duty rather than wrongly exempting. Classic
-  one-shot `/btw` Q&A runs on the main session's own ID and never triggers
-  the gate or side detection.
+  review duty on them while `handoff` is denied so manual forks are never
+  wrongly exempted. Allowing `handoff` again lets ODF prime from the next
+  `context` request that carries it — see
+  [Gate blocks in a /btw side thread](#gate-blocks-in-a-btw-side-thread).
+  If a future OpenCode release changes this marker mechanism, ODF likewise
+  falls back to normal duty rather than wrongly exempting. Classic one-shot
+  `/btw` Q&A runs on the main session's own ID and never triggers the gate
+  or side detection.
 - **Guardrails run inside OpenCode.** `tool.execute.before` runs after
   OpenCode's own permission system; it adds project rules on top, it does not
   replace OpenCode permissions.
@@ -310,6 +321,83 @@ TUI process. Restarting the client alone reuses the old server, so a rebuilt
 backend so new and continued sessions pick up the new code. (Building is safe
 while a host is running — the build swaps in a verified tree and never exposes a
 half-written module — but the running process keeps the code it booted with.)
+
+### Persistent /btw side threads and the side_threads flag
+
+On OpenCode v2.7.0, `/btw` (also aliased `/side`, command `session.aside`)
+routes to one of two mechanisms depending on the `side_threads` experimental
+flag (verified on v2.7.0 commit `12b55fa5d9` and installed v2.7.0 on 2026-12-31):
+
+- **`side_threads` off (the default in release builds):** `/btw <question>`
+  calls `session.generate` on the main session ID and shows a one-shot answer
+  dialog. It creates no side session, runs no tool loop, and never triggers
+  ODF's completion gate or side-thread detection. This is expected behavior,
+  not the exemption failing. In a default release install, `GET
+  /api/experimental/flag` reports `"side_threads": false` (observed on this
+  project's v2.7.0 `serve --service` on 2026-12-31).
+- **`side_threads` on:** `/btw <question>` calls `Session.createSide` via
+  `experimental.session.side.create` and opens a persistent side thread in a
+  side panel beside the conversation, with follow-up input, a thread picker
+  (`/btw` with no question), unread badges, and permission prompts. These are
+  the sessions ODF exempts from gate and review duty (while `handoff` is not
+  policy-denied).
+
+Why the default differs: OpenCode's flag resolver (`core/src/flag/resolve.ts`)
+defaults non-opt-in flags **on** only for `local` and `dev` build channels and
+**off** for release channels (`latest`). `side_threads` is not opt-in-only and
+is not local-only, so to use persistent side threads in a v2.7.0 release
+install you can set any of:
+
+- `"experimental": { "side_threads": true }` in `opencode.json` (user or
+  project config; higher-priority `experimental` block wins per key),
+- `"experimental": { "all_flags": true }` in `opencode.json`, or
+- `OPENCODE_FLAGS=side_threads` (or `OPENCODE_FLAGS=all`) in the serve
+  backend's environment (env overrides config).
+
+Note that ODF's marker detection keys on the session's persisted side flag in
+SQLite (`store.sideParent`), **not** on the `side_threads` feature flag itself:
+any persistent side thread created via `Session.createSide` is recognized on
+its `context` steps regardless of whether the TUI flag is on.
+
+### Gate blocks in a /btw side thread
+
+On OpenCode ≥2.7.0, a persistent `/btw` side thread opened via `/btw`
+(`Session.createSide`) should not run ODF's completion gate, and its
+`review.md` writes are denied by ODF (logged rather than denied in
+`advisory`). Classic one-shot `/btw` Q&A runs on the main session ID and never
+triggers the gate; manual `/fork` branches intentionally keep full gate and
+review duties. If a persistent side thread gets gate blocks or gate
+continuations, check in order (verified against OpenCode v2.7.0 source and
+`PermissionPolicy` runs on 2026-12-31):
+
+1. **The side thread's permission policy denies `handoff`.** OpenCode v2.7.0
+   only offers `handoff` when permission policy allows it. Explicit
+   `permission.handoff: "deny"`, `tools.handoff: false`, wildcard-deny agent
+   or session rules without a `handoff` allow, or a plugin `tool.transform`
+   that removes `handoff` all suppress ODF's `handoff` marker. Because public
+   session info hides OpenCode's side flag, ODF cannot distinguish that thread
+   from a manual `/fork` in-process and fails closed to ordinary duty. To turn
+   the exemption on, remove the `handoff` `deny` rule or `tools.handoff: false`
+   override (or add an explicit `handoff` allow) so `handoff` is offered again.
+   Default agent policies leave `handoff` at its default `"ask"` effect —
+   `"ask"` is not denied and still lets ODF detect side threads. Once a model
+   step's `context` request carries `handoff`, ODF primes the exemption
+   immediately on that step (overwriting the cached top-level verdict). If
+   your policy must keep denying `handoff`, that side thread keeps gate and
+   review duties by design.
+2. **The running backend has an older ODF build.** The exemption requires an
+   ODF build containing plan 57 loaded by the serve backend. After rebuilding
+   or upgrading, restart the serve backend, not only the terminal/TUI client
+   — see [Rebuilt but behavior unchanged](#rebuilt-but-behavior-unchanged).
+   Also check whether the thread is actually a side thread: on v2.7.0 release
+   builds `side_threads` is off by default, so `/btw` normally runs a one-shot
+   dialog on the main session (which never gets side exemption or gate
+   blocks). Manual `/fork` sessions are also not `/btw` side threads — see
+   [Persistent /btw side threads and the side_threads flag](#persistent-btw-side-threads-and-the-side_threads-flag).
+3. **It is a manual `/fork` branch, not a `/btw` side thread.** Both produce
+   session rows with `parentID` unset and `fork` set. Manual forks can edit
+   files, so exempting every fork root would exempt real unreviewed code
+   changes; ODF exempts only positive `handoff` marker matches.
 
 ### Framework never fires in this project (works in another)
 

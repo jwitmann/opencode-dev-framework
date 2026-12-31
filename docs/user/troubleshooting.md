@@ -212,8 +212,13 @@ grep 'failed to load plugin' ~/.local/share/opencode/log/opencode.log \
 
 The cause is almost always the build: `SyntaxError: Export named … not
 found`, `Unexpected end of file`, or `Cannot load …` in the `cause=` field.
-Rebuild (or reinstall the package), then restart the session — a host that
-booted without the plugin stays inert until its next boot.
+Rebuild (or reinstall the package), then restart the serve/backend process so
+a fresh plugin load runs — restarting only a TUI client can reuse the old
+backend (on OpenCode, see [Rebuilt but behavior
+unchanged](opencode.md#rebuilt-but-behavior-unchanged); on OpenCode `/btw` side
+threads that keep getting gate blocks, see [Gate blocks in a /btw side
+thread](opencode.md#gate-blocks-in-a-btw-side-thread)). A backend that booted
+without the plugin stays inert until it reloads or restarts.
 
 While developing a checkout, the host watches `dist/**` and re-imports on
 every file event, so a reload that lands mid-`tsc` sees a mixed generation.
