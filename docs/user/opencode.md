@@ -192,6 +192,40 @@ than displaying a modal:
   Uncertain activity (including shell) and incomplete session coverage retain
   the normal gate. See
   [Foreign uncommitted changes](enforcement.md#foreign-uncommitted-changes-opencode).
+- **`/btw` side threads carry no review or gate duty on OpenCode ≥2.7.0.**
+  Persistent side threads opened via `/btw` (`Session.createSide`) cannot
+  edit files upstream (host blocks `edit` and non-`explore` subagents), so
+  ODF treats a positively confirmed side thread like a child subagent at its
+  four duty sites: completion gate (idle hook and idle event net) skips it,
+  and review-artifact writes (`review.md`) are denied by `childArtifactDenial`
+  (logged rather than denied in `advisory`). Protected paths, dangerous
+  commands, constitution injection, and pre-flight stay active on side
+  threads. Manual `/fork` branches are **not** exempt: they also carry
+  `Info.fork` and can edit files, so they keep full top-level gate and review
+  duties. ODF recognizes side threads **in-process** — with no HTTP calls and
+  no service files — by observing passively in the `context` hook the
+  `handoff` tool definition OpenCode adds to a side thread's model-request
+  messages. OpenCode derives that addition from its persisted side flag in
+  SQLite on every primary model step; it is synthesized per request (never
+  stored in message rows, so manual forks never inherit it) and re-emitted
+  after compaction. The confirmed verdict is cached for the session's
+  lifetime (cleared on session deletion) and overwritten synchronously when
+  the marker first appears. Before a side thread's first model step in ODF's
+  lifetime (or right after a plugin reload until its next step), any earlier
+  boundary treats it as an ordinary duty-bound session (cached normally
+  until priming overwrites it). This works the same under `--standalone`,
+  foreground `serve`, and `serve --service`. On current OpenCode v2.7.0,
+  OpenCode also hides `handoff` whenever permission policy denies it —
+  `permission.handoff: "deny"`, `tools.handoff: false`, wildcard-deny agent or
+  session rules without a `handoff` allow — or a plugin `tool.transform`
+  removes it. Such side threads never carry the marker, and OpenCode's public
+  session info strips the side flag, making them indistinguishable from
+  manual `/fork` branches in-process; ODF deliberately keeps full gate and
+  review duty on them for their lifetime so manual forks are never wrongly
+  exempted. If a future OpenCode release changes this marker mechanism, ODF
+  likewise falls back to normal duty rather than wrongly exempting. Classic
+  one-shot `/btw` Q&A runs on the main session's own ID and never triggers
+  the gate or side detection.
 - **Guardrails run inside OpenCode.** `tool.execute.before` runs after
   OpenCode's own permission system; it adds project rules on top, it does not
   replace OpenCode permissions.

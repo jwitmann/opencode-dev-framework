@@ -7,6 +7,7 @@ import { clearConfigCache } from "../src/core/config";
 import { isReviewArtifact } from "../src/core/harness";
 import {
   clearSessionDirectory,
+  primeChildSessionDutyExempt,
   resetRegistry,
   resolveChildSession,
   resolveIsChildSession,
@@ -206,6 +207,115 @@ describe("resolveChildSession", () => {
       depth: null,
     });
     expect(unknown).toHaveBeenCalledTimes(2);
+  });
+
+  it("primeChildSessionDutyExempt caches a duty-free verdict synchronously without host lookups", async () => {
+    primeChildSessionDutyExempt("ses_prime_basic");
+    const getSession = vi.fn(async () => ({ parentID: null }));
+    await expect(resolveChildSession("ses_prime_basic", getSession)).resolves.toEqual({
+      isChild: true,
+      depth: 1,
+    });
+    await expect(resolveChildSession("ses_prime_basic", getSession)).resolves.toEqual({
+      isChild: true,
+      depth: 1,
+    });
+    expect(getSession).not.toHaveBeenCalled();
+  });
+
+  it("primeChildSessionDutyExempt overwrites a cached top-level negative without re-walking", async () => {
+    const getSession = vi.fn(async () => ({ parentID: null }));
+    await expect(resolveChildSession("ses_prime_overwrite", getSession)).resolves.toEqual({
+      isChild: false,
+      depth: 0,
+    });
+    primeChildSessionDutyExempt("ses_prime_overwrite");
+    await expect(resolveChildSession("ses_prime_overwrite", getSession)).resolves.toEqual({
+      isChild: true,
+      depth: 1,
+    });
+    expect(getSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("primeChildSessionDutyExempt never joins an in-flight walk and blocks its stale commit", async () => {
+    let releaseLookup!: (info: { parentID: null }) => void;
+    const lookupGate = new Promise<{ parentID: null }>((resolve) => {
+      releaseLookup = resolve;
+    });
+    const getSession = vi.fn(async () => {
+      await lookupGate;
+      return { parentID: null };
+    });
+    const prePrimingWalk = resolveChildSession("ses_prime_race", getSession);
+    expect(getSession).toHaveBeenCalledTimes(1);
+    try {
+      primeChildSessionDutyExempt("ses_prime_race");
+      // Resolves from cache without waiting for the still-parked host lookup.
+      await expect(
+        Promise.race([
+          resolveChildSession("ses_prime_race", getSession),
+          new Promise<string>((resolve) => setTimeout(() => resolve("blocked"), 250)),
+        ]),
+      ).resolves.toEqual({ isChild: true, depth: 1 });
+    } finally {
+      releaseLookup({ parentID: null });
+    }
+    // The pre-priming walk resolves for its own caller, but must not commit over the primed entry.
+    await expect(prePrimingWalk).resolves.toEqual({ isChild: false, depth: 0 });
+    await expect(resolveChildSession("ses_prime_race", getSession)).resolves.toEqual({
+      isChild: true,
+      depth: 1,
+    });
+    expect(getSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("primeChildSessionDutyExempt isolates session IDs sharing prefixes", async () => {
+    primeChildSessionDutyExempt("ses_prime_iso_a");
+    const getSession = vi.fn(async () => ({ parentID: null }));
+    await expect(resolveChildSession("ses_prime_iso_b", getSession)).resolves.toEqual({
+      isChild: false,
+      depth: 0,
+    });
+    expect(getSession).toHaveBeenCalledTimes(1);
+    await expect(resolveChildSession("ses_prime_iso_a", getSession)).resolves.toEqual({
+      isChild: true,
+      depth: 1,
+    });
+    expect(getSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("clearSessionDirectory evicts a primed duty-exempt verdict", async () => {
+    primeChildSessionDutyExempt("ses_prime_evict");
+    clearSessionDirectory("ses_prime_evict");
+    const getSession = vi.fn(async () => ({ parentID: null }));
+    await expect(resolveChildSession("ses_prime_evict", getSession)).resolves.toEqual({
+      isChild: false,
+      depth: 0,
+    });
+    expect(getSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("primeChildSessionDutyExempt preserves an existing child depth and ignores empty IDs", async () => {
+    const parents: Record<string, string | null> = {
+      ses_prime_gc: "ses_prime_c",
+      ses_prime_c: "ses_prime_top",
+      ses_prime_top: null,
+    };
+    const getSession = vi.fn(async (id: string) => ({ parentID: parents[id] ?? null }));
+    await expect(resolveChildSession("ses_prime_gc", getSession)).resolves.toEqual({
+      isChild: true,
+      depth: 2,
+    });
+    primeChildSessionDutyExempt("ses_prime_gc");
+    await expect(resolveChildSession("ses_prime_gc", getSession)).resolves.toEqual({
+      isChild: true,
+      depth: 2,
+    });
+    primeChildSessionDutyExempt("");
+    await expect(resolveChildSession("", getSession)).resolves.toEqual({
+      isChild: false,
+      depth: null,
+    });
   });
 });
 

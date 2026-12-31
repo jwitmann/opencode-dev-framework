@@ -1,24 +1,24 @@
 # 57 — OpenCode `/btw` side threads: duty-boundary design
 
-**Kind:** thinking/direction plan. **Status:** PROPOSAL (design prepared 2026-12-29 at user request; user explicitly deferred all code changes — "i dont want to touch code yet, I want to prepare the right design to deal with it"). Do not implement from this document without promoting it to APPROVED with user sign-off.
+**Kind:** detailed implementation plan. **Status:** APPROVED (design prepared 2026-12-29 as PROPOSAL; promoted 2026-12-31 with explicit user sign-off — "so 2.7.0 is out, can we do those pending changes for btw support" and "you are supposed to deal with plan 57" — once OpenCode v2.7.0 shipped Mechanism 2). Transport amended by user decision 2026-12-31: user rejected the loopback HTTP ladder-2 implementation and approved **in-process `context`-hook `handoff` tool-marker detection**.
 
 ## Purpose and decision summary
 
 **Correction 2026-12-29 (after user catch "the command already exists (/btw)"):** `/btw` the **command and one-shot Q&A feature already ships in published v2.6.7** (and is installed and runnable today). Commit `7fafc0befc` did **not** invent `/btw` — its title is `turn /btw into side threads you can follow up in`; it added a **second, persistent session-backed side-thread mechanism** (`Session.createSide`) alongside the existing one-shot `session.generate` path. These two mechanisms have **different ODF blast radii**, detailed in the next section.
 
 - **Mechanism 1 (live today on v2.6.7): one-shot `/btw` via `session.generate`** runs on the **main session's own `sessionID`**. It creates no child/side session and fires no gate — so `isChild` and the 4 duty sites are **not** involved. Its one live ODF interaction was that ODF's `session.hook("generate", ...)` injected the full constitution into `/btw`'s system prompt — **fixed on 2026-12-29** (see section "Mechanism 1 — live v2.6.7 blast radius and fix").
-- **Mechanism 2 (post-v2.6.7 `dev` only): persistent side-thread sessions via `Session.createSide`** (landed in `7fafc0befc`, after release commit `6ad66a71a2`) create separate session rows that:
+- **Mechanism 2 (shipped in OpenCode v2.7.0, release commit `12b55fa5d9`): persistent side-thread sessions via `Session.createSide`** (landed in `7fafc0befc`, after v2.6.7 release commit `6ad66a71a2`) create separate session rows that:
 
 - have `parentID: undefined` and `fork: { sessionID: <main session>, boundary }` on `Session.Info`, and
-- cannot edit files (`SessionSide.refused` blocks `edit` and non-`explore` subagents) or own a review artifact.
+- cannot edit files (`SessionSide.refused` hard-blocks `edit` and non-`explore` subagents; shell read-only posture is prompt-instructed) or own a review artifact.
 
-The rest of this document designs the duty boundary for **Mechanism 2** (Mechanism 1's fix is already implemented above and no longer part of the pending proposal):
+The rest of this document specifies the duty boundary for **Mechanism 2** (Mechanism 1's fix is already implemented and no longer part of the Mechanism 2 scope):
 
 1. **Exclude Mechanism 2 persistent side threads from ODF's *duty ownership* only**: completion-gate execution (`experimental.idle` hook and idle event net) and review-artifact ownership (`childArtifactDenial` at both the permission hook and `tool.execute.before`).
 2. **Do NOT exclude `/btw` from guardrails or existing hooks that do not check `isChild`**: protected-path/dangerous-command checks, constitution context injection, and pre-flight stay untouched (they already apply to child subagents).
 3. **Do NOT exempt editable manual forks by proxy**: `session.fork()` branches also carry `Info.fork`, but they CAN edit files. Excluding all `Info.fork` sessions via `parentID ?? fork.sessionID` (rejected Option A) would exempt real code edits from the gate.
-4. **Loop-integrity invariant justifying the exclusion**: a `/btw` thread cannot produce an unreviewed code edit. Its only paths to code change are the host's `handoff` tool (user-approved handoff into the main session, which is duty-bound and gated) or the user editing in another session. If upstream ever relaxes `SessionSide.refused` for `/btw`, this exclusion's precondition is invalidated and must be revisited.
-5. **Fail closed toward duty, never toward exemption**: any unknown, missing API, or lookup failure on side status resolves to `isChild: false` (duty-bound top-level, today's behavior) and is **not** cached as a positive exemption — mirroring `resolveChildSession`'s existing fail-closed-to-top-level contract.
+4. **Loop-integrity invariant justifying the exclusion**: a `/btw` thread cannot directly produce an unreviewed code edit (`SessionSide.refused` hard-blocks `edit` and non-`explore` `subagent` at `side.ts:54-55` / `permission.ts:348`; shell commands carry a prompt-level read-only instruction at `side.ts:37` under ordinary permission policy at `permission.ts:350-356`). Its direct path to code change in the main session is the host's `handoff` tool (user-approved handoff into the main session, which is duty-bound and gated) or the user editing in another session; ODF's `childArtifactDenial` independently denies side-thread `review.md` writes via both edit and shell. If upstream ever relaxes `SessionSide.refused` for `/btw`, this exclusion's precondition is invalidated and must be revisited.
+5. **Fail closed toward duty, never toward exemption**: any unknown, absent marker, or policy-suppressed marker resolves to `isChild: false` (duty-bound top-level, normal cached walk) and is never cached as a positive exemption — mirroring `resolveChildSession`'s existing fail-closed-to-top-level contract.
 
 ## Two distinct `/btw` mechanisms (verified 2026-12-29)
 
@@ -30,7 +30,7 @@ The rest of this document designs the duty boundary for **Mechanism 2** (Mechani
 | Prompt / loop | One-shot `llm.generate` on current context plus fixed instructions (`"Answer directly and concisely ... Do not call any tools and do not take any actions"`); runs **no tool loop** | Full runner loop via `result.prompt({ sessionID: thread.id, text: input.question })` plus persisted synthetic notice and a user prompt |
 | Persistence | Builds user message in memory (`generate.ts:45-58`); publishes only `UsageRecorded` with `source: "generate"` (`generate.ts:106`) — **no turn appended to conversation history** | Durable session, messages, metadata (`SessionForked` projector + `result.synthetic` + `result.prompt`) |
 | ODF session hooks fired | **`session.hook("generate")`** only (via `model-request.ts:695,701` — `context` hook is only used by `primary` at `model-request.ts:700`); **`experimental.idle` does NOT fire** (no runner loop) | **`session.hook("context")` and `experimental.idle` DO fire** (normal runner path), plus ODF `tool.execute.before` if tools were not host-blocked |
-| Current ODF `isChild` involvement | **None** — same main session, no gate runs | `isChild` resolves `false` → wrong top-level duty treatment at all 4 `resolveChildSession` sites (`opencode/index.ts:457, 712, 836, 1691`) |
+| ODF `isChild` involvement (pre-fix vs post-plan) | **None** — same main session, no gate runs | Pre-fix (2026-12-29): `isChild` resolved `false` → wrong top-level duty. Post-plan: marker-primed side threads resolve `isChild: true` at the 4 `resolveChildSession` sites (`opencode/index.ts:472, 727, 851, 1706`); unprimed or policy-denied side threads resolve `false` |
 
 ## Mechanism 1 — live v2.6.7 blast radius and fix
 
@@ -56,93 +56,135 @@ Because Mechanism 1 runs `session.generate` on the main session, its live ODF fo
 ## Evidence base (checked 2026-12-29)
 
 - Upstream checkout `~/opencode` at `b28e98c2ef` (`dev`, pulled 2026-12-29), release reference commit `6ad66a71a2` (`chore(release): v2.6.7`, 2026-12-22). `git merge-base --is-ancestor` confirmed `7fafc0befc`, `8b06d4f822`, `0bbdc89b92`, and `6c979db475` are **after** `6ad66a71a2`.
-- Installed binary: `/home/jerome/.opencode/bin/opencode` reports `2.6.7`. ODF dev install `node_modules/@opencode/plugin` is `2.4.4` (`package.json` range `^2.4.4`) — so the `fork` field must stay optional/structural for type compatibility.
-- ODF source inspected on branch `main` (HEAD `348002b`):
-  - `packages/odf-core/src/core/registry.ts` (`SessionParentInfo` at line 146, `walkChildSession` at 199, cache/in-flight maps at 128–143, eviction at 291).
-  - `packages/odf-core/src/adapters/opencode/index.ts`: `childSessionGetter` (lines 104–119), `resolveChildSession` call sites at **457** (`experimental.idle` gate), **712** (`permission.evaluate` review-artifact denial), **836** (`tool.execute.before` review-artifact denial), and **1691** (idle event net).
-  - `packages/odf-core/tests/child-sessions.test.ts` — existing stubbed coverage of all four sites plus cache/failure/eviction cases.
-  - Grep over `packages/odf-core/src` confirmed no other consumers of `resolveChildSession` / `resolveIsChildSession` / `resolveSessionDepth` on OpenCode (DSH uses `isChildAgent`; Pi has its own child logic — both out of scope).
-
-### Upstream source facts relevant to choosing a discriminator
-
-| Surface | Fact (source location in `~/opencode` at `b28e98c2ef`) | Consequence for ODF |
-|---|---|---|
-| `Session.Info` (`packages/schema/src/session.ts:32-39`) | Has `parentID?` and `fork?: { sessionID, boundary }`, no `side` field | `fork` alone cannot separate `/btw` from manual forks |
-| Row mapping (`packages/core/src/session/info.ts:20-28,50`) | `parentID: row.parent_id` (`null` for forks), `fork` from `fork_session_id` + `fork_boundary`; metadata passed through `SessionSide.readStored` | Side flag is stripped from `Info.metadata` |
-| Side storage (`packages/core/src/session/side.ts:8-20`) | `$opencode_experimental_side` key stripped by `readStored` | Cannot read side flag from public `Info.metadata` |
-| Fork creation (`packages/core/src/session.ts:372-386`) | Publishes `SessionEvent.Forked` with `side ? { metadata: { sideThread: true } } : undefined`; returns early (`if (side) return forked`) before `session.fork` hook | ODF's `session.fork` hook never sees Mechanism 2 side-thread creation |
-| Forked event (`packages/core/src/session/projector.ts:147-149`, `packages/schema/src/session-event.ts:198-204`) | `side` lives in `event.metadata.sideThread` during experimental phase; comment states `EventTable` omits metadata and it must move into `event.data` before graduating/replay; schema `Forked` has no `side` field | Do NOT build a durable identity on `session.forked` `metadata.sideThread`: it is transient, unpersisted across restarts, and explicitly scheduled to move |
-| Side metadata REST route (`packages/server/src/handlers/session.ts:306-313`, `packages/protocol/src/groups/session.ts:351`) | `GET /api/experimental/session/:sessionID/side/metadata` returns `{ mainSessionID, agent, model }` or `null`; `session.sideParent` checks `fork_session_id` AND `metadata` side flag (`packages/core/src/session/store.ts:202-212`) | Exact discriminator (returns `null` for manual forks and non-side sessions), backed by persisted DB state — survives restart |
-| Plugin `SessionDomain` (`packages/plugin/src/promise/session.ts:242-263`) | Picks `SessionApi` (`get`, `context`, `prompt`, `synthetic`, …) plus `Pick<ExperimentalSessionApi, "wait" \| "instructions">` — does **not** expose `side.metadata` / `side.list` today | Exact REST route is outside typed `ctx.session` on `dev` today; check again at release cut |
+- Installed binary at proposal time was `2.6.7`; after v2.7.0 shipped, installed `opencode --version` is `2.7.0` (verified 2026-12-31). ODF dev install `node_modules/@opencode/plugin` is `2.4.4` (`package.json` range `^2.4.4`, unchanged — `package-lock.json` untouched).
+- ODF `resolveChildSession` sites on OpenCode (`opencode/index.ts`): `experimental.idle` gate, `permission.evaluate` review-artifact denial, `tool.execute.before` review-artifact denial, and idle event net — all unchanged from HEAD. DSH uses `isChildAgent`; Pi has its own child logic — both out of scope and untouched.
 
 ## Non-goals and non-segregation rules
 
 - No parallel "side-thread" tracking map, cache, hook registration, or gate branch in `opencode/index.ts` or `gate.ts`.
-- No OpenCode `/btw` strings, URLs, or HTTP calls in `packages/odf-core/src/core/` (`registry.ts` stays host-agnostic).
-- No behavior change for DSH or Pi.
-- Mechanism 2 architecture introduces no change to released v2.6.7 runtime behavior (v2.6.7 has no persistent `createSide` sessions; the only change touching live v2.6.7 is the already-implemented removal of ODF's auxiliary `generate` constitution hook above).
+- No OpenCode `/btw` strings, `handoff` strings, URLs, or HTTP calls in `packages/odf-core/src/core/` (`registry.ts` only adds a feature-neutral `primeChildSessionDutyExempt` helper).
+- No behavior change for DSH or Pi (`walkChildSession` and `SessionParentInfo` byte-identical to HEAD).
+- Mechanism 2 implementation introduces no change to released v2.6.7 runtime behavior (v2.6.7 has no persistent `createSide` sessions and never emits the `handoff` marker; on pre-2.7.0 hosts `hasSideThreadToolsMarker` simply never matches).
 - No upstream engagement (per standing rule: read upstream source only, never file/comment upstream).
 
-## Chosen architecture: resolve `dutyExempt` once per session inside the existing child-session walk
+## Chosen discriminator and priming architecture (implemented 2026-12-31)
 
-All 4 ODF duty sites already funnel through ONE predicate and ONE per-session cache:
+Verified in `~/opencode` at release commit `12b55fa5d9` (`chore(release): v2.7.0`; `git merge-base --is-ancestor 7fafc0befc 12b55fa5d9` confirmed, installed `opencode --version` = `2.7.0`) and `dev` `6208e25094` (checked 2026-12-31). Upstream TS modules were also executed under Bun 1.5.0 during blind review to confirm permission filtering behavior.
 
-`childSessionGetter` → `resolveChildSession(sessionID, sessionGetter)` → `childSessionCache`.
+- **DB-exact side computation on every primary step:** `packages/core/src/session/context.ts:239` computes `side = !!session.fork && (yield* store.sideParent(sessionID)) !== undefined` from SQLite (`store.sideParent`, `store.ts:202-215`, checks `fork_session_id` + `$opencode_experimental_side`) — the same predicate behind `side/metadata` and `permission.ts` side handling. `side` is immutable per session row (`projector.ts:204, 1136-1138`; `setMetadata` cannot flip it, upstream test `session-runner.test.ts:1958-1966`).
+- **`handoff` offered only on side threads (subject to permission policy below):** `packages/core/src/tool/model-policy.ts:16-20` ("A /btw side thread, the only place handoff works") hides `handoff` unless `side` is true. When not policy-denied, `context.ts:257-261,299` puts `handoff` into `added` (and strips it from `tools.definitions` so `ToolState` `offered` never records it), and `packages/core/src/session/runner/llm.ts:366` passes `loaded.added` to `baseTranscript` at `SessionSide.ownStart`.
+- **Reaches `context` hook `messages` verbatim and in-process:** `model-request.ts:135-143` (`replay`) synthesizes an in-memory `Message.make(Message.tools({ add: added.tools }))` message — `{ role: "system", content: [], tools: { add: [...], remove: [] } }` (`packages/ai/src/schema/messages.ts:449,459-462`; `ToolEntry` objects carry own `.name`) — inserted at `SessionSide.ownStart(messages)` **before** `context` hooks (`model-request.ts:542`, `769` for `kind === "primary"`) and **before** `ToolState.apply` (`model-request.ts:583`). `hooks.ts:94-105` `toHook` preserves `tools`; promise adapter `packages/plugin/src/promise/adapter.ts:729-731` passes `event` directly without schema stripping.
+- **Never copied onto manual forks:** the `Message.tools` system message is synthesized per request from live SQLite state and is **never inserted into `SessionMessageTable`**, so `projectFork` row-copying cannot copy it. A manual `/fork` of a side thread has `side = false` (`Session.fork` default `side = false`, `session.ts:335,380`; `SessionSide.writeStored` strips `$opencode_experimental_side`, `side.ts:23-31`), so `store.sideParent` is `undefined` and no marker is emitted — even though the fork DOES copy the stored `<side-thread>` notice text.
+- **Compaction-proof:** `SessionSide.ownStart` (`side.ts:47-51`) returns the notice index while present and `0` once compaction replaces it, and `llm.ts:366` still passes `added` — so every primary model step of a policy-permitted side thread carries the marker (including retries, `stepLimitReached`, and post-compaction steps).
 
-Extend the **structural lookup payload**, not the call sites:
+Product shape (minimal diff — existing walks, getter, and 4 duty sites untouched):
 
-1. In `packages/odf-core/src/core/registry.ts`:
-   - Add an optional structural field to `SessionParentInfo`, e.g. `dutyExempt?: boolean` (or `side?: boolean` mapped in the adapter — naming `dutyExempt` keeps core free of OpenCode feature names; `SessionParentInfo` comment states: `true` only when positively confirmed this session owes no review/gate duty on its tree).
-   - In `walkChildSession`, after `first` resolves (and `first.dutyExempt === true` is confirmed), return and cache `{ isChild: true, depth: 1 }` through the existing commit path (or leave `depth: null` — decide at implementation; `depth` is only logged in adapter skip messages, verified by grep of `child.depth` uses at lines 465, 713, 837, 1697).
-   - If the adapter cannot positively confirm side status on this lookup, return `dutyExempt: undefined` (or omit) and follow the **normal `parentID` walk unchanged** — so manual forks and ordinary sessions behave identically to today.
-2. In `packages/odf-core/src/adapters/opencode/index.ts`:
-   - `childSessionGetter` (or a small side-status helper it closes over) resolves positive side status and returns `{ parentID, dutyExempt }`.
-   - Because side status must be decided **before** `resolveChildSession` commits to `childSessionCache` (otherwise a premature `{ isChild: false }` would pin the side thread as duty-bound for process lifetime), the side lookup runs **inside the `getSession` callback's first hop** (or `walkChildSession` awaits an optional side-check callback passed on the `SessionParentInfo` resolver — simplest is `sessionGetter` returning a Promise that includes `dutyExempt` for the first hop).
-   - Caching semantics:
-     - Positive `dutyExempt: true` → cached via `childSessionCache` (side flag is immutable for the life of the DB row).
-     - Positive non-side (`side.metadata` explicitly returns `null`) → cached via normal walk.
-     - Side lookup transport error / non-2xx / unexpected shape → treat `dutyExempt` as `undefined` AND avoid committing that negative verdict to the permanent cache (reuse the existing pattern at `registry.ts:224-229` of returning a verdict without caching on indeterminate ancestry, so a transient blip retries on the next boundary instead of pinning either way). Exact mechanism: either a `cacheable` hint on `ChildSessionResolution` internal to `walkChildSession` or keep an adapter-level cache ONLY for positive `true` results consulted by `sessionGetter` — decide in implementation plan review, keeping ONE cache as default goal.
-3. Why this is non-segregating:
-   - All 4 existing `resolveChildSession` call sites (`index.ts:457, 712, 836, 1691`) work **without edits**.
-   - Existing `session.deleted` eviction (`registry.ts:291`) and test-reset clear (`registry.ts:313`) clear side verdicts automatically (provided any adapter-local positive cache is also wired there, if one exists).
-   - DSH/Pi and manual forks are untouched by construction.
+1. `packages/odf-core/src/adapters/opencode/side-session.ts` (new): pure `hasSideThreadToolsMarker(messages: unknown): boolean` — zero imports, zero I/O, never throws. Returns `true` only for a `role === "system"` message whose `tools` is a non-null object with `add` an array containing an object entry whose `.name === "handoff"`. Positive-only: absence never classifies anything as non-side or side.
+2. `packages/odf-core/src/core/registry.ts`: **one purely additive export** `primeChildSessionDutyExempt(sessionID: string): void`:
+   - `sessionID === ""` → no-op.
+   - Already cached `isChild: true` → no-op (keeps an existing subagent's accurate `depth` and avoids repeated Map/gen writes on later model steps; side verdict is already duty-free).
+   - Otherwise bumps `childSessionWalkGen` for that session and writes `{ isChild: true, depth: 1 }` into `childSessionCache`.
+   - **Never touches or joins `childSessionInFlight`.** `SessionParentInfo`, `resolveChildSession`, `walkChildSession`, `clearSessionDirectory`, and `resetRegistry` are **byte-identical to HEAD**.
+3. `packages/odf-core/src/adapters/opencode/index.ts`:
+   - Existing `context` hook, **after** `profile === "off"` early return (so `off` writes nothing to cache), computes `startupID` (reused below by the startup-drift block) and calls `primeChildSessionDutyExempt(startupID)` synchronously when `hasSideThreadToolsMarker(event.messages)` is `true` — no `await`, no `session.get`, no `fetch`, no closure allocation.
+   - `childSessionGetter` and all four `resolveChildSession` call sites are **byte-identical to HEAD**. Once primed, all 4 duty sites hit `childSessionCache` first (`registry.ts:179-180`) with zero `session.get` and zero HTTP.
 
-## Discriminator selection ladder (evaluate in order once `/btw` lands in a release)
+### Caching and concurrency invariants (why this exact shape)
 
-1. **Typed plugin `SessionDomain` method** (best case at release): if upstream adds `sideMetadata` / `side.metadata` / `listSides` to `SessionDomain` (or a `side` boolean on `Session.Info`), use it. Zero raw HTTP, typed inputs/outputs, one cached lookup per session lifetime.
-2. **Adapter-level `session.side.metadata` REST read via the host client's fetch/options**: only if `SessionDomain` still omits it at release. Prefer reusing host client request plumbing / base URL + auth already on `ctx` (check `Context` in `@opencode/plugin/promise/plugin` at that time — do NOT hardcode ports; your box has had servers on multiple ports) over constructing URLs by hand. Budget-bound and timeout-bound so an unreachable endpoint never stalls the idle gate (timeout/abort → `dutyExempt` indeterminate → top-level duty, uncached).
-   - Note: this endpoint is `/api/experimental/...`; treat non-2xx or schema drift as indeterminate (never as proof of non-side, and never as proof of side).
-3. **Message/context marker fallback** (`metadata.notice === "side-thread"`, constant `SessionSide.NOTICE_KIND` in `packages/core/src/session/side.ts`, written on the first synthetic message by `createSide` at `packages/core/src/session.ts:464-469`): persisted in messages and set before the first user prompt runs, but only pursue if both above are unavailable AND a typed `ctx.session` read returns message `metadata` reliably for an old resumed side thread (must be verified in a live check on a real release — do not assume from `SessionContext` types). Adds message-read cost per new session; cache positive only.
-4. **Rejected heuristics**: title prefix (user-editable), `fork` alone (catches manual forks), `$opencode_experimental_side` on `Info.metadata` (stripped upstream), `session.forked` event `metadata.sideThread` alone (transient publish metadata, not persisted, schema scheduled to change).
+- **Normal caching everywhere; priming overwrites pre-priming negatives.** Before priming, a side thread's `parentID` walk resolves `{ isChild: false, depth: 0 }` and caches it just like any ordinary session. When `context` later sees the marker, `primeChildSessionDutyExempt` **overwrites** that cached negative directly. Manual forks never emit the marker, so their normal `{ isChild: false, depth: 0 }` cache entry is permanently valid and costs **1 `session.get` per session lifetime** (identical to HEAD).
+- **No join race, no blocking `context`:** `primeChildSessionDutyExempt` never consults `childSessionInFlight` and writes cache synchronously, so a pre-priming walk parked inside `session.get` can neither delay `context` nor absorb priming's getter. The `childSessionWalkGen` bump guarantees that parked pre-priming walk (whose captured `gen` is now stale) resolves for its own already-started caller without committing its `{ isChild: false }` result over the primed cache entry (`walkChildSession` checks `(childSessionWalkGen.get(sessionID) ?? 0) === gen` before `set`). Post-priming callers check `childSessionCache` before `childSessionInFlight`, so they never wait on the parked walk either.
+- **Eviction unchanged:** `clearSessionDirectory(sessionID)` (`session.deleted` event branch and direct callers) deletes the cache entry and bumps generation; `resetRegistry()` clears all four maps. Session IDs are unique per row (`SessionAlreadyProjected`), so cross-project sharing of module-level `childSessionCache` cannot collide.
 
-## Edge cases to preserve
+### Decision and deviation record (2026-12-31 — audit trail, all resolved in current code)
 
-- **Plugin reload / late attach**: if ODF reloads mid-side-thread and never saw creation events, the discriminator still answers from persisted DB/REST state (ladders 1–3), never from an in-memory set populated only on creation events. This is the main reason NOT to rely on `session.forked` event metadata.
-- **Server restart**: side threads persist in SQLite with `$opencode_experimental_side`; `session.side.metadata` queries the DB, so resumed side threads after a restart are still recognized.
-- **Manual forks (`Info.fork` present, side flag false)**: must still run the completion gate and be treated as top-level for `childArtifactDenial` — pinned by an explicit regression test.
-- **Subagent inside/under a side thread**: `/btw` can spawn `explore` subagents. Those subagents have `parentID` set to the side thread ID, so the existing `parentID` walk already marks them `isChild: true` without consulting side status — as long as the first-hop callback returns their `parentID` correctly even when `dutyExempt` is omitted.
-- **Profiles (`off`, `advisory`, `standard`, `strict`)**: side threads skip at the same pre-profile child-skip line (`index.ts:457` precedes `profile === "off"` check — behavior stays consistent: duty skip precedes gate config evaluation, `childArtifactDenial` keeps its advisory-vs-blocking logging branch at `index.ts:714-719`).
+- **Ladder 1 (`SessionDomain` typed method or `Info.side`) unavailable in v2.7.0:** `SessionDomain` (`packages/plugin/src/promise/session.ts:242-261`) exposes only `Pick<ExperimentalSessionApi, "wait" | "instructions">`, and `Info.metadata` strips `$opencode_experimental_side` (`info.ts:50`).
+- **Ladder 2 REST route exists and is exact, but HTTP transport from plugin infra was REJECTED by user and REMOVED.** `GET /api/experimental/session/:sessionID/side/metadata` (`packages/server/src/handlers/session.ts:304-315`) returns `{ data: { mainSessionID, ... } }` for side threads and `{ data: null }` for ordinary sessions/manual forks (observed live read-only on 2026-12-31). However, `Context` exposes no HTTP client, base URL, or password (`ctx.session` is an in-process Effect-backed literal at `core/src/plugin/host.ts:650-749`; `server-process.ts:90` deletes `OPENCODE_SERVER_PASSWORD` from env). I unilaterally implemented ladder 2 as **loopback HTTP `fetch` with passwords read from `<XDG_STATE_HOME>/opencode/service*.json` registration files**, calling it a "transport refinement" without asking first. User explicitly rejected it ("I don't THINK I ever AGREED TO A FUCKING HTTP transport in the 1st place", "from a plugin infra this MADE no SENSE") and chose the in-process `context`-hook option. **All loopback HTTP, `fetch`, `service*.json` reading, Basic-auth password handling, and HTTP tests were deleted.** Standing user rule: server plugins never self-HTTP to OpenCode's own server or read `service*.json`; use `ctx` hooks / `ctx.session` APIs or fail closed, and ask before substituting unapproved plumbing.
+- **Ladder 3 (`metadata.notice === "side-thread"` stored notice marker) permanently rejected as unsound:** `projectFork` copies parent message `row.data` verbatim (`projector.ts:238`), so a manual fork of a side thread inherits the notice while being an editable non-side session (`side = false`) — false exemption. And `session.context` (`SessionHistory.load(..., "latest")`, bounded by `latestCompaction`) can exclude the notice after compaction — false negative.
+- **Intermediate `dutyExempt`/`cacheable` hints on `SessionParentInfo` removed after blind review (2026-12-31):** three fresh blind reviewers (no access to `review.md` or plan rationale) reviewed the first in-process revision and converged on two defects: (a) priming via `resolveChildSession(..., () => ({ dutyExempt: true }))` could **join an in-flight non-priming walk** via `childSessionInFlight` and lose priming (blind robustness Should-fix 1 + blind grounding P3 probe); (b) `cacheable: false` on unprimed fork roots **never** became cacheable for manual forks (which never prime), forcing every manual fork to re-run uncached `session.get` on every idle boundary forever — measured on Bun 1.5.0 against upstream's real `session.get` chain at **~108.75 µs latency and ~74–80 KB gross heap allocation per call** (EffectDrizzle + schema encode/decode + `adaptApiMethod`; raw `bun:sqlite` prepared floor ~33.87 µs), i.e. 500 lookups per 100-turn fork instead of 1, including in `off` profile (blind efficiency Finding 1). Replacing both hints with synchronous `primeChildSessionDutyExempt` fixed both root causes while shrinking `registry.ts` and `index.ts` to the minimal additive diff above. (`childSessionGetter` and `walkChildSession` returning byte-identical to HEAD also eliminates all branch-coverage gaps in those reverted edits.)
 
-## Test plan (fail-before / pass-after, stubbed host only)
+### Settled constraints
 
-Extend `packages/odf-core/tests/child-sessions.test.ts` (and unit tests for `walkChildSession`):
+- `@opencode/plugin` devDependency stays `^2.4.4` (`package-lock.json` untouched): only existing `context` `event.messages` and existing core `Map` helpers are used. Verified `@opencode/plugin` `2.4.4` `SessionContext.messages` has the same `{ role, content, tools? }` type; on pre-2.7.0 hosts the marker simply never appears.
+- Works identically in `--standalone`, foreground `serve`, non-loopback `hostname` binds, dev channels, and `serve --service` — zero process/URL/port/registration-file assumptions.
+- Profiles: `off` returns before priming and before `execute.before`/`permission.evaluate` duty checks → zero cache writes from side detection, zero denials, zero gate commands. `advisory` logs `childArtifactDenial` warnings rather than denying and skips the gate for `isChild`. `standard` and `strict` deny side-thread `review.md` writes at both `execute.before` and `permission.evaluate` and skip the gate. Guardrails (protected paths, dangerous commands), constitution `context` injection, duty roster, per-edit lint, and pre-flight stay active on side threads.
 
-1. `walkChildSession` returns `isChild: true` when first hop carries `dutyExempt: true` (or agreed field), without walking `fork.sessionID` chains needlessly; caches once.
-2. Session with `fork: { sessionID: "main" }`, `parentID` undefined, and **positive non-side** discriminator (`dutyExempt: false` / omitted after completed check) → `{ isChild: false }` and **still runs the completion gate** (pins manual-fork non-exemption).
-3. Side session (`dutyExempt: true`) on `experimental.idle` with dirty tree → no gate commands, no `session.synthetic` continuation, skip logged once per cached session.
-4. Side session writing `.dev-framework/review.md` via edit or shell redirect → denied by `childArtifactDenial` in both permission and `tool.execute.before` paths (and advisory profile logs rather than denies, matching existing `childArtifactDenial` behavior).
-5. Side lookup throws / times out / returns malformed result → session treated as top-level (gate runs or review write allowed per existing top-level rules) AND verdict is **not** cached as exempt; a subsequent healthy lookup recognizes the side thread and skips.
-6. Parent chain behavior for an `explore` child whose `parentID` is the side thread is unchanged (`isChild: true`).
-7. `session.deleted` eviction clears any cached side verdict.
+## Known current-v2.7.0 limitation: permission policy denying `handoff` (or `tool.transform`)
 
-## Verification ladder when implementation is eventually approved
+Source-verified at `~/opencode` (`12b55fa5d9` and `6208e25094`, confirmed empirically under Bun 1.5.0 running upstream `PermissionPolicy` and `modelTools` during blind review):
 
-- Narrow: `npx vitest run tests/child-sessions.test.ts` in `packages/odf-core` (confirm new tests fail on unmodified code, pass after).
-- Full docs/code battery per `AGENTS.md` and private instructions: `npm run check` (`check:fix` if needed), `npm run lint:md`, `npm run lint:dup`, `npm run typecheck`, `npm run test`, `npm run build` (verify `dist/` + `verify:dist`), review battery + fresh `.dev-framework/review.md` before final summary.
-- Optional live check once OpenCode next release is installed: PTY/live session where a real `/btw` side thread is opened on a dirty tree, verify in OpenCode session log (`session.synthetic` / ODF debug log `completion gate skipped: child session owes no review duty` with the side thread's `sessionID`) and verify a manual `/fork` session still triggers the gate. (Never use live runs on model calls without explicit `--model` per private instructions.)
+- `Tool.snapshot` filters tools by permission policy **before** `SessionContext.select` builds `added`: `packages/core/src/tool.ts:640` skips any tool where `PermissionPolicy.isActionDenied(policy, tool.options?.permission ?? name)` is true, and `snapshot.definitions` (`tool.ts:699-704`) is built only from surviving tools. `handoff` (`tool/plugin/handoff.ts:10,33`) has no `permission` override, so the action checked is `"handoff"`.
+- `context.ts:218,257,299` derives `policy` from `agent.info.permissions` + `session.permissions` and computes `added = side ? snapshot.definitions.filter(d => d.name === "handoff") : []`. When `handoff` was filtered out, `added` is `[]` and `model-request.ts` emits **no `Message.tools` marker** on any step.
+- **Policies that deny `handoff` on current v2.7.0:**
+  - Top-level `permission: { "handoff": "deny" }` or `tools: { "handoff": false }` in `opencode.json` (`config/normalize.ts:196-206,572,599`, merged onto every agent by `config/plugin/agent.ts:65-73`).
+  - Wildcard-deny agent/session policies without an explicit `handoff` allow (e.g. custom read-only agent `{ "*": "deny", read: "allow", grep: "allow", shell: "allow" }`; V1 `tools` + `permission` merge at `v1/config/agent.ts:52-57`). Note: bare default `"*": "allow"` does not grant `handoff` by itself because `handoff` is in `explicitActions` (`policy.ts:84-89`) with default effect `"ask"` — `"ask"` is not denied, so default `build` policy still offers `handoff` (`isActionDenied` checks `reachableEffects` is exactly `{"deny"}`, `policy.ts:224-227`).
+  - Session-level `permissions` denying `handoff` (inherited by a side thread at fork, `projector.ts:202,205`, or switched via agent switch).
+  - A plugin `tool.transform` removing `handoff`.
+- **Consequence and deliberate fail-closed policy:** for such a side thread the marker never appears on any step. Public `Session.Info` strips `$opencode_experimental_side` (`info.ts:50`), so `session.get` exposes only `parentID` unset + `fork.sessionID` set — **identical to a manual `/fork` under the same policy**. Exempting unmarked fork roots would wrongly exempt manual forks. Therefore ODF keeps such side threads duty-bound for their entire lifetime (completion gate runs, `childArtifactDenial` active, `session.get` still cached once per lifetime) and pins that behavior with `keeps a side thread duty-bound for its lifetime when permission policy suppresses handoff` in `btw-side-duty.test.ts`. Safety direction is preserved (never wrongly exempts); coverage under `handoff`-deny configs is not achievable in-process on v2.7.0 without HTTP/DB reads (both disallowed) or a public `Info.side`/`SessionDomain` field on the user's own OpenCode build. `side-session.ts` JSDoc and `docs/user/opencode.md` state this limitation explicitly.
 
-## Open questions to settle at promotion time (none block design approval)
+## Edge cases and final test coverage
 
-1. Internal field name on `SessionParentInfo`: `dutyExempt` (feature-neutral, core-friendly) vs `side` (specific, slightly less generic). Lean `dutyExempt`.
-2. Exact uncached-on-indeterminate mechanism inside `walkChildSession` (small `cacheable` flag on internal resolution result vs returning `{ isChild: false }` with `cache: false`). Both preserve one external API (`resolveChildSession` unchanged signature).
-3. Whether `@opencode/plugin` devDependency lockfile should be bumped to the `/btw`-carrying release as part of that future implementation PR (recommended: yes, together with typecheck on `SessionDomain` to catch any renamed side method — lockfiles are committed intentionally only with explicit user release/change approval).
+- **Plugin reload / late attach / pre-first-step window:** side status derives from live SQLite each model step via core's `context` hook messages, never creation events. After plugin reload (`resetRegistry`) or before a side thread's first `context` hook, `childSessionCache` either is empty or holds a normal cached `{ isChild: false }` walk from an earlier boundary — boundaries in that window fail closed to ordinary duty (cached normally, 1 `session.get`), and the next primary `context` hook overwrites the entry synchronously with `{ isChild: true, depth: 1 }`. `context` fires before every primary model request (`model-request.ts:542,769`) and side threads only reach idle or tool calls after a primary step, so in normal operation priming precedes all side-thread duty boundaries. After priming, the side row's `side` flag is immutable so the cached `true` never needs refreshing (except eviction).
+- **Manual forks and manual forks of side threads:** stay duty-bound (gate runs and continues via `session.synthetic`, `review.md` writes allowed), pay 1 `session.get` per lifetime even across non-marker `context` hooks and repeated idle boundaries, and are pinned against `metadata.notice` false-positive mutants.
+- **`explore` subagents spawned by a side thread:** have `parentID` = side thread ID → ordinary `parentID` walk marks them `isChild: true` (`depth: 1` via parent lookup — side thread has `parentID: null`); they are child-scoped independently of side priming (and owe review duty as ordinary children per pre-existing ODF behavior).
+- **Test plan mapping (all 7 original items + blind-review additions):**
+  1. Priming commits `{ isChild: true, depth: 1 }` once without host lookups → `child-sessions.test.ts` `primeChildSessionDutyExempt` unit tests (6 tests: basic sync cache, overwrite cached negative, never joins in-flight walk + gen-bump blocks straggler commit, prefix isolation, `clearSessionDirectory` eviction, preserves existing child depth + ignores `""`).
+  2. Manual fork (`fork` set, `parentID` null, no marker) → `{ isChild: false }`, gate runs, review writes allowed → `btw-side-duty.test.ts` manual-fork test + fork-of-side-notice test + ordinary non-fork test.
+  3. Primed side thread skips completion gate on `experimental.idle` and idle event net → no `"false"` gate command, no `session.synthetic`/`session.prompt`, zero `session.get` after priming → `btw-side-duty.test.ts` idle-hook, idle-net, and `strict` tests. Skip log is emitted on each child skip (pre-existing `index.ts` logging intentionally untouched).
+  4. Side-thread `review.md` writes via edit and shell redirect denied at `execute.before` and `permission.evaluate` in `standard`/`strict`; `advisory` logs rather than denies → dedicated tests for all three profiles.
+  5. Non-exemption / fail-closed behavior (in-process form of item 5): marker absence before first `context` sighting is top-level (cached normally), priming later overwrites it; permission-policy suppression of `handoff` stays top-level for life across two turns; `session.deleted` + direct `clearSessionDirectory` evict primed exemptions → dedicated tests including literal `session.deleted` through `ctx.event.subscribe` (non-vacuous: deleting `clearSessionDirectory` call fails it; also non-vacuous post-eviction gate assertion verified by `session.deleted` eviction mutants).
+  6. `explore` child with `parentID` of side thread stays `isChild: true` → dedicated test.
+  7. Cache eviction on `session.deleted` → pinned both via direct `clearSessionDirectory` and `ctx.event.subscribe` delivery.
+  8. Blind-review coverage additions: `off` cache purity (`off` `context` writes no primed entry); `context` `event.messages`/`tools`/`options` reference + deep non-mutation; multi-session isolation and shared 8-character ID prefixes; P3 parked-`session.get` priming race end-to-end through adapter hooks; global `fetch` never called (enforced in `afterEach` for every test in `btw-side-duty.test.ts`); guardrails + constitution non-exclusion with block-store non-exclusion control; predicate malformed-input strictness (incl. non-array `add` object `{ name: "handoff" }`, string `"handoff"` in `add`, `remove`-only, non-system role, near-miss names). Hermetic `vi.mock` on `../src/core/host` — zero real subprocesses or live model calls.
+
+## Verification evidence
+
+### Fail-before and mutation grounding on final minimal tests (2026-12-31, Node v24.22.3, vitest 4.1.10)
+
+Executed in scratch copies outside the repo under `/tmp/opencode/final-verify/` (untracked scratch; logs saved there as `head.log`, `mut-<name>.log`). Control run on unmutated final code in the identical scratch layout exited `0` (`4 passed`, `72 passed`).
+
+- **Unmodified HEAD product code** (`registry.ts` and `index.ts` from `git show HEAD:`, `side-session.ts` kept on disk so the pure predicate file itself loads): **exit `1`, `19 failed | 53 passed` of 72**:
+  - `btw-side-duty.test.ts` (19 tests): **13 failed, 6 passed** — **12 `AssertionError` failures** on positive side exemption/skip/priming/race behavior and **1 bounded `waitFor` timeout `Error`** on the idle-net skip log (`tests/btw-side-duty.test.ts:172`, because HEAD never logs child-duty skip on idle net — behavioral absence, reported as timeout `Error`, not AssertionError). The 6 passes are **non-regression guards whose expectations already hold on HEAD** (manual fork, fork-of-side notice, `explore` child, external `off` inertness — its cache-purity part fails only when priming is moved into `off` in M1 — ordinary non-fork, and `handoff`-suppressed lifetime duty); non-vacuity of guards is separately shown by mutants (e.g. R4 fails fork-of-side, M1 fails `off` cache purity).
+  - `child-sessions.test.ts` (38 tests): **6 failed, 32 passed** — the 6 new `primeChildSessionDutyExempt` unit tests fail with **`TypeError`** (`primeChildSessionDutyExempt is not a function` on HEAD; reported as `TypeError`, not AssertionError). All **32 pre-existing** `child-sessions.test.ts` tests pass on HEAD.
+  - `side-session.test.ts` (12 tests): all 12 pass because the new pure `side-session.ts` file itself is present on disk; these test the pure predicate directly rather than testing HEAD's adapter behavior (individual branches proven non-vacuous by mutants below).
+  - `registry.test.ts` (3 tests): all 3 pass on HEAD.
+- **12/12 targeted mutants killed** with verified test failures (each run exited `1` with `Tests <N> failed`, never a `no tests` load error):
+
+| Mutant | Change | Failing tests |
+|---|---|---|
+| M1 (`off` cache purity) | Move side priming above `profile === "off"` return in `context` | 1 failed (`stays inert on side threads in off profile`) |
+| M2 (`messages` mutation) | `event.messages.splice(0, length)` after priming | 1 failed (non-mutation test) |
+| M3 (`tools` stripping) | `delete m.tools` on `event.messages` after priming | 1 failed (non-mutation test) |
+| M4 (cross-session priming) | Also `primeChildSessionDutyExempt("ses_main")` | 1 failed (multi-session isolation test) |
+| M5 (cache key collision) | `childSessionCache` get/set keyed by `sessionID.slice(0, 8)` (while `delete` stays full key) | 3 failed (adapter multi-session isolation, unit prefix isolation, and `clearSessionDirectory` eviction — `delete` no longer matched the truncated `set` key) |
+| M10 (non-array `add`) | Accept object `{ name: "handoff" }` as `tools.add` | 1 failed (`malformed tools fields` test) |
+| R1 (no gen bump on prime) | Remove `childSessionWalkGen.set` in `primeChildSessionDutyExempt` | 2 failed (both P3 race tests: unit + adapter) |
+| R2 (no overwrite of cached negative) | Return early whenever `childSessionCache.has(sessionID)` | 3 failed (overwrite unit + pre/post-priming adapter tests) |
+| R3 (constant `false` marker) | `hasSideThreadToolsMarker` always `false` | 16 failed across predicate and integration files |
+| R4 (notice-metadata marker) | Also match `metadata.notice === "side-thread"` | 3 failed (incl. fork-of-side non-exemption guard) |
+| R5 (eviction removed) | Remove `childSessionCache.delete(sessionID)` in `clearSessionDirectory` | 5 failed (incl. eviction and `session.deleted` tests) |
+| R6 (skip constitution after prime) | Early `return` after `primeChildSessionDutyExempt` | 1 failed (constitution/guardrail non-exclusion test) |
+
+- Blind-grounding's M6–M9 and old `cacheable` mutants target code that **no longer exists** (`dutyExempt`/`cacheable` on `SessionParentInfo` and the `childSessionGetter` fork/nullish branches were fully reverted; `childSessionGetter` and `walkChildSession` are byte-identical to HEAD).
+
+### Full project matrix
+
+Post-battery closure (2026-12-31): post-fix review battery returned GROUNDED (`test-grounder` re-audit), 0 Blocking / 0 Should-fix (`code-reviewer` robustness and efficiency follow-ups), `pattern-guardian` clean on product/tests (1 private brain-index line fixed), `style-enforcer` clean on TS/lint (2 Plan 57 line citations fixed). Per grounding §5's only flake-risk Note, the `duringPerm` `Promise.race` ceiling in `btw-side-duty.test.ts` (racing fs-backed `permission.evaluate`) was raised from 250 ms to 2,000 ms to eliminate a theoretical fs-stall flake ceiling.
+
+Full 7-point matrix re-run sequentially **after** that test edit (and after the Plan 57 citation edits above), on 2026-12-31, Node v24.22.3, `__EXIT_CODE__` written inside each `/tmp/opencode/final-matrix-*.log` file — **all 7 exit 0**:
+
+| Step | Exit | Evidence |
+|---|---|---|
+| `npm run check` | 0 | `/tmp/opencode/final-matrix-check.log` |
+| `npm run lint:md` | 0 (0 issues in 161 files) | `/tmp/opencode/final-matrix-lint-md.log` |
+| `npm run lint:dup` | 0 | `/tmp/opencode/final-matrix-lint-dup.log` |
+| `npm run typecheck` | 0 | `/tmp/opencode/final-matrix-typecheck.log` |
+| `npm run test` | 0 — attribution 312 passed (13 files); core 1,616 passed (60 files) | `/tmp/opencode/final-matrix-test.log` |
+| `npm run build` (incl. `verify:dist`) | 0 (`verify-dist: packages/odf-core, packages/odf-attribution import cleanly`) | `/tmp/opencode/final-matrix-build.log` |
+| `npm run bench --workspace opencode-dev-framework -- --no-build` | 0 | `/tmp/opencode/final-matrix-bench.log` |
+
+Fresh HEAD fail-before and R1 mutant rechecks on the updated 2,000 ms test file (scratch `/tmp/opencode/final-head-recheck`, cleaned after run; logs retained):
+
+- HEAD `registry.ts` + `index.ts` on `btw-side-duty.test.ts` + `child-sessions.test.ts` (57 tests): exit 1, `19 failed | 38 passed` (identical counts to pre-edit run; `/tmp/opencode/final-head-recheck.log`, `__EXIT_CODE__=1`).
+- R1 (`childSessionWalkGen` bump removed in `primeChildSessionDutyExempt`) on same 57 tests: exit 1, `2 failed | 55 passed` — fails both P3 tests (`/tmp/opencode/final-mut-r1-recheck.log`, `__EXIT_CODE__=1`).
+
+An earlier pre-closure matrix (`/tmp/opencode/post-blind-*.log`, all code steps exit 0, `lint:md` green at `post-blind-lint-md-final.log`) ran before these final test/doc closures and is superseded by `final-matrix-*.log` above. After the checklist-only 71.5 closure edit in `05-implementation-checklist.md`, `dev_framework_verify` runs the configured gate (`typecheck`, `test`, `check`, `lint:dup`, `lint:md`, review freshness) on the exact final tree.

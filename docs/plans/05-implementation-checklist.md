@@ -1859,3 +1859,73 @@ Plan: `docs/plans/55-verify-cache-write-through.md` (B′ option from plan 54 §
   final tree: `check`/`lint:md`/`lint:dup`/`typecheck`/`test`/`build`/`bench` all
   exit 0 (`test`: 1,578 core + 312 attribution). `code-reviewer` pass clean
   (see `.dev-framework/review.md`).
+
+## Phase 71 — OpenCode `/btw` side-thread duty boundary (plan 57, APPROVED 2026-12-31)
+
+- [x] 71.1 Plan 57 promoted PROPOSAL → APPROVED with user sign-off after
+  OpenCode v2.7.0 (`12b55fa5d9`) shipped `Session.createSide` (`7fafc0befc`).
+  Ladder 1 absent on `SessionDomain`; ladder 3 rejected (verbatim fork copy of
+  notice + compaction bounding). Ladder 2 REST route verified read-only, but
+  my initial loopback HTTP + `service*.json` password transport was an
+  **unapproved deviation**: user rejected plugin self-HTTP (2026-12-31) and
+  chose **in-process `context`-hook `handoff` tool-marker detection** (same
+  SQLite `store.sideParent` flag, zero HTTP/files/passwords). HTTP code
+  removed.
+- [x] 71.2 `core/registry.ts`: purely additive synchronous
+  `primeChildSessionDutyExempt(sessionID)` — bumps `childSessionWalkGen` and
+  writes `{ isChild: true, depth: 1 }` into `childSessionCache` (no-op for
+  empty ID or already-`isChild` entries). Never joins `childSessionInFlight`,
+  overwrites pre-priming cached negatives, and blocks straggler pre-priming
+  walks from committing over the primed entry via the existing gen check.
+  `SessionParentInfo`, `walkChildSession`, and `resolveChildSession` are
+  byte-identical to HEAD (earlier `dutyExempt`/`cacheable` hints removed
+  after blind review found the in-flight join race and the uncached
+  manual-fork walk cost of `cacheable: false`).
+- [x] 71.3 `adapters/opencode/side-session.ts` exports pure zero-I/O
+  `hasSideThreadToolsMarker(messages)` matching system `Message.tools`
+  `tools.add` array entries named `handoff` (core synthesizes that message
+  per primary step when `store.sideParent` is non-null AND policy does not
+  deny `handoff`; never persisted so never fork-copied; re-emitted at
+  `ownStart` = 0 after compaction). Existing `context` hook in
+  `adapters/opencode/index.ts` (after `off` early return) calls
+  `primeChildSessionDutyExempt` synchronously on positive marker (zero
+  `await`/`session.get`/`fetch`). `childSessionGetter` and all 4
+  `resolveChildSession` sites are byte-identical to HEAD; manual forks keep
+  1 `session.get` per lifetime. Guardrails/constitution/pre-flight unchanged;
+  `@opencode/plugin` pin and `package-lock.json` unchanged. Known v2.7.0
+  limitation documented and pinned: when permission policy denies `handoff`
+  (`handoff: "deny"`, `tools.handoff: false`, wildcard-deny rules) or a
+  `tool.transform` removes it, no marker is emitted and those side threads
+  stay duty-bound for life rather than risking manual-fork exemption.
+- [x] 71.4 Tests red before / green after + mutation audit on final minimal
+  tests (Node v24.22.3, vitest 4.1.10, 2026-12-31; scratch under
+  `/tmp/opencode/final-verify/`): unmutated control exit 0 (72/72 across 4
+  files). Unmodified HEAD `registry.ts` + `index.ts` exit 1 with 19 failed /
+  53 passed of 72: `btw-side-duty` 13 failed / 6 passed (12 `AssertionError`
+  plus 1 bounded `waitFor` timeout on idle-net skip log; 6 passes are new
+  non-regression guards), `child-sessions` 6 failed / 32 passed (6 new
+  `primeChildSessionDutyExempt` unit tests failing by `TypeError` on missing
+  HEAD export, 32 pre-existing all pass), `side-session` 12/12 pass with
+  new pure file on disk, `registry.test` 3/3 pass. 12/12 targeted mutants
+  killed with real test failures (blind-grounding M1–M5 and M10 plus
+  gen-bump, cache-overwrite, constant-false, notice-metadata, eviction, and
+  early-return mutants); M6–M9 targeted reverted code that no longer
+  exists. Hermetic `host` runner and `afterEach` global `fetch` guard
+  asserted never called — zero real tools or models.
+- [x] 71.5 Review batteries + full verification matrix complete
+  (2026-12-31): blind review round (3 fresh sessions blind to `review.md`
+  and plan rationale — robustness 0 Blocking / 2 Should-fix, efficiency 1
+  hot-path Should-fix, grounding NOT GROUNDED) drove the minimal
+  `primeChildSessionDutyExempt` redesign and policy-deny docs/tests.
+  Post-fix battery on frozen tree: blind robustness follow-up 0 Blocking /
+  0 Should-fix (independent Bun repros), blind efficiency follow-up CLEAN
+  (manual forks 1 `session.get` lifetime in `off` and `standard`, priming
+  0 B steady-state), blind grounding re-audit GROUNDED (HEAD 12
+  `AssertionError` + 1 `waitFor` Error + 6 `TypeError`; P3 gen-bump mutant
+  killed by both P3 tests; `session.deleted` post-eviction D1 proven),
+  `pattern-guardian` 0 product findings (brain-index line fixed),
+  `style-enforcer` TS/lint clean (2 doc line refs fixed). Final 7-point
+  matrix `/tmp/opencode/final-matrix-*.log` (after raising `duringPerm` race
+  ceiling to 2,000 ms and fixing doc line refs) all exit 0 (`test`: 1,616
+  core + 312 attribution, `lint:md`: 0 issues). Final fresh review artifact
+  and `dev_framework_verify` run after these memory/plan updates.

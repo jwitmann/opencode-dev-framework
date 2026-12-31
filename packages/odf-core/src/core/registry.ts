@@ -268,6 +268,25 @@ export async function resolveSessionDepth(
   return (await resolveChildSession(sessionID, getSession)).depth;
 }
 
+/**
+ * Synchronously record a positively confirmed duty-exempt session (one
+ * barred from owning review/gate duty, confirmed by an adapter hook signal)
+ * into the shared child-session cache as `{ isChild: true, depth: 1 }`.
+ * Bumps the per-session walk generation so a pre-priming walk already in
+ * flight cannot commit a stale top-level verdict over it when it settles,
+ * and never joins an in-flight walk itself. Overwrites any pre-priming
+ * cached top-level entry; an existing `isChild: true` entry is left as-is
+ * (already duty-free, and keeps an accurate subagent depth). Eviction still
+ * works through `clearSessionDirectory` / `resetRegistry`. Pure in-memory,
+ * synchronous, zero I/O.
+ */
+export function primeChildSessionDutyExempt(sessionID: string): void {
+  if (sessionID === "") return;
+  if (childSessionCache.get(sessionID)?.isChild === true) return;
+  childSessionWalkGen.set(sessionID, (childSessionWalkGen.get(sessionID) ?? 0) + 1);
+  childSessionCache.set(sessionID, { isChild: true, depth: 1 });
+}
+
 export function setSessionDirectory(sessionID: string, directory: string): void {
   sessionToDirectory.set(sessionID, directory);
 }

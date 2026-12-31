@@ -67,6 +67,7 @@ import {
   clearSessionDirectory,
   hasSeenSessionStart,
   markSessionStartSeen,
+  primeChildSessionDutyExempt,
   resolveChildSession,
 } from "../../core/registry.js";
 import { findRosterIndex, renderDutyRoster, rosterPresent } from "../../core/roster.js";
@@ -98,6 +99,7 @@ import type { ResolvedConfig } from "../../core/types.js";
 import { checkTemplateUpdates, driftMentionLine } from "../../core/update.js";
 import { snapshotEnforceable } from "../../core/weakening.js";
 import { OdfNotifications, type OdfToast } from "./notifications.js";
+import { hasSideThreadToolsMarker } from "./side-session.js";
 
 /**
  * Build the host session lookup for child detection, defensively: older
@@ -351,6 +353,18 @@ const plugin = Plugin.define({
         if (getActiveState() !== state) return;
         await reloadConfigIfChanged(state);
         if (state.config.profile === "off") return;
+        const startupID = getEventSessionID(event);
+        // Persistent `/btw` side threads owe no gate/review duty on their
+        // tree (plan 57). Core computes `side` from SQLite on each primary
+        // model request and offers `handoff` (when policy allows it) via a
+        // synthesized `Message.tools` system message in `event.messages`
+        // (never persisted, so never copied by manual `fork`, and re-emitted
+        // at index 0 after compaction). Priming is a synchronous cache
+        // overwrite — it never joins or waits on an in-flight `session.get`
+        // walk, and overwrites any pre-priming cached top-level verdict.
+        if (startupID !== undefined && hasSideThreadToolsMarker(event.messages)) {
+          primeChildSessionDutyExempt(startupID);
+        }
         const constitution = state.constitution;
         if (constitution) {
           // V2 system is Array<SystemPart> {type:"text", text:string}
@@ -380,7 +394,6 @@ const plugin = Plugin.define({
         // `setup()` has no session to mention into). Drifted installs get one
         // line pointing at `dev_framework_update`; current and empty trees stay silent.
         // Never throws into prompt assembly; never writes.
-        const startupID = getEventSessionID(event);
         if (startupID !== undefined && !hasSeenSessionStart(startupID)) {
           markSessionStartSeen(startupID);
           try {
