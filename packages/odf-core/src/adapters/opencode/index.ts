@@ -432,9 +432,9 @@ const plugin = Plugin.define({
 
     // Track hook/transform registrations so teardown can unregister them.
     // `ctx.*.hook()` / `ctx.*.transform()` resolve to a `Registration`
-    // ({ dispose() }) per the V2 plugin API. If teardown runs without
-    // disposing, the `execute.before` closure below would stay alive while
-    // `activeState` is cleared — bricking every tool call (issue #1).
+    // ({ dispose() }) per the V2 plugin API. If teardown ran without
+    // disposing, closures would stay registered until their `isLive()` check
+    // caught up; explicit disposal keeps teardown clean (issue #1).
     interface DisposableRegistration {
       dispose: () => Promise<void> | void;
     }
@@ -481,14 +481,11 @@ const plugin = Plugin.define({
       );
     }
 
-    // Stale-hook guard: every closure below captures its own `state` and
-    // no-ops when it is no longer the live singleton. This covers three
-    // cases disposal alone cannot: (a) teardown with no fresh setup
-    // (activeState is null), (b) teardown + reload where an old
-    // registration outlives disposal (activeState is a newer state —
-    // the stale hook must NOT double-enforce), and (c) teardown racing
-    // an in-flight handler between awaits (captured `state` stays valid
-    // while the global may be cleared). See issue #1 follow-up.
+    // Per-location stale-hook guard: every closure captures its own `state`
+    // and no-ops via `isLive()` when THIS Location's map entry was released
+    // or replaced by a newer setup() for the same location key — never when a
+    // sibling Location sets up. Sibling Location setups cannot silence it,
+    // and an in-flight handler checks `isLive()` again after awaits.
     // 1) Constitution injection — per model request (session.hook("context", ...))
     trackRegistration(
       await ctx.session.hook("context", async (event) => {
@@ -778,19 +775,16 @@ const plugin = Plugin.define({
     );
 
     // 2a) Native permission layer (Phase 25): `permission.evaluate` fires
-    // with `{action, resources, effect}` (shapes recorded in the 25.1 spike,
-    // docs/plans/08-notes.md — never guessed: action "edit" covers
-    // edit/write/patch with resources[0] = file path; action "shell" covers
-    // bash/shell with resources[0] = command).
+    // with `{action, resources, effect}`: action "edit" covers
+    // edit/write/patch AND Code Mode `file()`/`Bun` writes via
+    // `FileWrite.authorize` (`resources` = all target paths); action "shell"
+    // carries `resources` = per-segment command strings (`ShellPermissions`).
     // The mapper only ever denies or abstains (never allows), so it can
-    // never weaken host/engine enforcement. `execute.before` below stays as
-    // the backstop — and is the load-bearing layer: the firing investigation
-    // (08-notes) proved the pipeline runs before-hooks FIRST, so evaluate
-    // only ever sees calls the backstop already passed. The native layer is
-    // defense-in-depth (it still matters if core ever reorders the pipeline
-    // or adds paths bypassing tool hooks). Quiet paths log at debug — in
-    // particular advisory warns stay debug here because execute.before
-    // already warned for the same call.
+    // never weaken host/engine enforcement. For direct tool calls
+    // `execute.before` runs first and is load-bearing; for Code Mode
+    // `file()`/`Bun` writes (no tool hooks) `permission.evaluate` is the SOLE
+    // ODF guardrail layer. Quiet paths log at debug so advisory warns do not
+    // double-noise where execute.before already warned.
     try {
       trackRegistration(
         await ctx.permission.hook("evaluate", async (event) => {
@@ -992,11 +986,10 @@ const plugin = Plugin.define({
 
     // 2) Guardrails — tool execution blocking (ctx.tool.hook("execute.before", ...))
     // Stale-hook fail-open: the closure captures its own `state` and allows
-    // the call whenever it is no longer live — torn down (activeState null)
-    // or superseded by a newer setup (activeState is a different instance,
-    // whose own hook enforces; this one must not double-enforce). Using the
-    // captured `state` throughout also closes the teardown race where the
-    // global is cleared between awaits. See issue #1.
+    // the call when it is no longer live for THIS Location — torn down
+    // (no map entry) or superseded by a newer setup for this Location (the
+    // newer hook enforces; this one must not double-enforce). Sibling
+    // Locations' states never trigger this branch. See issue #1.
     trackRegistration(
       await ctx.tool.hook("execute.before", async (event) => {
         if (!isLive()) {
