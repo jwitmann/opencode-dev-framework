@@ -149,30 +149,39 @@ always passed as an explicit `--model` flag — never the backend default.
    tag is the record: a pushed tag means the loop passed — there is no
    receipts file to maintain.
 
-Last live-checked: `v1.31.0` candidate tree `41bb0ee` (product-identical to
-tag commit `dfc2ad7`, which only adds version/lock/changelog/floor files; run
-2026-12-28, OpenCode `v2.6.7`, pinned `kimi-code-plan-global/kimi-for-coding`,
-no substitution). Trigger: loop code changed since `v1.30.2` (`harness.ts`
-and DSH adapter completion wiring). Ran the exact printed `opencode run
---standalone --model kimi-code-plan-global/kimi-for-coding --agent build
-"Follow LIVE-CHECK.md, then declare done only on a completion-gate PASS."`
-command in `/tmp/odf-live-check` (`opencode` exit 0; full stdout/stderr
-transcript `/tmp/opencode/live-check-v1.31.0.log`, worktree removed with
-`git worktree remove --force` afterwards). The agent gated itself with
-`dev_framework_verify` and reported observing review+test FAIL → test +
-review-scope FAIL → PASS (refreshed `.dev-framework/review.md` after fixing
-`test` and naming every tracker-listed path; `test: passed`, 58 files /
-1,578 tests, plus `markdownlint-cli2` 0 issues). `gate-counters` caveat: the
-default log `~/.local/share/opencode-dev-framework/opencode-dev-framework.log`
-was last modified 2026-12-27 13:05 and had **no** entries for this run when
-searched (last 400 lines + tail checked), so no `gate-counters` line from
-this run is claimed; the receipt is the transcript and reported verify
-verdicts. Idle continuation milestones were not re-proven (self-gated run,
-per step 4 above); OpenCode idle continuation wiring is unchanged since
-`v1.30.2` (`run-hooks.ts` diff empty and `adapters/opencode/index.ts` diff
-confined to manual `verifyGate` pass-cache wiring).
+Last live-checked: `v1.32.0` candidate tree `f2083c1` (product-identical to
+the release tree, which only adds the docs record, version/lock/changelog/floor
+files; run 2026-12-31, OpenCode `v2.7.0`). Trigger: loop code changed since
+`v1.31.0`. The pinned `kimi-code-plan-global/kimi-for-coding` was
+quota-exhausted (`5-hour usage limit`), so the maintainer approved an explicit
+substitution: `opencode-go/deepseek-v4.1-flash`. Ran the printed command with
+`--standalone --model opencode-go/deepseek-v4.1-flash --agent build` in
+`/tmp/odf-live-check` (`opencode` exit 0; full transcript
+`/tmp/opencode/live-check-v1.32.0.log`, worktree removed with
+`git worktree remove --force` afterwards). The gate exercised idle
+continuation at both block points: `gate-counters` recorded `blocked`
+review-missing (`blockCount:1`) and then `blocked` test-failed
+(`blockCount:2`), each followed by `completion gate continued session … via
+idle hook`; the agent fixed the red test, refreshed the stale review, and
+finished with `dev_framework_verify` PASS (`test: passed`, 62 files / 1,668
+tests; final `gate-counters` `pass`, `review: present`).
 
 Previous recorded checks:
+
+- `v1.31.0` candidate tree `41bb0ee` (product-identical to tag commit
+  `dfc2ad7`, which only adds version/lock/changelog/floor files; run
+  2026-12-28, OpenCode `v2.6.7`, pinned
+  `kimi-code-plan-global/kimi-for-coding`, no substitution). Trigger: loop
+  code changed since `v1.30.2` (`harness.ts` and DSH adapter completion
+  wiring). Ran the exact printed command in `/tmp/odf-live-check` (`opencode`
+  exit 0; transcript `/tmp/opencode/live-check-v1.31.0.log`). The agent
+  gated itself with `dev_framework_verify` and reported review+test FAIL →
+  test + review-scope FAIL → PASS (`test: passed`, 58 files / 1,578 tests,
+  plus `markdownlint-cli2` 0 issues). `gate-counters` caveat: no entries for
+  this run in the default log when searched, so no `gate-counters` line is
+  claimed; the receipt is the transcript and reported verify verdicts.
+  Idle continuation milestones were not re-proven (self-gated run, per step 4
+  above); OpenCode idle continuation wiring was unchanged since `v1.30.2`.
 
 - `v1.30.2` candidate `d15b88c` (2026-12-23 — OpenCode `v2.6.7`, pinned
   `kimi-code-plan-global/kimi-for-coding`; self-gated `dev_framework_verify`
