@@ -6,6 +6,16 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [v1.33.0] - 2027-01-01
+
+### Features
+
+- own DSH reviewer allowlist in df install-dsh ([`6940ffb`](https://github.com/jwitmann/opencode-dev-framework/commit/6940ffb0863ad938cd66207a601088b56d51705c))
+
+### Documentation
+
+- clarify reviewer allowlist supersession and wording ([`1970ed2`](https://github.com/jwitmann/opencode-dev-framework/commit/1970ed2bccdbba325925eb24fbdf9e356ac5a181))
+
 ## [v1.32.0] - 2026-12-31
 
 ### Features
