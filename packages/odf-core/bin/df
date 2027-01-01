@@ -136,12 +136,15 @@ function flagPresent(args, flag) {
 async function runInstallDsh(args) {
   if (args.includes("--help") || args.includes("-h")) {
     console.log(`df install-dsh --profile <name> [--dist <file> | --package <spec>]
-                       [--with-presets | --no-presets] [--force] [--dry-run]
+                       [--with-presets | --no-presets] [--no-reviewer-allowlist]
+                       [--force] [--dry-run]
                        [--dsh-home <dir>] [--dsh-bin <bin>]
 
 Wire the ODF adapter into a DSH profile with a managed patch block
 (idempotent; user content outside the block is preserved). Defaults to
-the npm package spec; --dist points at a local build instead.`);
+the npm package spec; --dist points at a local build instead. On dsh-tui
+profiles the subagent tool allows agent_preset "odf-reviewer" by default
+(--no-reviewer-allowlist opts out).`);
     return;
   }
   const profile = flagValue(args, "--profile");
@@ -166,6 +169,7 @@ the npm package spec; --dist points at a local build instead.`);
       ...(distFile !== undefined ? { distFile } : {}),
       ...(packageSpec !== undefined ? { packageSpec } : {}),
       withPresets,
+      withReviewerAllowlist: !args.includes("--no-reviewer-allowlist"),
       force: args.includes("--force"),
       dryRun: args.includes("--dry-run"),
     });

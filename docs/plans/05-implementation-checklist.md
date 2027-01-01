@@ -1929,3 +1929,35 @@ Plan: `docs/plans/55-verify-cache-write-through.md` (B′ option from plan 54 §
   ceiling to 2,000 ms and fixing doc line refs) all exit 0 (`test`: 1,616
   core + 312 attribution, `lint:md`: 0 issues). Final fresh review artifact
   and `dev_framework_verify` run after these memory/plan updates.
+
+## Phase 72 — `df install-dsh` owns DSH reviewer allowlist (plan 58, 2027-01-01)
+
+- [x] 72.1 `install-dsh.ts`: default-on `withReviewerAllowlist` (opt-out
+  `--no-reviewer-allowlist` / `withReviewerAllowlist: false`) emits 3
+  `preset-patch` rows for `standard`/`ptc`/`cordis` inside the managed `- insert:`
+  list on `dsh-tui` profiles with `agentPresets`; wholesale-safe stock config
+  merge + deduplicated `allowedAgentPresets` union; `agentPreset` never added
+  (skip+warn if user config sets it); `yaml` `!!js` custom tag + silent warnings;
+  `buildManagedBlock` 2-arg output byte-identical; normal and `bundleMode`
+  branches share entries.
+- [x] 72.2 10 new tests in `tests/install-dsh.test.ts` (4 red on pre-change code
+  plus 4 review-driven regression tests red before hardening; 22/22 green after);
+  hardened to ignore ODF's own `odf-subagent-preset-*` rows on rerun and disabled
+  rows, merge only clean `exitCode === 0` stdout (skip rows + loud warning on
+  `dsh-tui` parse/exit failure rather than stock-only clobber), skip+warn on
+  non-array `allowedAgentPresets`, and round-trip `!!js` via `parseDocument` +
+  custom `identify`/`stringify` tag. Full matrix green on Node v24.22.3 (`check`,
+  `lint:md`, `lint:dup`, `typecheck`, `test` = 1,678 core + 312 attribution,
+  `build`, `bench --no-build`). Review battery: pattern-guardian and
+  style-enforcer clean (1 doc notation fixed); code-reviewer 1 Blocking +
+  3 Should-fix findings all fixed and covered by the new tests.
+- [x] 72.3 Docs updated: plan 58, plan 56 Part 0, plan 54 status/table,
+  `docs/user/dsh.md`, brain spec `specs/dsh-reviewer-allowlist.md`.
+- [x] 72.4 Live `dsh-tui` migration verified on DSH `0.4.0-rc.2` / `dsh-tui`
+  `0.22.2` (2027-01-01): backup taken, `installDshProfile` applied with unchanged
+  local `distFile` entry, legacy `subagent-odf-preset-*` rows removed after
+  composition check, fresh PTY session `ee97b22e-99bd-4299-a425-29dad764c9c4`
+  exposed `agent_preset` enum `["odf-reviewer"]` and spawned child
+  `d856d9f7-b98c-49a7-a28c-1ed440e14943` with `agentPreset: "odf-reviewer"`
+  (`.dev-framework/live-tui-probe/probe-allowlist-report.json`); rerun returned
+  `changed: false`.

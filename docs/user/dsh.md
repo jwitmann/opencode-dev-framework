@@ -53,7 +53,12 @@ profiles run no attribution branch (companion formats fail closed).
 The installer writes a managed `odf-gates` block into the profile's
 `cordis.patch.yml`, auto-detects the agent-preset registry, and leaves
 everything outside its markers untouched (rerun any time; `--force`
-replaces a hand-maintained entry). From source (local development):
+replaces a hand-maintained entry). On `dsh-tui` profiles with the preset seam,
+the managed block also emits `preset-patch` rows for presets `standard`, `ptc`,
+and `cordis` so `subagent` accepts `agent_preset: "odf-reviewer"` (existing user
+allowlist entries and `tool-subagent` settings are merged, and omitting
+`agent_preset` still inherits the parent preset). Pass
+`--no-reviewer-allowlist` to opt out. From source (local development):
 `df install-dsh --profile <name> --dist
 /path/to/opencode-dev-framework/packages/odf-core/dist/adapters/dsh/index.js`.
 Or mount by hand with a `--patch` overlay naming the built file:

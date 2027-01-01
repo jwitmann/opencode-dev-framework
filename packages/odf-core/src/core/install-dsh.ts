@@ -1,6 +1,7 @@
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { parseDocument, stringify as stringifyYaml } from "yaml";
 import { runCommand as defaultRunCommand, type RunCommand } from "./host.js";
 
 /**
@@ -21,6 +22,22 @@ export const ODF_MANAGED_END = "# END odf-gates";
  * service, present in every composition, so it belongs in the base set. */
 export const ODF_BASE_SEAMS = ["tools", "goals", "approval", "subagents", "systemPrompt"];
 
+const PRESET_PATCH_MODULE = "@deepseek-harness-tui/dsh-tui/preset-patch";
+const REVIEWER_ALLOWLIST_PRESETS = ["standard", "ptc", "cordis"] as const;
+const STOCK_TOOL_SUBAGENT_CONFIG: Record<string, unknown> = {
+  provider: "spawn",
+  toolName: "subagent",
+  modelSelection: true,
+  modelDiscovery: true,
+};
+const JS_EXPR_TAG = {
+  tag: "tag:yaml.org,2002:js",
+  identify: (value: unknown): boolean => isRecord(value) && typeof value.__jsExpr === "string",
+  resolve: (value: unknown): unknown => ({ __jsExpr: value }),
+  stringify: (item: { value: unknown }): string =>
+    String((item.value as { __jsExpr: unknown }).__jsExpr),
+};
+
 export interface InstallDshOptions {
   profile: string;
   dshHome?: string;
@@ -30,6 +47,10 @@ export interface InstallDshOptions {
   packageSpec?: string;
   /** Preset seam: auto-detect (default), force on, or force off. */
   withPresets?: "auto" | true | false;
+  /** Expose `agent_preset: "odf-reviewer"` on `subagent` in `dsh-tui` presets
+   * via `preset-patch` rows (default true when `agentPresets` is included;
+   * set false or pass `--no-reviewer-allowlist` to opt out). */
+  withReviewerAllowlist?: boolean;
   /** Replace a hand-maintained (unmarked) odf-gates entry. */
   force?: boolean;
   dryRun?: boolean;
@@ -64,13 +85,21 @@ export async function probeComposition(
   run: RunCommand,
   dshBin: string,
   profile: string,
-): Promise<{ dump: string; presetsSupported: boolean; bundleEntry: boolean }> {
-  const empty = { dump: "", presetsSupported: false, bundleEntry: false };
+): Promise<{
+  dump: string;
+  stdout: string;
+  exitCode: number;
+  presetsSupported: boolean;
+  bundleEntry: boolean;
+}> {
+  const empty = { dump: "", stdout: "", exitCode: 1, presetsSupported: false, bundleEntry: false };
   try {
     const probe = await run([dshBin, "--profile", profile, "--dump-config"], {});
     const dump = `${probe.stdout}\n${probe.stderr}`;
     return {
       dump,
+      stdout: probe.stdout,
+      exitCode: probe.exitCode,
       presetsSupported: /agent-preset-registry|agent-presets/i.test(dump),
       bundleEntry: /(^|\n)\s*-\s*id:\s*odf-gates\b/.test(dump),
     };
@@ -117,18 +146,175 @@ export async function checkPackageSupportsDsh(profileDir: string): Promise<boole
   }
 }
 
-export function buildManagedBlock(entryName: string, seams: string[]): string {
+export function buildManagedBlock(
+  entryName: string,
+  seams: string[],
+  extraEntries?: Array<Record<string, unknown>>,
+): string {
+  const extraLines =
+    extraEntries !== undefined && extraEntries.length > 0
+      ? stringifyYaml(extraEntries, { customTags: [JS_EXPR_TAG] })
+          .trimEnd()
+          .split("\n")
+          .map((line) => `    ${line}`)
+      : [];
   const lines = [
     ODF_MANAGED_BEGIN,
     "- insert:",
     `    - id: ${ODF_ENTRY_ID}`,
     `      name: ${entryName}`,
+    ...extraLines,
     `- id: ${ODF_ENTRY_ID}`,
     "  inject:",
     ...seams.map((seam) => `    - ${seam}`),
     ODF_MANAGED_END,
   ];
   return `${lines.join("\n")}\n`;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Top-level composed entries (plus `insert` children when a caller supplies raw patch YAML).
+ * Returns null when the dump is not a clean YAML sequence. */
+function collectDumpEntries(dump: string): Array<Record<string, unknown>> | null {
+  try {
+    const doc = parseDocument(dump, {
+      customTags: [JS_EXPR_TAG],
+      logLevel: "silent",
+    });
+    if (doc.errors.length > 0) return null;
+    const parsed: unknown = doc.toJS();
+    if (!Array.isArray(parsed)) return null;
+    const out: Array<Record<string, unknown>> = [];
+    for (const item of parsed) {
+      if (!isRecord(item)) continue;
+      out.push(item);
+      if (Array.isArray(item.insert)) {
+        for (const child of item.insert) {
+          if (isRecord(child)) out.push(child);
+        }
+      }
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+async function profileUsesDshTui(
+  entries: Array<Record<string, unknown>>,
+  profileDir: string,
+): Promise<boolean> {
+  if (
+    entries.some(
+      (entry) =>
+        typeof entry.name === "string" && /^@deepseek-harness-tui\/dsh-tui(\/|$)/.test(entry.name),
+    )
+  ) {
+    return true;
+  }
+  try {
+    const manifest = JSON.parse(await readFile(join(profileDir, "package.json"), "utf8")) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    return (
+      manifest.dependencies?.["@deepseek-harness-tui/dsh-tui"] !== undefined ||
+      manifest.devDependencies?.["@deepseek-harness-tui/dsh-tui"] !== undefined
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Build the `preset-patch` rows exposing `agent_preset: "odf-reviewer"` on
+ * `standard`, `ptc`, and `cordis` (the `dsh-tui` presets mounting `tool-subagent`).
+ * Stock defaults keep wholesale row replacement lossless; existing user
+ * `preset-patch` config keys and `allowedAgentPresets` are merged, never dropped. */
+async function buildReviewerAllowlistEntries(
+  dump: string | null,
+  profileDir: string,
+): Promise<{ entries: Array<Record<string, unknown>>; warnings: string[] }> {
+  const entries = dump === null ? null : collectDumpEntries(dump);
+  const isTui =
+    (entries !== null && (await profileUsesDshTui(entries, profileDir))) ||
+    (await profileUsesDshTui([], profileDir)) ||
+    (dump !== null && dump.includes("@deepseek-harness-tui/dsh-tui"));
+  if (!isTui) {
+    return { entries: [], warnings: [] };
+  }
+  if (entries === null) {
+    return {
+      entries: [],
+      warnings: [
+        "reviewer allowlist skipped: could not read a clean --dump-config sequence (exit 0); rerun `df install-dsh` once the dump succeeds rather than overwrite custom tool-subagent settings with stock defaults.",
+      ],
+    };
+  }
+
+  const existing = new Map<
+    string,
+    { toolConfig: Record<string, unknown>; allowed: string[]; nonArrayAllowed: boolean }
+  >();
+  for (const entry of entries) {
+    if (entry.name !== PRESET_PATCH_MODULE || !isRecord(entry.config)) continue;
+    // Never feed ODF's own previously emitted rows back in as user input, and
+    // ignore disabled (or conditionally disabled) rows like presetPatches does.
+    if (typeof entry.id === "string" && entry.id.startsWith("odf-subagent-preset-")) continue;
+    if (entry.disabled) continue;
+    const preset = entry.config.preset;
+    const rows = entry.config.config;
+    if (typeof preset !== "string" || !isRecord(rows) || !isRecord(rows["tool-subagent"])) {
+      continue;
+    }
+    const toolSubagent = rows["tool-subagent"];
+    const slot = existing.get(preset) ?? {
+      toolConfig: { ...STOCK_TOOL_SUBAGENT_CONFIG },
+      allowed: [],
+      nonArrayAllowed: false,
+    };
+    slot.toolConfig = { ...slot.toolConfig, ...toolSubagent };
+    if (toolSubagent.allowedAgentPresets !== undefined) {
+      if (Array.isArray(toolSubagent.allowedAgentPresets)) {
+        for (const item of toolSubagent.allowedAgentPresets) {
+          if (typeof item === "string" && !slot.allowed.includes(item)) slot.allowed.push(item);
+        }
+      } else {
+        slot.nonArrayAllowed = true;
+      }
+    }
+    existing.set(preset, slot);
+  }
+
+  const out: Array<Record<string, unknown>> = [];
+  const warnings: string[] = [];
+  for (const preset of REVIEWER_ALLOWLIST_PRESETS) {
+    const slot = existing.get(preset);
+    const toolConfig = { ...STOCK_TOOL_SUBAGENT_CONFIG, ...slot?.toolConfig };
+    if (slot?.nonArrayAllowed) {
+      warnings.push(
+        `reviewer allowlist skipped for preset "${preset}": existing allowedAgentPresets is not a static array (user config preserved).`,
+      );
+      continue;
+    }
+    if (toolConfig.agentPreset !== undefined) {
+      warnings.push(
+        `reviewer allowlist skipped for preset "${preset}": existing tool-subagent config sets agentPreset (user config preserved).`,
+      );
+      continue;
+    }
+    const allowed = [...(slot?.allowed ?? [])];
+    if (!allowed.includes("odf-reviewer")) allowed.push("odf-reviewer");
+    toolConfig.allowedAgentPresets = allowed;
+    out.push({
+      id: `odf-subagent-preset-${preset}`,
+      name: PRESET_PATCH_MODULE,
+      config: { preset, config: { "tool-subagent": toolConfig } },
+    });
+  }
+  return { entries: out, warnings };
 }
 
 /** True when the text already carries our managed block (idempotent reruns). */
@@ -209,6 +395,7 @@ export async function installDshProfile(options: InstallDshOptions): Promise<Ins
     distFile,
     packageSpec = ODF_NPM_SPEC,
     withPresets = "auto",
+    withReviewerAllowlist = true,
     force = false,
     dryRun = false,
     dshBin = "dsh",
@@ -265,7 +452,13 @@ export async function installDshProfile(options: InstallDshOptions): Promise<Ins
       };
     }
     const seams = [...ODF_BASE_SEAMS, "agentPresets"];
-    const next = upsertManagedBlock(existing, buildManagedBlock(entryName, seams));
+    const allowlist = withReviewerAllowlist
+      ? await buildReviewerAllowlistEntries(probe.exitCode === 0 ? probe.stdout : null, profileDir)
+      : { entries: [], warnings: [] };
+    const next = upsertManagedBlock(
+      existing,
+      buildManagedBlock(entryName, seams, allowlist.entries),
+    );
     const changed = next !== existing;
     if (!dryRun && changed) {
       await writeFile(patchFile, next, "utf8");
@@ -279,7 +472,10 @@ export async function installDshProfile(options: InstallDshOptions): Promise<Ins
       seams,
       presetIncluded,
       packageSupportsDsh: undefined,
-      warnings: ["preset seam added as a user-layer override of the bundle base."],
+      warnings: [
+        "preset seam added as a user-layer override of the bundle base.",
+        ...allowlist.warnings,
+      ],
     };
   }
 
@@ -297,6 +493,11 @@ export async function installDshProfile(options: InstallDshOptions): Promise<Ins
     }
   }
   const seams = presetIncluded ? [...ODF_BASE_SEAMS, "agentPresets"] : [...ODF_BASE_SEAMS];
+  const allowlist =
+    withReviewerAllowlist && presetIncluded
+      ? await buildReviewerAllowlistEntries(probe.exitCode === 0 ? probe.stdout : null, profileDir)
+      : { entries: [], warnings: [] };
+  warnings.push(...allowlist.warnings);
 
   const packageSupportsDsh =
     entryName === packageSpec ? await checkPackageSupportsDsh(profileDir) : undefined;
@@ -311,7 +512,10 @@ export async function installDshProfile(options: InstallDshOptions): Promise<Ins
   }
 
   const base = force && existing !== null ? removeUnmarkedEntries(existing) : (existing ?? "");
-  const next = upsertManagedBlock(base === "" ? null : base, buildManagedBlock(entryName, seams));
+  const next = upsertManagedBlock(
+    base === "" ? null : base,
+    buildManagedBlock(entryName, seams, allowlist.entries),
+  );
   const changed = next !== (existing ?? "");
   if (!dryRun && changed) {
     if (existing === null) {

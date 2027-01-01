@@ -28,14 +28,16 @@ Verified DSH host facts (0.4.0-rc.1 installed source):
 
 ## Part 0 — Profile `allowedAgentPresets` (DONE 2026-12-28)
 
-In `/home/jerome/.dsh/profiles/dsh-tui/sync-vcc-preset.mjs` `walk()`, added a
-`tool-subagent` branch setting `config.allowedAgentPresets = ['odf-reviewer']`
-without touching `agentPreset`, and regenerated `cordis.patch.yml` (script
-wrote timestamped backups). Verified `preset-standard`, `preset-ptc`, and
-`preset-cordis` carry the new config with `agentPreset` unset. Applies to new
-sessions (preset tools mount per session). Post-change runtime check left to
-the user's next session: `subagent` schema shows `agent_preset`, and passing
-`agent_preset: "odf-reviewer"` spawns a child with preset `odf-reviewer`.
+`df install-dsh` (plan 58) owns the profile wiring: on `dsh-tui` profiles with the
+`agentPresets` seam it emits three `preset-patch` rows in its managed block for
+presets `standard`, `ptc`, and `cordis` setting `tool-subagent`
+`allowedAgentPresets` to include `"odf-reviewer"` (merging existing user entries
+and config keys) without setting `agentPreset`. Default `subagent` inheritance is
+unchanged when `agent_preset` is omitted. Opt out with `--no-reviewer-allowlist`.
+The earlier profile-only wiring via `sync-vcc-preset.mjs` / hand-maintained
+`subagent-odf-preset-*` rows is retired; live proof of the installer-owned rows
+on 2027-01-01 is recorded in `58-dsh-reviewer-allowlist-installer.md` (original
+live proof of the parameter itself: 2026-12-28 on DSH `0.4.0-rc.1`, Phase 70).
 
 ## Part 1 — Batch A: DSH synchronous review fold (#1)
 
