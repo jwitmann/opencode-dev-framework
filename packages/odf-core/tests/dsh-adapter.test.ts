@@ -111,6 +111,15 @@ function writeConfig(directory: string, body: string): void {
   writeFileSync(join(directory, ".opencode-dev-framework.yml"), body);
 }
 
+/** Model-facing text of a post-execute accept decision's `content` blocks. */
+function postContentText(decision: unknown): string {
+  const content = (decision as { content?: Array<{ text?: unknown }> } | undefined)?.content ?? [];
+  return content
+    .map((block) => (typeof block.text === "string" ? block.text : ""))
+    .filter((text) => text.length > 0)
+    .join("\n");
+}
+
 interface Captured {
   pre: (
     exec: {
@@ -125,9 +134,13 @@ interface Captured {
   post:
     | ((
         exec: { name: string; arguments?: unknown },
-        result: { isError: boolean },
+        result: { isError: boolean; content?: Array<{ type: string; [key: string]: unknown }> },
         next: () => Promise<{ kind: string }>,
-      ) => Promise<{ kind: string; additionalContexts?: unknown }>)
+      ) => Promise<{
+        kind: string;
+        content?: Array<{ type: string; [key: string]: unknown }>;
+        additionalContexts?: unknown;
+      }>)
     | undefined;
   stopping:
     | ((payload: {
@@ -999,12 +1012,10 @@ describe("DSH adapter (plan 25 slice 4)", () => {
       releases.get(file)?.();
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
-    const decision = (await pending) as {
-      kind: string;
-      additionalContexts: Array<{ content: Array<{ text: string }> }>;
-    };
+    const decision = await pending;
     expect(decision?.kind).toBe("accept");
-    const text = JSON.stringify(decision.additionalContexts);
+    expect(decision?.additionalContexts).toBeUndefined();
+    const text = postContentText(decision);
     const positions = files.map((file) => text.indexOf(`lint passed for ${file}`));
     expect(positions.every((position) => position >= 0)).toBe(true);
     expect([...positions].sort((x, y) => x - y)).toEqual(positions);
@@ -1045,12 +1056,10 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     // Serial: the second file's format never starts while the first is held.
     expect(started.filter((argv) => argv[1] === "format-stub")).toHaveLength(1);
     release();
-    const decision = (await pending) as {
-      kind: string;
-      additionalContexts: Array<{ content: Array<{ text: string }> }>;
-    };
+    const decision = await pending;
     expect(decision?.kind).toBe("accept");
-    const text = JSON.stringify(decision.additionalContexts);
+    expect(decision?.additionalContexts).toBeUndefined();
+    const text = postContentText(decision);
     expect(text.indexOf("a.ts") < text.indexOf("b.ts")).toBe(true);
   });
 
@@ -1159,12 +1168,10 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     // The spawn transport converts the throw into an exit-127 outcome (not
     // a fault, not a block): the sibling's pass and the failure line both
     // surface in input order.
-    const decision = (await pending) as {
-      kind: string;
-      additionalContexts: Array<{ content: Array<{ text: string }> }>;
-    };
+    const decision = await pending;
     expect(decision?.kind).toBe("accept");
-    const text = JSON.stringify(decision.additionalContexts);
+    expect(decision?.additionalContexts).toBeUndefined();
+    const text = postContentText(decision);
     expect(text).toContain("lint passed for a.ts");
     expect(text).toContain("lint failed for b.ts (exit 127)");
     expect(text.indexOf("a.ts") < text.indexOf("b.ts")).toBe(true);
@@ -1355,7 +1362,7 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     ).toEqual({ kind: "accept" });
   });
 
-  it("format-then-lint reports via additionalContexts and tracks the file", async () => {
+  it("format-then-lint reports inline on tool result content and tracks the file", async () => {
     writeConfig(
       directory,
       'profile: standard\ncommands:\n  lint:\n    ".ts": "echo lint {file}"\n  format:\n    ".ts": "echo format {file}"\non_edit:\n  format: true\n  lint: true\n',
@@ -1364,24 +1371,24 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     const { ctx, captured, spawned } = stubContext();
     apply(ctx);
     const postNext = async () => ({ kind: "accept" as const });
-    const decision = await captured.post?.(
+    const decision = (await captured.post?.(
       { name: "write", arguments: { file_path: "greet.ts" } },
-      { isError: false },
+      { isError: false, content: [{ type: "text", text: "Wrote greet.ts" }] },
       postNext,
-    );
+    )) as DshPostDecision | undefined;
     expect(decision?.kind).toBe("accept");
-    const contexts = (
-      decision as {
-        additionalContexts?: Array<{ content: Array<{ text: string }>; source: { kind: string } }>;
-      }
-    ).additionalContexts;
-    expect(contexts?.length).toBe(1);
-    expect(contexts?.[0].source.kind).toBe("user");
-    expect(contexts?.[0].content[0].text).toContain("format passed for greet.ts");
-    expect(contexts?.[0].content[0].text).toContain("lint passed for greet.ts");
+    const accept = decision as Extract<DshPostDecision, { kind: "accept" }>;
+    // Pass reports ride inside the edit's own tool result, never as extra
+    // user-message contexts (which DSH batches and commits after step/end).
+    expect(accept.additionalContexts).toBeUndefined();
+    expect(accept.content).toHaveLength(1);
+    expect(postContentText(decision)).toBe(
+      "Wrote greet.ts\n\n[odf post-execute]\nformat passed for greet.ts\nlint passed for greet.ts",
+    );
     // Format ran before lint (formatter rewrites must land first).
     expect(spawned[0].join(" ")).toContain("format");
     expect(spawned[1].join(" ")).toContain("lint");
+    expect(getActiveState()?.tracker.getChangedFiles()).toContain("greet.ts");
   });
 
   it("post-execute preserves downstream accept content and contexts alongside reports", async () => {
@@ -1397,6 +1404,8 @@ describe("DSH adapter (plan 25 slice 4)", () => {
       content: [{ type: "text", text: "downstream note" }],
       source: { kind: "repeat-tool-reminder" },
     };
+    // Downstream replaced content (e.g. spill preview): reports append onto
+    // its replacement, never fall back to pre-policy result.content.
     const downstreamContent = [{ type: "text", text: "downstream content" }];
     const next = vi.fn(async () => ({
       kind: "accept" as const,
@@ -1405,15 +1414,162 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     }));
     const decision = (await captured.post?.(
       { name: "write", arguments: { file_path: "greet.ts" } },
-      { isError: false },
+      { isError: false, content: [{ type: "text", text: "original tool output" }] },
       next,
     )) as DshPostDecision | undefined;
     expect(next).toHaveBeenCalledTimes(1);
     expect(decision?.kind).toBe("accept");
     const accept = decision as Extract<DshPostDecision, { kind: "accept" }>;
-    expect(accept.content).toEqual(downstreamContent);
-    expect(accept.additionalContexts?.[0]).toEqual(downstreamNote);
-    expect(JSON.stringify(accept.additionalContexts?.[1])).toContain("format passed for greet.ts");
+    expect(postContentText(accept)).toContain("downstream content");
+    expect(postContentText(accept)).not.toContain("original tool output");
+    expect(postContentText(accept)).toContain("[odf post-execute]\nformat passed for greet.ts");
+    // Downstream contexts are preserved untouched, and ODF adds none.
+    expect(accept.additionalContexts).toEqual([downstreamNote]);
+  });
+
+  it("post-execute leaves accept decision by reference when reports are empty (still tracks)", async () => {
+    writeConfig(directory, "profile: standard\non_edit:\n  format: false\n  lint: false\n");
+    writeFileSync(join(directory, "a.ts"), "export const x = 1;\n");
+    const { ctx, captured } = stubContext();
+    apply(ctx);
+    const downstream = {
+      kind: "accept" as const,
+      additionalContexts: [
+        {
+          role: "user",
+          content: [{ type: "text", text: "downstream note" }],
+          source: { kind: "other-policy" },
+        },
+      ],
+    };
+    const next = vi.fn(async () => downstream);
+    const decision = await captured.post?.(
+      { name: "write", arguments: { file_path: "a.ts" } },
+      { isError: false, content: [{ type: "text", text: "original" }] },
+      next,
+    );
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(decision).toBe(downstream);
+    expect(getActiveState()?.tracker.getChangedFiles()).toContain("a.ts");
+  });
+
+  it("post-execute appends to empty downstream content [] without falling back to result.content", async () => {
+    writeConfig(
+      directory,
+      'profile: standard\ncommands:\n  lint:\n    ".ts": "echo lint {file}"\non_edit:\n  format: false\n  lint: true\n',
+    );
+    writeFileSync(join(directory, "a.ts"), "export const x = 1;\n");
+    const { ctx, captured } = stubContext();
+    apply(ctx);
+    const next = async () => ({ kind: "accept" as const, content: [] });
+    const decision = await captured.post?.(
+      { name: "write", arguments: { file_path: "a.ts" } },
+      { isError: false, content: [{ type: "text", text: "original tool output" }] },
+      next,
+    );
+    expect(decision?.content).toHaveLength(1);
+    expect(postContentText(decision)).toBe("[odf post-execute]\nlint passed for a.ts");
+  });
+
+  it("post-execute does not mutate frozen result content blocks when appending reports", async () => {
+    writeConfig(
+      directory,
+      'profile: standard\ncommands:\n  lint:\n    ".ts": "echo lint {file}"\non_edit:\n  format: false\n  lint: true\n',
+    );
+    writeFileSync(join(directory, "a.ts"), "export const x = 1;\n");
+    const { ctx, captured } = stubContext();
+    apply(ctx);
+    const block = Object.freeze({ type: "text", text: "Original output", extra: 7 });
+    const frozenContent = Object.freeze([block]) as unknown as Array<{
+      type: string;
+      [key: string]: unknown;
+    }>;
+    const postNext = async () => ({ kind: "accept" as const });
+    const decision = await captured.post?.(
+      { name: "write", arguments: { file_path: "a.ts" } },
+      { isError: false, content: frozenContent },
+      postNext,
+    );
+    expect(block.text).toBe("Original output");
+    expect(frozenContent).toHaveLength(1);
+    expect(decision?.content).not.toBe(frozenContent);
+    expect(postContentText(decision)).toContain(
+      "Original output\n\n[odf post-execute]\nlint passed for a.ts",
+    );
+  });
+
+  it("post-execute appends a separate text block when trailing result block is non-text", async () => {
+    writeConfig(
+      directory,
+      'profile: standard\ncommands:\n  lint:\n    ".ts": "echo lint {file}"\non_edit:\n  format: false\n  lint: true\n',
+    );
+    writeFileSync(join(directory, "a.ts"), "export const x = 1;\n");
+    const { ctx, captured } = stubContext();
+    apply(ctx);
+    const image = { type: "image", source: "data:image/png;base64,AAAA" };
+    const postNext = async () => ({ kind: "accept" as const });
+    const decision = await captured.post?.(
+      { name: "write", arguments: { file_path: "a.ts" } },
+      { isError: false, content: [image] },
+      postNext,
+    );
+    expect(decision?.content).toHaveLength(2);
+    expect(decision?.content?.[0]).toEqual(image);
+    expect(decision?.content?.[1]?.type).toBe("text");
+    expect(postContentText(decision)).toContain("[odf post-execute]\nlint passed for a.ts");
+  });
+
+  it("post-execute leaves downstream value replacement decisions untouched (no content+value throw)", async () => {
+    writeConfig(
+      directory,
+      'profile: standard\ncommands:\n  lint:\n    ".ts": "echo lint {file}"\non_edit:\n  format: false\n  lint: true\n',
+    );
+    writeFileSync(join(directory, "a.ts"), "export const x = 1;\n");
+    const { ctx, captured } = stubContext();
+    apply(ctx);
+    // DSH postExecute throws TypeError when a decision has both own `content`
+    // and own `value` — even when `value` is explicitly `undefined`.
+    for (const downstream of [
+      { kind: "accept" as const, value: { rewritten: true } },
+      { kind: "accept" as const, value: undefined },
+    ]) {
+      const next = vi.fn(async () => downstream);
+      const decision = (await captured.post?.(
+        { name: "write", arguments: { file_path: "a.ts" } },
+        { isError: false, content: [{ type: "text", text: "original" }] },
+        next,
+      )) as Record<string, unknown> | undefined;
+      expect(decision).toEqual(downstream);
+      expect(Object.hasOwn(decision ?? {}, "content")).toBe(false);
+    }
+  });
+
+  it("post-execute leaves downstream block decisions untouched when routine reports pass", async () => {
+    writeConfig(
+      directory,
+      'profile: standard\ncommands:\n  lint:\n    ".ts": "echo lint {file}"\non_edit:\n  format: false\n  lint: true\n',
+    );
+    writeFileSync(join(directory, "a.ts"), "export const x = 1;\n");
+    const { ctx, captured } = stubContext();
+    apply(ctx);
+    const downstream = {
+      kind: "block" as const,
+      feedback: [{ type: "text", text: "downstream policy block" }],
+      additionalContexts: [
+        {
+          role: "user",
+          content: [{ type: "text", text: "downstream note" }],
+          source: { kind: "other-policy" },
+        },
+      ],
+    };
+    const next = vi.fn(async () => downstream);
+    const decision = await captured.post?.(
+      { name: "write", arguments: { file_path: "a.ts" } },
+      { isError: false, content: [{ type: "text", text: "original" }] },
+      next,
+    );
+    expect(decision).toEqual(downstream);
   });
 
   it("post-execute lint block preserves downstream additionalContexts", async () => {
@@ -1525,7 +1681,7 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     expect(steered.steer).toHaveBeenCalledTimes(1);
   });
 
-  it("never blocks post-execute in advisory (accepts with contexts)", async () => {
+  it("never blocks post-execute in advisory (accepts with inline content report)", async () => {
     writeConfig(
       directory,
       'profile: advisory\ncommands:\n  lint:\n    ".ts": "echo LINT-BROKEN {file}; exit 1"\non_edit:\n  format: false\n  lint: true\n',
@@ -1540,10 +1696,8 @@ describe("DSH adapter (plan 25 slice 4)", () => {
       postNext,
     );
     expect(decision?.kind).toBe("accept");
-    expect(
-      (decision as { additionalContexts?: Array<{ content: Array<{ text: string }> }> })
-        .additionalContexts?.[0].content[0].text,
-    ).toContain("lint failed for bad.ts");
+    expect(decision?.additionalContexts).toBeUndefined();
+    expect(postContentText(decision)).toContain("lint failed for bad.ts");
     expect(captured.warns.length).toBe(0);
   });
 
@@ -1589,10 +1743,8 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     expect(observed).toEqual(["v1\n", "v2\n"]);
     for (const decision of [first, second]) {
       expect(decision?.kind).toBe("accept");
-      const contexts = (
-        decision as { additionalContexts?: Array<{ content: Array<{ text: string }> }> }
-      ).additionalContexts;
-      expect(contexts?.[0].content[0].text).toContain("lint passed for a.ts");
+      expect(decision?.additionalContexts).toBeUndefined();
+      expect(postContentText(decision)).toContain("lint passed for a.ts");
     }
   });
 
@@ -1826,10 +1978,8 @@ describe("DSH adapter (plan 25 slice 4)", () => {
     // Not a model fault: accept (the error is logged, the file is tracked,
     // and the gate re-checks) instead of blaming the edit.
     expect(decision?.kind).toBe("accept");
-    expect(
-      (decision as { additionalContexts?: Array<{ content: Array<{ text: string }> }> })
-        .additionalContexts?.[0].content[0].text,
-    ).toContain("lint failed for tool.ts");
+    expect(decision?.additionalContexts).toBeUndefined();
+    expect(postContentText(decision)).toContain("lint failed for tool.ts");
   });
 
   it("turn-stopping inherits same-file review freshness", async () => {

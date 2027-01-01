@@ -18,7 +18,7 @@ Capture the concrete DSH inefficiencies and improvement candidates found by insp
   - This repo at audit time: commit `08570ea`.
 - **Profile config referenced:** `/home/jerome/.dsh/profiles/dsh-tui/cordis.patch.yml` (`contextWindow: 1048576` for `k3.2-flash`, host `compaction-vcc` layer, per-preset `compaction` groups at `thresholdRatio: 0.4`, ODF managed block loading `packages/odf-core/dist/adapters/dsh/index.js`).
 - **Existing contracts respected:**
-  - `.vcc-brain/specs/dsh-completion-gate.md` — routine post-execute reports intentionally keep `source.kind: user`.
+  - `.vcc-brain/specs/dsh-post-execute-reports.md` — **Updated 2027-01-01:** supersedes the earlier `source.kind: user` rule below. Routine pass reports now ride inline on `tool/result` `content` (never `additionalContexts` user messages), still delivered to the model.
   - Standing user rule (private brain instructions): UI presentation may follow OpenCode, features never regress to OpenCode; never drop/gate off DSH's extra capabilities.
 
 ---
@@ -196,7 +196,7 @@ This was investigated as a suspected context-bloat source and **cleared as a mod
 
 - Filtering strictly to fresh `user/message` events (`source.kind === "user"`, text starting with `[odf post-execute]`) yielded **368 messages totaling ~38 KB** — mean **106 chars**, median **102 chars**, zero duplicate "passed for" lines inside the same message. (Earlier larger numbers were an artifact of compaction checkpoints quoting historical `[odf post-execute]` text inside 195 KB checkpoint messages.)
 - The large majority ride inside an already-open tool-loop turn; only a small minority (22 in the broader substring count) landed after a tool-less assistant message or outside an open turn.
-- **Standing rule still applies:** per `.vcc-brain/specs/dsh-completion-gate.md` and the user's prior decision, these reports intentionally keep `source.kind: user` and must **not** be removed or suppressed. The only acceptable improvement is **DSH TUI presentation**: optionally folding/collapsing `[odf post-execute]` pass rows in chat display while keeping the underlying message and model visibility intact.
+- **Standing rule (2026-12-28, superseded 2027-01-01):** previously `source.kind: user` was kept by user decision and only TUI folding was acceptable. On **2027-01-01** the user approved **Option 1**: pass reports still reach the model on every edit (never dropped/suppressed), but now append **inline to that edit's `tool/result` `content`** instead of `additionalContexts` `user/message` entries — because session `ba7ae73c-98e1-402e-a5f2-dcb66de3abf2` showed DSH batches those `additionalContexts` into end-of-step bursts of identical `source.kind: "user"` user bubbles/turns (132 pass user messages in that session, 8 all-identical bursts). See `docs/plans/08-notes.md` ("DSH post-execute pass reports ride inline on `tool/result` content") and `.vcc-brain/specs/dsh-post-execute-reports.md`.
 
 ---
 
@@ -210,7 +210,7 @@ This was investigated as a suspected context-bloat source and **cleared as a mod
 | 4. Redundant `dev_framework_verify` | **Implemented plan 55 B′** (`651bf97`): manual verify always runs live; clean pass written into idle `passCache` so turn-stopping reuses it. Option A cached manual replay **rejected** (correctness first). | — | — | — |
 | 5. Sandbox & plugin approvals | `$VAR` redirect tracking fix landed in `8d6c120` (phantom tracker paths) | `~/.local/share/opencode` added to `additionalWritableRoots` by user 2026-12-28 (hot-reloaded); cross-repo paths kept out per user decision | — | `plugin_manager` uniform `danger-full-access` **kept as-is** (recommendation withdrawn) |
 | 6. Bash / big tool outputs | (light prompt reminder already present) | — | — | `grep` char-context, byte-budget summaries |
-| Cleared: post-execute reports | (do not remove) | — | — | TUI-only folding (optional) |
+| Cleared: post-execute reports | **Implemented 2027-01-01 (user-approved Option 1):** reports moved from `additionalContexts` (`source.kind: user`) to inline `tool/result` `content` (`appendPostExecuteReports`), model still receives every report 1:1; no chat user bubbles | — | — | TUI-only folding (superseded for ODF reports — no `user/message` rows emitted anymore) |
 
 ## Remaining open items (post-decision state as of 2026-12-28)
 

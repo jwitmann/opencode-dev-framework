@@ -2154,10 +2154,11 @@ a host-provided model goal seam.
 
 ## DSH messages need host session-event ids (resume-shaping, fixed 2026-11-17)
 
-Every message the DSH adapter injects (`dshUserMessage()`:
-constitution prepend, duty roster, drift mention, `[odf post-execute]`
-contexts, gate steers) is committed by the host as a user/message
-session event, and the host resume validator requires a non-empty
+Every message the DSH adapter injects via `dshUserMessage()`
+(constitution prepend, duty roster, drift mention, gate steers — routine
+`[odf post-execute]` pass contexts used `dshUserMessage()` until they moved
+to inline result `content` on 2027-01-01) is committed by the host as a
+user/message session event, and the host resume validator requires a non-empty
 `data.id` on every message event. The factory minted messages with no id
 at all, so each injected message poisoned the log for the next resume —
 a live TUI session accumulated 14 id-less events and could not restart
@@ -2170,6 +2171,47 @@ of all outbound messages. Regression tests pin non-empty + unique ids
 the host commits as a session event must carry the host's identity
 fields at creation — the validator is doing its job, the writer is at
 fault.
+
+## DSH post-execute pass reports ride inline on `tool/result` content (2027-01-01)
+
+Until 2027-01-01, routine per-edit format/lint pass reports on DSH rode
+`additionalContexts` as `dshUserMessage()` messages with default
+`source.kind: "user"`. DSH's `BatchSettlement.commit` writes `tool/result`
+with `result.content` only and accumulates `additionalContexts` into the batch
+result (`dsh-tools` `batch.js`); after `tools.execute` resolves,
+`dsh-agent-loop` (`lib/index.js`) splices them into `inbox.next-step` (before
+`step/end` closes the step), so each one is committed at the next step's start
+as its own durable `user/message` with `source.kind: "user"`.
+In session `ba7ae73c-98e1-402e-a5f2-dcb66de3abf2` (DSH `0.4.0-rc.2`) that
+produced 132 such user messages (87 bursts; 8 bursts 100% byte-identical,
+e.g. five identical markdown format+lint messages back-to-back), rendered as
+human prompt bubbles in Web/dsh-tui, quoted as `[user]` turns in compaction
+summaries, and resetting `dsh-repeat-tool-reminder` chains.
+
+User decision 2027-01-01 (Option 1): pass reports append inline to the accept
+decision's `content` (`appendPostExecuteReports` in
+`packages/odf-core/src/adapters/dsh/index.ts`), after the edit tool's own
+output text (`\n\n[odf post-execute]\n...`). Model delivery reads
+`result.content` verbatim (`BatchSettlement.commit` →
+`createToolResultMessage({ content: result.content })` and `dsh-session`
+`deriveEventMessage` returning `event.data.message`), verified against DSH
+`0.4.0-rc.2` sources on 2027-01-01. Composition invariants: append onto
+`decision.content ?? result.content`; leave downstream `value` decisions
+untouched (`content` + own `value` throws `TypeError` in DSH `postExecute`,
+and `value` replacement re-renders `content`); leave downstream `block`
+decisions untouched (`block` renders `feedback`, not `content`); preserve
+`decision.additionalContexts`; never mutate frozen result blocks.
+
+Known limitation (accepted with Option 1): `edit`/`write` present diff cards,
+and on non-error outcomes neither DSH Web (`dsh-client-ui-tool`
+`ToolRow.tsx` renders `outputText` alongside `diffBody` only when
+`state === 'error'`) nor `dsh-tui` (`viewLines` `case "diff"` returns
+`diffLines2(view.diffs)`) prints raw `result.content` text in the card body.
+So clean pass reports are model-facing 1:1 and inspectable (Web Inspect /
+trajectory `content` fields, session logs) rather than green chat lines; lint
+`block` failures still render red tool cards. Do not move pass reports back to
+`additionalContexts` `source.kind: "user"` to regain chat lines without an
+explicit user decision.
 
 ## `placeholder` trips the review template check even in meta-use (observed 2026-11-17)
 

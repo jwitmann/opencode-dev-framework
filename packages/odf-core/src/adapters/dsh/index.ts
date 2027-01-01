@@ -260,7 +260,7 @@ export type DshPreDecision =
 export type DshPostDecision =
   | {
       kind: "accept";
-      content?: unknown;
+      content?: DshContentBlock[];
       value?: unknown;
       additionalContexts?: DshUserMessage[];
     }
@@ -378,8 +378,14 @@ export interface DshCommands {
   ) => ReadonlyArray<{ name: string }> | Promise<ReadonlyArray<{ name: string }>>;
 }
 
+export interface DshContentBlock {
+  type: string;
+  [key: string]: unknown;
+}
+
 export interface DshToolResult {
   readonly isError: boolean;
+  readonly content?: readonly DshContentBlock[];
 }
 
 /** Host tool service (`ctx.tools`), used only for agent-invokable tools. */
@@ -723,6 +729,48 @@ function dshUserMessage(
     source,
     id: randomUUID(),
   };
+}
+
+/**
+ * Append routine per-edit format/lint reports to the accept decision's
+ * model-facing `content` (the edit's own `tool/result`) rather than
+ * `additionalContexts` user messages.
+ *
+ * Why not `additionalContexts`: DSH accumulates `additionalContexts` across
+ * a whole tool batch (`BatchSettlement.commit` keeps only `result.content` in
+ * `tool/result`), splices them into `inbox.next-step` after `tools.execute`
+ * resolves, and commits each entry at the next step's start as its own durable
+ * `user/message` with `source.kind: "user"` — a burst of human prompt bubbles
+ * and model user turns (and resets repeat-tool-reminder chains). Inline
+ * `content` reaches the model 1:1 with its edit result and never touches the
+ * inbox. Downstream composition rules (`postExecute` in
+ * `@deepseek-ai/dsh-tools`):
+ * - `content` and own `value` are mutually exclusive in one decision (the host
+ *   throws `TypeError` otherwise, even for `value: undefined`), and a `value`
+ *   replacement re-renders `content` from `value` anyway — leave `value`
+ *   decisions untouched rather than clobbering another policy's value rewrite.
+ * - A downstream `block` renders `feedback`, not `content` — leave it
+ *   untouched rather than mixing routine pass lines into corrective feedback.
+ * - Append onto `decision.content ?? result.content` so a downstream `content`
+ *   replacement (e.g. spill retention) is preserved, and never mutate frozen
+ *   result blocks in place.
+ */
+function appendPostExecuteReports(
+  decision: DshPostDecision,
+  result: DshToolResult,
+  reports: string[],
+): DshPostDecision {
+  if (reports.length === 0 || decision.kind !== "accept" || Object.hasOwn(decision, "value")) {
+    return decision;
+  }
+  const base = decision.content ?? result.content ?? [];
+  const reportText = `[odf post-execute]\n${reports.join("\n")}`;
+  const last = base[base.length - 1];
+  const content: DshContentBlock[] =
+    last !== undefined && last.type === "text" && typeof last.text === "string"
+      ? [...base.slice(0, -1), { ...last, text: `${last.text}\n\n${reportText}` }]
+      : [...base, { type: "text", text: reportText }];
+  return { ...decision, content };
 }
 
 /** Bound a `notice` summary to the host's 120-char collapsed-row limit. */
@@ -1840,8 +1888,8 @@ export function apply(ctx: DshContext): () => Promise<void> {
                 // Format-then-lint: a formatter that rewrites must run before
                 // the linter reads, so the linter never flags what the
                 // formatter fixes. Skips stay at debug (core `runPerEditLint`
-                // contract) — only real outcomes reach `reports` and the
-                // agent context.
+                // contract) — only real outcomes reach the inline result
+                // report in `reports`.
                 if (state.config.on_edit.format === true) {
                   const formatted = await formatFile(run, state.config, filePath, {
                     cwd: state.directory,
@@ -1933,19 +1981,11 @@ export function apply(ctx: DshContext): () => Promise<void> {
             : {}),
         };
       }
-      if (reports.length > 0) {
-        // Routine pass reports ride along as an additional context message.
-        // They keep the default "user" kind (the gate steer is the one
-        // message that uses the framework-owned context kind); real
-        // findings still fail the call above via `block` feedback.
-        return {
-          ...decision,
-          additionalContexts: [
-            ...(decision.additionalContexts ?? []),
-            dshUserMessage(`[odf post-execute]\n${reports.join("\n")}`),
-          ],
-        };
-      }
+      // Routine pass/format reports ride inline on this edit's own tool
+      // result `content` (model-facing, 1:1 with the edit, zero extra
+      // user/message events); real lint findings still fail the call above
+      // via `block` feedback.
+      return appendPostExecuteReports(decision, result, reports);
     } catch (error) {
       await safeLog(
         state,

@@ -1963,3 +1963,65 @@ Plan: `docs/plans/55-verify-cache-write-through.md` (B′ option from plan 54 §
   `d856d9f7-b98c-49a7-a28c-1ed440e14943` with `agentPreset: "odf-reviewer"`
   (`.dev-framework/live-tui-probe/probe-allowlist-report.json`); rerun returned
   `changed: false`.
+
+## Phase 73 — DSH post-execute pass reports ride inline on tool result content (2027-01-01)
+
+- [x] 73.1 User-approved Option 1 (after session `ba7ae73c-98e1-402e-a5f2-dcb66de3abf2`
+  showed DSH batches `additionalContexts` into end-of-step bursts of duplicate
+  `source.kind: user` `[odf post-execute]` user messages/bubbles): replaced the
+  routine-report `additionalContexts` branch in `adapters/dsh/index.ts` with pure
+  `appendPostExecuteReports` (appends `[odf post-execute]\n...` to trailing text
+  block or a new text block on `decision.content ?? result.content`; leaves
+  downstream `value`/`block` decisions and `additionalContexts` untouched; never
+  mutates frozen result blocks). Lint `block` feedback path unchanged. Types
+  `DshContentBlock` + optional `DshToolResult.content` + typed accept `content`.
+- [x] 73.2 Tests: 12 red on pre-change code (`/tmp/opencode/fail-before.log`:
+  12 failed, 154 passed, `npm error code 1`; one title still pre-rename in log
+  header, assertion bodies/line numbers match new tests), 166/166 green after
+  initial change, then 168/168 green after adding 2 review-suggested
+  micro-branch tests (`/tmp/opencode/final-postexec-2/test.log`,
+  `tests/dsh-adapter.test.ts`). Added regression coverage for non-mutation of
+  `Object.freeze` content blocks, non-text trailing block fallback, downstream
+  `content` replacement base (incl. empty `content: []` not falling back to
+  `result.content`), empty `reports` pass-through by reference (still tracks),
+  tracking assertion on format-then-lint test, downstream `value` decisions
+  (incl. own `value: undefined`) untouched (no `content`+`value` TypeError),
+  downstream `block` decisions untouched, and `additionalContexts` omitted on
+  all pass/advisory/infra/drain report paths. Independent `test-grounder`
+  non-destructive vitest mutations killed 6/6 mutants (drop `value` guard,
+  mutate frozen block/array in place, revert to `additionalContexts` — same 12
+  red, ignore `decision.content` base, never merge trailing text).
+- [x] 73.3 Live `dsh-tui` probe on DSH `0.4.0-rc.2` (2027-01-01, model
+  `kimi-coding/k3.2-flash` `reasoningEffort: low`): root session
+  `955cfd06-5fbe-40f2-be7c-c75a9bf1cc7e` in `/tmp/odf-postexec-ws-1798797975` —
+  two parallel `write` calls each carried their own file's inline
+  `format passed` + `lint passed` in `tool/result` `message.content` (seqs 21, 23),
+  **0** `[odf post-execute]` `user/message` events (verified directly on
+  `zstd -dc` session log by `test-grounder`: only seqs 21 and 23 in the entire
+  30-event log contain `[odf post-execute]`), `turn/end` `completed`
+  (receipt `.dev-framework/live-tui-probe/probe-postexec-inline-report.json`).
+- [x] 73.4 Full verification matrix on final post-review tree, Node v24.22.3,
+  run sequentially with exit codes recorded in
+  `/tmp/opencode/final-postexec-2/exit-codes.txt` — all 8 = 0:
+  `check:fix`, `check` (4 pre-existing warnings in untouched files, none in
+  changed files), `lint:md` (165 files, 0 issues), `lint:dup` (0 clones in both
+  packages), `typecheck`, `test` (1,684 core + 312 attribution), `build`
+  (`swapped in a verified dist/` + `verify:dist` import-clean), `bench --no-build`
+  (only S7 alert-only wall warning). Note: `test-grounder`'s own concurrent
+  `npm run test` hit 19 timeout/cleanup flakes under external host load
+  (`vcc-brain-helper` indexing, load >11) and its clean solo re-run exited 0
+  (1,682 + 312 at that time, before the 2 review tests landed). Brain specs
+  (`specs/dsh-post-execute-reports.md`, `specs/dsh-completion-gate.md`, catalog,
+  index) and docs (`docs/user/dsh.md`, `docs/plans/08-notes.md`, plan 54) updated
+  before `review.md`.
+- [x] 73.5 OpenCode review battery performed via subagents on this diff and all
+  findings resolved before final matrix re-run and `review.md`:
+  `pattern-guardian` (`ses_d2f4325afffew8sxXl1xye8xZ7`: 1 Should-fix — spec
+  present-tense old rule — fixed; otherwise pattern-consistent),
+  `style-enforcer` (`ses_d2f4325a9ffeyA5forWLR8cO3i`: 0 blocking/should-fix,
+  1 Note — missing tracking assertion — applied),
+  `code-reviewer` (`ses_d2f4325a8ffep12pvGRwYtJrSa`: 0 issues; 2 micro-branch
+  test suggestions applied), `test-grounder` (`ses_d2f4325a7ffeQxmSHyQqTxmsUd`:
+  GROUNDED; 4 minor doc wording imprecisions — bench alert set, historical exit
+  codes, fail-before title note, `additionalContexts` splice timing — all
+  corrected above/in `08-notes.md`).
