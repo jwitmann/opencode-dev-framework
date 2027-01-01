@@ -58,9 +58,9 @@ the managed block also emits `preset-patch` rows for presets `standard`, `ptc`,
 and `cordis` so `subagent` accepts `agent_preset: "odf-reviewer"` (existing user
 allowlist entries and `tool-subagent` settings are merged, and omitting
 `agent_preset` still inherits the parent preset). Pass
-`--no-reviewer-allowlist` to opt out. From source (local development):
-`df install-dsh --profile <name> --dist
-/path/to/opencode-dev-framework/packages/odf-core/dist/adapters/dsh/index.js`.
+`--no-reviewer-allowlist` to opt out. From source (local development), run
+`df install-dsh` with `--dist` pointing at your checkout's built DSH entry:
+`df install-dsh --profile <name> --dist /path/to/opencode-dev-framework/packages/odf-core/dist/adapters/dsh/index.js`.
 Or mount by hand with a `--patch` overlay naming the built file:
 
 ```yaml

@@ -1823,6 +1823,7 @@ Plan: `docs/plans/55-verify-cache-write-through.md` (B′ option from plan 54 §
 - [x] 69.0 Profile `sync-vcc-preset.mjs` `tool-subagent` override persists
   `allowedAgentPresets: ['odf-reviewer']` (with `agentPreset` unset) and
   regenerated `cordis.patch.yml` (script wrote timestamped backups).
+  (Profile wiring superseded by Phase 72 / plan 58; historical record.)
 - [x] 69.1 DSH review-blocks spawn the 3 specialists concurrently with
   `delivery: "caller"`, await `receipt.result` (10 min shared budget) inside
   `turn-stopping`, and fold findings into that single review-block steer.
@@ -1848,6 +1849,7 @@ Plan: `docs/plans/55-verify-cache-write-through.md` (B′ option from plan 54 §
   `subagent` schema `agent_preset` enum `["odf-reviewer"]` in `request/header`;
   root `bf385322` spawned child `4928e967` with header
   `agentPreset: "odf-reviewer"` via `agent_preset` call and got `CHILD_OK`.
+  (Allowlist wiring source superseded by Phase 72 / plan 58; parameter proof stands.)
 - [x] 70.2 Synchronous caller-delivery fold verified live: Probe 2b root
   `56f59609-ff45-4716-a4c2-ad1746e1abf2` received one block 1 steer 55 ms after
   the last child `turn/end` with three distinct role bodies and `(session ...)`
@@ -1937,9 +1939,9 @@ Plan: `docs/plans/55-verify-cache-write-through.md` (B′ option from plan 54 §
   `preset-patch` rows for `standard`/`ptc`/`cordis` inside the managed `- insert:`
   list on `dsh-tui` profiles with `agentPresets`; wholesale-safe stock config
   merge + deduplicated `allowedAgentPresets` union; `agentPreset` never added
-  (skip+warn if user config sets it); `yaml` `!!js` custom tag + silent warnings;
-  `buildManagedBlock` 2-arg output byte-identical; normal and `bundleMode`
-  branches share entries.
+  (skip+warn if user config sets it); `yaml` `!!js` custom tag with
+  `logLevel: "silent"` (no parse warnings); `buildManagedBlock` 2-arg output
+  byte-identical; normal and `bundleMode` branches use the same entry builder.
 - [x] 72.2 10 new tests in `tests/install-dsh.test.ts` (4 red on pre-change code
   plus 4 review-driven regression tests red before hardening; 22/22 green after);
   hardened to ignore ODF's own `odf-subagent-preset-*` rows on rerun and disabled
