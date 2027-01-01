@@ -6,6 +6,12 @@ Generated from conventional commits (`scripts/changelog.sh`).
 Single source: CI publishes each version's section as the GitHub
 release notes, so this file and the release page never diverge.
 
+## [v1.34.0] - 2027-01-01
+
+### Features
+
+- deliver post-execute pass reports inline on tool result content ([`12a8c92`](https://github.com/jwitmann/opencode-dev-framework/commit/12a8c92907dc8569dc3adc53c7dbf5da23625e7a))
+
 ## [v1.33.0] - 2027-01-01
 
 ### Features
